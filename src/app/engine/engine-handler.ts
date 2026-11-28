@@ -2003,7 +2003,7 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
           blueprintVersion: record.source?.version ?? null,
           repo: record.repo,
           branch: record.branch,
-          values: record.buildValues,
+          values: record.buildValues === null ? null : runValues(record.buildValues, record.inputs),
         },
         stages: digestStagesOf(manifest),
         events,

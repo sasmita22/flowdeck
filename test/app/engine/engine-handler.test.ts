@@ -1141,6 +1141,27 @@ describe("createEngineHandler", async () => {
       expect(digest).toContain("Instructions: Post the notes to the release channel.");
     });
 
+    it("keeps a loaded run's values empty when its build stored none", async () => {
+      const { runs, runId } = seededRun();
+      const valueless: FakeStore = Object.assign(Object.create(runs) as FakeStore, {
+        findRun: (id: string) => {
+          const record = runs.findRun(id);
+          return record === undefined ? undefined : { ...record, buildValues: null };
+        },
+      });
+      const handler = createEngineHandler(
+        options({ openStores: () => ({ runs: valueless, flows: unreadableFlows() }) }),
+      );
+
+      const loaded = await handler.handle({ id: 1, type: "load-run", payload: { runId } });
+
+      const story = (
+        loaded as { value: { story: { header: { values: unknown }; digest: string } } }
+      ).value.story;
+      expect(story.header.values).toBeNull();
+      expect(story.digest).toContain("Variables: none\n");
+    });
+
     it("answers a run's pipeline in run order from the stored manifest and its events, reading no blueprint", async () => {
       const { runs, runId } = seededRun();
       const handler = createEngineHandler(
@@ -5522,6 +5543,13 @@ describe("createEngineHandler", async () => {
 
         const loadedRun = async (runId: string) => (await answer("load-run", { runId })) as Loaded;
 
+        const storyOf = async (runId: string) =>
+          (
+            (await answer("load-run", { runId })) as {
+              story: { header: { values: unknown }; digest: string };
+            }
+          ).story;
+
         const doneIn = (snapshot: Loaded["snapshot"]) =>
           Object.values(snapshot.nodes).filter((state) => state === "done").length;
 
@@ -5664,6 +5692,26 @@ describe("createEngineHandler", async () => {
           const { env } = await startWorkspaceFirst({ values: { go: false } });
 
           expect(env["FD_RUN_CHOICES"]).toBe("");
+          release();
+        });
+
+        it("shows a loaded run the values it used, with the Run dialog's choice over the build's", async () => {
+          const { runId } = await startWorkspaceFirst(autoGoYes);
+
+          const story = await storyOf(runId);
+
+          expect(story.header.values).toEqual({ go: true });
+          expect(story.digest).toContain("Variables: go = true\n");
+          release();
+        });
+
+        it("shows a loaded run the build's values when its Run dialog changed none", async () => {
+          const { runId } = await startWorkspaceFirst({ values: { go: false } });
+
+          const story = await storyOf(runId);
+
+          expect(story.header.values).toEqual({ go: false });
+          expect(story.digest).toContain("Variables: go = false\n");
           release();
         });
 
@@ -6111,6 +6159,13 @@ describe("createEngineHandler", async () => {
               ]),
             );
             expect(envOf(reopened()[0])["FD_RUN_CHOICES"]).toBe(choices);
+            release();
+          });
+
+          it("still shows a run picked up again the values it used", async () => {
+            const { runId } = await pickedUpAgain(finishes("session-1-plan"), autoGoYes);
+
+            expect((await storyOf(runId)).header.values).toEqual({ go: true });
             release();
           });
 
