@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { agentPlaceholder, rule } from "../../../../src/core/compiler/rules/required-settings.js";
+import {
+  agentPlaceholder,
+  instructionsMinimum,
+  rule,
+} from "../../../../src/core/compiler/rules/required-settings.js";
 import { agent, flow, loop, output } from "../../../fixtures/flow-builders.js";
 
 const errorsFor = (node: unknown) =>
@@ -100,9 +104,9 @@ describe("required-settings", () => {
     expect(messageFor(output("S", { settings: { type: "" } }))).toBe("Write the output's type.");
   });
 
-  it("names Agents, Loops and Stops in its rule message", () => {
+  it("names Agents with their Instructions minimum, Loops and Stops in its rule message", () => {
     expect(rule.message).toBe(
-      "Agents need instructions, Loops a condition and Stops an output name and type.",
+      `Agents need instructions of at least ${instructionsMinimum} characters, Loops a condition and Stops an output name and type.`,
     );
   });
 });

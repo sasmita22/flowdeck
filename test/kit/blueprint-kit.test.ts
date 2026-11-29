@@ -19,6 +19,7 @@ import {
 import { agent, flow, output, thenWire, trigger, wire } from "../fixtures/flow-builders.js";
 import { nodeDefaults } from "../../src/core/nodes/defaults.js";
 import { registry } from "../../src/core/nodes/registry.js";
+import { instructionsMinimum } from "../../src/core/compiler/rules/required-settings.js";
 import { frontmatterOf } from "../fixtures/kit-frontmatter.js";
 
 const kitDir = fileURLToPath(new URL("../../kit-blueprint/", import.meta.url));
@@ -207,6 +208,18 @@ describe("the blueprint kit", () => {
       expect(agentSection).not.toMatch(/^\|\s*Role\s*\|/m);
       expect(writeNode()).not.toContain("`role`");
     });
+
+    it.each(["blueprint", "write-node", "copy-flow"])(
+      "%s states the Instructions minimum the rule enforces",
+      (skill) => {
+        const stated = [...readKit(`skills/${skill}/SKILL.md`).matchAll(/(\d+) characters/g)].map(
+          ([, count]) => Number(count),
+        );
+
+        expect(stated.length).toBeGreaterThan(0);
+        expect(stated.every((count) => count === instructionsMinimum)).toBe(true);
+      },
+    );
 
     it("write-node makes every work step an Agent", () => {
       expect(sectionOf(writeNode(), "## Choose the type")).toMatch(
