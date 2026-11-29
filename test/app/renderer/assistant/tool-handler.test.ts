@@ -27,6 +27,7 @@ import {
 import type { Flow, Node } from "../../../../src/core/flow/schema.js";
 import {
   agent,
+  agentInstructions,
   flow,
   flowSettings,
   output,
@@ -1219,7 +1220,7 @@ describe("tool handler adds and changes library nodes", () => {
   });
 
   it.each([
-    ["an Agent", { type: "agent", label: "Given", settings: { instructions: "Review it." } }],
+    ["an Agent", { type: "agent", label: "Given", settings: { instructions: agentInstructions } }],
     ["a node library", { type: "library", label: "Given", settings: { libraryId: "f-review" } }],
   ])("answers %s added loose in a workflow with the loose-node problem", async (_, input) => {
     const { call, canvas } = await ready();

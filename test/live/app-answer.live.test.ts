@@ -29,6 +29,7 @@ import {
   onWorkspaceMainFlow,
   thenWire,
   withSession,
+  liveInstructions,
 } from "../fixtures/flow-builders.js";
 import { createTmpRepo, type TmpRepo } from "../fixtures/tmp-repo.js";
 import { FakeConnectorSource } from "../fakes/fake-connector-source.js";
@@ -189,7 +190,9 @@ describe.skipIf(process.env.FLOWDECK_LIVE !== "1")("answering a Gate from the ap
         [
           gate("q", { settings: { instruction: "Pick a colour: red, blue or green" } }),
           agent("p", {
-            settings: { instructions: "Reply with the colour the user answered, one word." },
+            settings: {
+              instructions: liveInstructions("Reply with the colour the user answered, one word."),
+            },
           }),
         ],
         [thenWire("q", "p")],

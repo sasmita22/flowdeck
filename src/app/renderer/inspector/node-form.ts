@@ -55,7 +55,6 @@ const typeForm = (
 const forms: Record<NodeType, Form> = {
   agent: typeForm(
     {
-      role: "Role",
       instructions: "Instructions",
       model: "Model",
       produces: "Variables it produces",

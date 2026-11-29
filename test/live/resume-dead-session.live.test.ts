@@ -27,7 +27,13 @@ import { pieceNames } from "../../src/core/compiler/pieces.js";
 import { agentType } from "../../src/core/nodes/agent/execute.js";
 import { FakeConnectorSource } from "../fakes/fake-connector-source.js";
 import { FakePullRequests } from "../fakes/fake-pull-requests.js";
-import { gate, onWorkspaceMainFlow, thenWire, withSession } from "../fixtures/flow-builders.js";
+import {
+  gate,
+  onWorkspaceMainFlow,
+  thenWire,
+  withSession,
+  liveInstructions,
+} from "../fixtures/flow-builders.js";
 import { readLines, tokenResults, type TranscriptEntry } from "../fixtures/live-claude.js";
 import { createTmpRepo, type TmpRepo } from "../fixtures/tmp-repo.js";
 import { fakeEngineBuildOptions } from "../fixtures/fake-build-deps.js";
@@ -78,8 +84,9 @@ const reply = (id: string, word: string) => ({
   label: id,
   position: { x: 0, y: 0 },
   settings: {
-    role: "",
-    instructions: `Reply with the single word ${word} and nothing else. Use no tools.`,
+    instructions: liveInstructions(
+      `Reply with the single word ${word} and nothing else. Use no tools.`,
+    ),
     model: "haiku",
   },
 });

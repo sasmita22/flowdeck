@@ -34,8 +34,7 @@
       },
       "parent": "review",
       "settings": {
-        "role": "",
-        "instructions": "Fix the failing tests.",
+        "instructions": "Fix the failing tests. Read each failure the last check reported, find the code that causes it and fix it with the smallest change that works. Change no test to make it pass, and say which failure each change fixes.",
         "model": "sonnet"
       }
     },
@@ -49,8 +48,7 @@
       },
       "parent": "review",
       "settings": {
-        "role": "",
-        "instructions": "Run `npm test` in the repo and report its exit code.",
+        "instructions": "Run `npm test` in the repo and report its exit code. Run it once from the repo root without changing any file, and if it fails, list each failing test with its file and the first line of its error, in the order printed.",
         "model": "sonnet"
       }
     },

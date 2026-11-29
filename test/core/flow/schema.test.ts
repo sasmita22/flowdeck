@@ -28,7 +28,7 @@ const agentNode = {
   label: "P",
   position: { x: 0, y: 0 },
   type: "agent",
-  settings: { role: "", instructions: "Hi", model: "sonnet" },
+  settings: { instructions: "Hi", model: "sonnet" },
 };
 
 const triggerNode = (settings: Record<string, unknown>) => ({

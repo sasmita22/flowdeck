@@ -43,7 +43,6 @@ describe("describeNodeFields", () => {
     [
       "agent",
       [
-        ["text", "role", "node-setting-role"],
         ["multiline", "instructions", "node-setting-instructions"],
         ["select", "model", "node-setting-model"],
         ["rows", "produces", "node-setting-produces"],
@@ -134,6 +133,18 @@ describe("describeNodeFields", () => {
     expect(
       describeNodeFields("agent").find((field) => field.path[0] === "instructions"),
     ).toMatchObject({ placeholder: "Describe the agent's task." });
+  });
+
+  it("shows an Agent's Instructions, Model and Variables, and no Role", () => {
+    const fields = describeNodeFields("agent");
+
+    expect(fields.map((field) => field.label)).toEqual([
+      "Instructions",
+      "Model",
+      "Variables it produces",
+    ]);
+    expect(fields.map((field) => field.path.join("."))).not.toContain("role");
+    expect(fields.map((field) => field.label)).not.toContain("Role");
   });
 
   it("lists no tools field for an Agent", () => {
@@ -403,10 +414,9 @@ describe("applyNodeSetting", () => {
   });
 
   it("adds a produce row to an Agent saved before rows existed", () => {
-    const old = nodeOf("agent", { role: "", instructions: "Go.", model: "sonnet" });
+    const old = nodeOf("agent", { instructions: "Go.", model: "sonnet" });
 
     expect(applied(old, ["produces"], { row: "add" }).settings).toEqual({
-      role: "",
       instructions: "Go.",
       model: "sonnet",
       produces: [{ variable: "", yesIf: "", noIf: "" }],

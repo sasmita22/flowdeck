@@ -71,7 +71,9 @@ describe.skipIf(process.env.FLOWDECK_LIVE !== "1")("run story, with real claude 
         [
           builders.trigger("t"),
           {
-            ...builders.agent("p1", { settings: { instructions: "Say hi.", model: "haiku" } }),
+            ...builders.agent("p1", {
+              settings: { instructions: builders.liveInstructions("Say hi."), model: "haiku" },
+            }),
             label: "Say hello",
           },
           { ...builders.gate("g1"), label: "Review the greeting" },

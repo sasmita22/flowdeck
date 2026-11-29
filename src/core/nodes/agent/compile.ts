@@ -17,8 +17,8 @@ export function compileAgent(
   content: string;
 } {
   const { piece, scope, values = {} } = inputs;
-  const { role, instructions, model } = node.settings;
-  const draft = role === "" ? node.label : role;
+  const { instructions, model } = node.settings;
+  const draft = fillVariables(instructions, values);
   const fields: [string, string | undefined][] = [
     ["name", piece],
     ["description", `${scopeLine(scope)} ${draft}`],
@@ -35,7 +35,7 @@ export function compileAgent(
     "## Inputs",
     handoffFolderLine(scope.repo, scope.kind),
     "## Steps",
-    fillVariables(instructions, values),
+    draft,
     "## Output",
     "## When to stop",
     "Stop once the output is written.",

@@ -24,12 +24,11 @@ type World = {
 
 const agent: StoredNode = {
   type: "agent",
-  settings: { role: "", instructions: "Review", model: "sonnet" },
+  settings: { instructions: "Review", model: "sonnet" },
 };
 const producer: StoredNode = {
   type: "agent",
   settings: {
-    role: "",
     instructions: "Review",
     model: "sonnet",
     produces: [{ variable: "approved", yesIf: "tests pass", noIf: "tests fail" }],

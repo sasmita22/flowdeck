@@ -78,8 +78,7 @@ const standardProblems = (current: Flow) => {
   return steps.flatMap((node) => {
     const problems: string[] = [];
     if (node.type === "agent") {
-      const { role, instructions } = node.settings as { role: string; instructions: string };
-      if (role.trim() === "") problems.push(`${node.id}: no role`);
+      const { instructions } = node.settings as { instructions: string };
       if (instructions.trim() === "") problems.push(`${node.id}: no instructions`);
       if (!/^Expected output:[ \t]*\S/m.test(instructions)) {
         problems.push(`${node.id}: no "Expected output:" line`);

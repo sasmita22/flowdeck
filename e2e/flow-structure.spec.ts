@@ -13,6 +13,7 @@ import {
 import type { Flow } from "../src/core/flow/schema.js";
 import {
   agent,
+  agentInstructions,
   bareFlow,
   flow,
   inOneSession,
@@ -362,7 +363,7 @@ for (const container of ["loop"] as const) {
     await window.getByTestId("node-setting-condition").fill("The work is done.");
     await window.getByTestId("node-setting-condition").blur();
     await window.getByTestId("node-agent-1").click();
-    await window.getByTestId("node-setting-instructions").fill("Say done.");
+    await window.getByTestId("node-setting-instructions").fill(`Say done. ${agentInstructions}`);
     await window.getByTestId("node-setting-instructions").blur();
     await window.getByTestId(controlTestIds.zoomOut).click();
     await connectPorts(

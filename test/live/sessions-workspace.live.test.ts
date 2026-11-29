@@ -9,7 +9,7 @@ import { TmuxSessionHost } from "../../src/adapters/tmux/tmux-session-host.js";
 import type { HumanWaiter, WaitRequest } from "../../src/core/run/wait.js";
 import { sessionWorktree, workspaceFolder } from "../../src/core/run/workspace.js";
 import { findClaudeTranscript, useTempClaudeConfig } from "../fixtures/claude-config.js";
-import { sessionsWorkflow } from "../fixtures/flow-builders.js";
+import { sessionsWorkflow, liveInstructions } from "../fixtures/flow-builders.js";
 import {
   killTmuxServer,
   readLines,
@@ -122,8 +122,9 @@ describe.skipIf(process.env.FLOWDECK_LIVE !== "1")("a session container and the 
                 settings: {
                   ...copy.settings,
                   model,
-                  instructions:
+                  instructions: liveInstructions(
                     "Copy ../../../workspace/note.md to copy.md. Then append x to ../../../workspace/note.md.",
+                  ),
                 },
               }
             : node,

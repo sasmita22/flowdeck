@@ -44,7 +44,9 @@ describe.skipIf(process.env.FLOWDECK_LIVE !== "1")("a live run and the user's Cl
       const parsed = builders.workspaceFlow(
         [
           builders.trigger("t"),
-          builders.agent("p1", { settings: { instructions: "Reply ok.", model: "haiku" } }),
+          builders.agent("p1", {
+            settings: { instructions: builders.liveInstructions("Reply ok."), model: "haiku" },
+          }),
           builders.output("stop"),
         ],
         [builders.thenWire("t", "p1"), builders.thenWire("p1", "stop")],

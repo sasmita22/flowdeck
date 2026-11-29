@@ -20,7 +20,7 @@ import { pieceNames } from "../../src/core/compiler/pieces.js";
 import { scopeLine, scopeOf } from "../../src/core/compiler/scope-line.js";
 import type { Flow } from "../../src/core/flow/schema.js";
 import { agentPrompt, agentTurnNode } from "../../src/core/nodes/agent/execute.js";
-import { agent, asWorkflow, onMainFlow } from "../fixtures/flow-builders.js";
+import { agent, asWorkflow, onMainFlow, liveInstructions } from "../fixtures/flow-builders.js";
 import { killTmuxServer, removeClaudeSessions, sleep } from "../fixtures/live-claude.js";
 import {
   draftsOnly,
@@ -154,8 +154,7 @@ function liveFlow(steps: AgentSpec[]): Flow {
           type: "agent",
           position: at(index + 1),
           settings: {
-            role: "",
-            instructions: step.instructions,
+            instructions: liveInstructions(step.instructions),
             model: "haiku",
           },
         })),

@@ -9,6 +9,7 @@ import { newCanvasFlow } from "../../src/app/renderer/canvas/store.js";
 import type { Flow } from "../../src/core/flow/schema.js";
 import type { HumanWaiter, WaitRequest } from "../../src/core/run/wait.js";
 import { liveEngine, type LiveEngine } from "../fixtures/live-engine.js";
+import { liveInstructions } from "../fixtures/flow-builders.js";
 import { createTmpRepo, type TmpRepo } from "../fixtures/tmp-repo.js";
 import { claudeConfigDir, useTempClaudeConfig } from "../fixtures/claude-config.js";
 
@@ -38,8 +39,7 @@ function newBlueprint(): Flow {
         type: "agent",
         position: at(1),
         settings: {
-          role: "",
-          instructions: `Create the file ${fileName} containing ok.`,
+          instructions: liveInstructions(`Create the file ${fileName} containing ok.`),
           model: "haiku",
         },
       },

@@ -27,6 +27,7 @@ import { FakeWaiter } from "../../fakes/fake-waiter.js";
 import { FakeWorktree } from "../../fakes/fake-worktree.js";
 import {
   agent,
+  agentInstructions,
   branch,
   fork,
   gate,
@@ -219,7 +220,7 @@ describe("run controls", () => {
     it("offers each not-defined yes/no variable with the build's value, and no text variable", async () => {
       const ticketed = onWorkspaceMainFlow(
         [
-          agent("plan", { settings: { instructions: "Fix {{ticket}}." } }),
+          agent("plan", { settings: { instructions: `Fix {{ticket}}. ${agentInstructions}` } }),
           branch("b", "deep"),
           agent("yes"),
           agent("no"),

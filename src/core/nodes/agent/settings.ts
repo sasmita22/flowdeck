@@ -18,7 +18,6 @@ export const produceRow = z
 export type ProduceRow = z.infer<typeof produceRow>;
 
 const shape = {
-  role: z.string(),
   instructions: z.string(),
   model: z.string(),
   produces: z.array(produceRow).optional(),

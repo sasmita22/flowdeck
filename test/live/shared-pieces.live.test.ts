@@ -7,7 +7,7 @@ import { prepareKit } from "../../src/adapters/node-fs/kit-copy.js";
 import { buildReportSchema, type BuildReport } from "../../src/core/compiler/build-report.js";
 import { sharedPath } from "../../src/core/compiler/shared.js";
 import type { Flow } from "../../src/core/flow/schema.js";
-import { agent, onMainFlow, thenWire } from "../fixtures/flow-builders.js";
+import { agent, onMainFlow, thenWire, liveInstructions } from "../fixtures/flow-builders.js";
 import { liveEngine, realBuildAgents } from "../fixtures/live-engine.js";
 import {
   checkRecorded,
@@ -30,7 +30,7 @@ const threeAgents = (jobs: Record<string, string>): Flow => {
   return onMainFlow(
     ids.map((id) =>
       agent(id, {
-        settings: { role: "", instructions: jobs[id], model: "haiku" },
+        settings: { instructions: liveInstructions(jobs[id] ?? ""), model: "haiku" },
       }),
     ),
     ids.slice(1).map((id, index) => thenWire(ids[index] ?? "", id)),

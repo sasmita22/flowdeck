@@ -19,8 +19,7 @@
         "y": 0
       },
       "settings": {
-        "role": "",
-        "instructions": "Reply with the single word ONE.",
+        "instructions": "This step only checks that the run works from start to finish. Do nothing beyond the one task below: read no other file, run no other command, ask no question and change nothing else in the repo. Reply with the single word ONE.",
         "model": "haiku"
       }
     },
@@ -33,8 +32,7 @@
         "y": 0
       },
       "settings": {
-        "role": "",
-        "instructions": "Reply with the single word TWO.",
+        "instructions": "This step only checks that the run works from start to finish. Do nothing beyond the one task below: read no other file, run no other command, ask no question and change nothing else in the repo. Reply with the single word TWO.",
         "model": "haiku"
       }
     },
@@ -47,8 +45,7 @@
         "y": 0
       },
       "settings": {
-        "role": "",
-        "instructions": "Use the Write tool to create {{repo}}/ok.txt containing exactly: ok",
+        "instructions": "This step only checks that the run works from start to finish. Do nothing beyond the one task below: read no other file, run no other command, ask no question and change nothing else in the repo. Use the Write tool to create {{repo}}/ok.txt containing exactly: ok",
         "model": "haiku"
       }
     },

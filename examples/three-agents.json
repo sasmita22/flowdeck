@@ -19,8 +19,7 @@
         "y": 0
       },
       "settings": {
-        "role": "",
-        "instructions": "Write a plan for the ticket to plan.md.",
+        "instructions": "Write a plan for the ticket to plan.md. Read the ticket and the code it touches, then list the changes in the order to make them, naming each file and what changes in it, and the tests that will show the change works.",
         "model": "sonnet"
       }
     },
@@ -33,8 +32,7 @@
         "y": 0
       },
       "settings": {
-        "role": "",
-        "instructions": "Implement the plan in plan.md, then write what changed to changes.md.",
+        "instructions": "Implement the plan in plan.md, then write what changed to changes.md. Make each change the plan lists in order and run the tests it names. In changes.md, list each file you changed and one line on what changed in it.",
         "model": "sonnet"
       }
     },
@@ -47,8 +45,7 @@
         "y": 0
       },
       "settings": {
-        "role": "",
-        "instructions": "Summarise what changed, from changes.md.",
+        "instructions": "Summarise what changed, from changes.md. Read it and write a short summary for a reviewer: what the change does, which files it touches and anything left undone. Keep to what changes.md says and add nothing it does not say.",
         "model": "sonnet"
       }
     },

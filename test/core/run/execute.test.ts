@@ -705,7 +705,7 @@ describe("execute wiring", () => {
           id: "n1",
           type: "agent",
           label: "n1",
-          settings: { role: "", instructions: "Do it.", model: "sonnet", tools: [] },
+          settings: { instructions: "Do it.", model: "sonnet", tools: [] },
         },
       ],
     }),
@@ -990,7 +990,7 @@ describe("execute wiring", () => {
           type: "agent",
           label: "b",
           parent: "l1",
-          settings: { role: "", instructions: "Do it.", model: "haiku", tools: [] },
+          settings: { instructions: "Do it.", model: "haiku", tools: [] },
         },
       ],
     });

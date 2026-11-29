@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { pieceNames } from "../../src/core/compiler/pieces.js";
 import { defaultPermissionMode } from "../../src/core/flow/choices.js";
-import { asWorkspaceWorkflow } from "../fixtures/flow-builders.js";
+import { asWorkspaceWorkflow, liveInstructions } from "../fixtures/flow-builders.js";
 import type { StoredEvent } from "../../src/core/run/store.js";
 import type { TurnEvents } from "../../src/core/run/turns.js";
 import type { HumanWaiter, WaitRequest } from "../../src/core/run/wait.js";
@@ -66,7 +66,6 @@ function liveFlow() {
           position: at(2),
           parent: "l1",
           settings: {
-            role: "",
             instructions: reviewText,
             model: "haiku",
             writes: ["review.md"],
@@ -79,8 +78,7 @@ function liveFlow() {
           position: at(3),
           parent: "l1",
           settings: {
-            role: "",
-            instructions: fixText,
+            instructions: liveInstructions(fixText),
             model: "haiku",
             given: ["review.md"],
           },

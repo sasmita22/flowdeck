@@ -26,7 +26,6 @@ const base = (settings: Record<string, unknown> = flowSettings): Flow =>
   );
 
 const agentSettings = (extra: { instructions?: string; tools?: string[] }) => ({
-  role: "implementer",
   instructions: "Implement the plan.",
   model: "sonnet",
   tools: [],

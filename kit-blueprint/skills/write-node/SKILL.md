@@ -1,6 +1,6 @@
 ---
 name: write-node
-description: How to write one blueprint node well - choosing its type, an Agent's role, instructions and expected output, what it builds on, the files it hands on, and the yes/no variables it produces. Read before adding a node or editing a node's settings.
+description: How to write one blueprint node well - choosing its type, an Agent's instructions and expected output, what it builds on, the files it hands on, and the yes/no variables it produces. Read before adding a node or editing a node's settings.
 ---
 
 # Write a node
@@ -9,7 +9,7 @@ A node is one step of the user's work. Write it so the build agents can turn it 
 
 ## Choose the type
 
-Every work step is an `agent`: a subagent with its own role and model, which knows only what its instructions tell it. That holds for a step that runs a command too: the Agent's instructions say which command to run and what to report. The other types are not work:
+Every work step is an `agent`: a subagent with its own model, which knows only what its instructions tell it. That holds for a step that runs a command too: the Agent's instructions say which command to run and what to report. The other types are not work:
 
 - The user looking before the work goes on, or the run stopping when something holds, is a `gate`.
 - Repeating, parallel work and picking a path are `loop`, `fork` and `join`, and `branch`, around Agents.
@@ -18,14 +18,13 @@ If what the user said fits more than one type, ask which they mean instead of pi
 
 ## Agent node
 
-| Part            | Where it goes                                                | What it says                                                                            |
-| --------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
-| Role            | `role`                                                       | Who the subagent is, in one line, for example "Reviewer of the change against the plan" |
-| Instructions    | `instructions`                                               | What to do, as steps in order, then what to hand back                                   |
-| Expected output | The last line of `instructions`, starting `Expected output:` | The file it writes and what that file holds, or the reply it ends with                  |
-| Produces        | `produces` (rows, see below)                                 | Each yes/no variable it sets at the end of its turn, for a later Branch to decide on    |
+| Part            | Where it goes                                                | What it says                                                                         |
+| --------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
+| Instructions    | `instructions`                                               | What to do, as steps in order, then what to hand back                                |
+| Expected output | The last line of `instructions`, starting `Expected output:` | The file it writes and what that file holds, or the reply it ends with               |
+| Produces        | `produces` (rows, see below)                                 | Each yes/no variable it sets at the end of its turn, for a later Branch to decide on |
 
-The Agent settings have no expected output field, which is why it is a line in `instructions`. Leave `model` at its default unless the user names one.
+The Agent settings have no expected output field, which is why it is a line in `instructions`. Instructions need at least 200 characters. Leave `model` at its default unless the user names one.
 
 A good Agent does one job, with its steps in the user's words. An Agent that is not the first step on the main flow says in its `instructions` what it builds on: the file it reads, named as the earlier node names it. Its instructions also name every file it leaves for a later node.
 

@@ -16,6 +16,7 @@ import { modelChoices } from "../src/core/flow/choices.js";
 import type { Flow, FlowContainer } from "../src/core/flow/schema.js";
 import {
   agent,
+  agentInstructions,
   gate,
   onWorkspaceMainFlow,
   thenWire,
@@ -94,7 +95,7 @@ const argvLog = () => join(bin, "argv.log");
 const blueprint = (): Flow => {
   const built = onWorkspaceMainFlow(
     [
-      agent("p1", { settings: { instructions: "Work on {{ticket}}." } }),
+      agent("p1", { settings: { instructions: `Work on {{ticket}}. ${agentInstructions}` } }),
       gate("g1", { settings: { instruction: "Check the plan" } }),
       agent("s2"),
     ],

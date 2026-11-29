@@ -3,7 +3,7 @@ import { mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { asWorkspaceWorkflow } from "../fixtures/flow-builders.js";
+import { asWorkspaceWorkflow, liveInstructions } from "../fixtures/flow-builders.js";
 import type { HumanWaiter, WaitRequest } from "../../src/core/run/wait.js";
 import { transcriptTail } from "../fixtures/live-evidence.js";
 import {
@@ -44,7 +44,7 @@ function liveFlow(instructions: string) {
           label: "Run",
           type: "agent",
           position: at(1),
-          settings: { role: "", instructions, model: "haiku" },
+          settings: { instructions: liveInstructions(instructions), model: "haiku" },
         },
         {
           id: "o",
