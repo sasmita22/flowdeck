@@ -160,10 +160,24 @@ export const barBounds = (flow: Flow, bar: Node, x = bar.position.x): Bounds | n
   };
 };
 
+type Span = Pick<Bounds, "left" | "right">;
+
+export const barLabelSpan = (bar: Node, { left, right }: Span): Span => {
+  const centre = (left + right) / 2;
+  const half = labelTextWidth(bar.label, "body") / 2;
+  return { left: centre - half, right: centre + half };
+};
+
 const labelledBarBounds = (flow: Flow, bar: Node): Bounds => {
   const bounds = labelledBounds(bar);
   const drawnTop = (barBounds(flow, bar) ?? bounds).top;
-  return { ...bounds, top: drawnTop - BAR_LABEL_RESERVE };
+  const label = barLabelSpan(bar, bounds);
+  return {
+    left: Math.min(bounds.left, label.left + FRAME_PADDING),
+    top: drawnTop - BAR_LABEL_RESERVE,
+    right: Math.max(bounds.right, label.right - FRAME_PADDING),
+    bottom: bounds.bottom,
+  };
 };
 
 const memberBounds = (flow: Flow, node: Node): Bounds => {

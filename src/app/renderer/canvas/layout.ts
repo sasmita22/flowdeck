@@ -7,6 +7,7 @@ import { nodeLook } from "../nodes/look.js";
 import type { Move } from "./commands.js";
 import {
   BAR_LABEL_RESERVE,
+  barLabelSpan,
   FRAME_PADDING,
   hasSideLabel,
   isContainer,
@@ -28,7 +29,11 @@ type Laid = {
   elk: ElkNode;
 };
 
-type Room = ReadonlyMap<string, number>;
+type Sides = { top: number; left: number; right: number };
+
+type Room = ReadonlyMap<string, Sides>;
+
+const noRoom: Sides = { top: 0, left: 0, right: 0 };
 
 type Packed = Size & { boxes: Map<string, Box> };
 
@@ -81,9 +86,9 @@ const sectionOptions: LayoutOptions = {
   "elk.padding": "[top=0,left=0,bottom=0,right=0]",
 };
 
-const containerOptions = (room = 0): LayoutOptions => ({
+const containerOptions = ({ top, left, right } = noRoom): LayoutOptions => ({
   ...layerGap,
-  "elk.padding": `[top=${FRAME_PADDING + room},left=${FRAME_PADDING},bottom=${FRAME_PADDING},right=${FRAME_PADDING}]`,
+  "elk.padding": `[top=${FRAME_PADDING + top},left=${FRAME_PADDING + left},bottom=${FRAME_PADDING},right=${FRAME_PADDING + right}]`,
 });
 
 const connectedGroups = (
@@ -408,14 +413,14 @@ const pack = (
   rowWidth: number,
   links: readonly Link[],
   margin = FRAME_PADDING,
-  room = 0,
+  room = noRoom,
 ): Packed => {
   const items = (frame.children ?? []).map(itemOf).sort((a, b) => a.left - b.left);
   const boxes = new Map<string, Box>();
-  let top = margin + room;
+  let top = margin + room.top;
   let width = 0;
   for (const row of rowsOf(blocksOf(items), rowWidth)) {
-    const dx = margin - row.left;
+    const dx = margin + room.left - row.left;
     const placed = new Map<string, Placed>();
     for (const [index, block] of row.blocks.entries()) {
       const dy = shiftOf(block, placed, links);
@@ -431,7 +436,7 @@ const pack = (
     width = Math.max(width, row.right - row.left);
   }
   return {
-    width: width + 2 * margin,
+    width: width + 2 * margin + room.left + room.right,
     height: top - LAYER_GAP + margin,
     boxes,
   };
@@ -536,14 +541,18 @@ const labelRoom = (flow: Flow, laid: Laid): Room =>
       if (frame === undefined) return [];
       const innerTop = frame.y + FRAME_PADDING;
       const members = new Set(nodes);
-      const barTops = flow.nodes
-        .filter((node) => members.has(node.id) && isBar(node))
-        .flatMap((bar) => {
-          const found = laid.boxes.get(bar.id);
-          return found === undefined ? [] : [barTop(flow, bar, laid) ?? found.y];
-        });
-      const room = Math.max(0, ...barTops.map((top) => BAR_LABEL_RESERVE - (top - innerTop)));
-      return room > 0 ? [[id, room] as const] : [];
+      const bars = flow.nodes.flatMap((bar) => {
+        const found = members.has(bar.id) && isBar(bar) ? laid.boxes.get(bar.id) : undefined;
+        if (found === undefined) return [];
+        const label = barLabelSpan(bar, { left: found.x, right: found.x + found.width });
+        return [{ top: barTop(flow, bar, laid) ?? found.y, ...label }];
+      });
+      const sides: Sides = {
+        top: Math.max(0, ...bars.map(({ top }) => BAR_LABEL_RESERVE - (top - innerTop))),
+        left: Math.max(0, ...bars.map(({ left }) => frame.x - left)),
+        right: Math.max(0, ...bars.map(({ right }) => right - (frame.x + frame.width))),
+      };
+      return sides.top + sides.left + sides.right > 0 ? [[id, sides] as const] : [];
     }),
   );
 
