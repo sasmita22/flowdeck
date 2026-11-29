@@ -5,8 +5,8 @@ import type { CanvasNote, Flow, FlowContainer, Node, Wire } from "../../../core/
 import { flowContainerOf } from "../../../core/flow/structure.js";
 import { nodeLook } from "../nodes/look.js";
 import {
+  barBounds,
   bodyFrameBounds,
-  boundsOf,
   containerMoves,
   flowContainerBounds,
   flowContainerMoves,
@@ -91,33 +91,6 @@ export const edgeId = (wire: Wire): string => {
 const isBarType = (type: Node["type"] | undefined) => type === "fork" || type === "join";
 
 const isBar = (node: Node) => isBarType(node.type);
-
-const branchesOf = (flow: Flow, bar: Node): Node[] => {
-  const ids = new Set(
-    flow.wires.flatMap(({ kind, from, to }) => {
-      if (kind !== "then") return [];
-      if (bar.type === "fork" && from.node === bar.id) return [to.node];
-      if (bar.type === "join" && to.node === bar.id) return [from.node];
-      return [];
-    }),
-  );
-  return flow.nodes.filter((node) => ids.has(node.id));
-};
-
-const barBounds = (flow: Flow, bar: Node, x = bar.position.x): Bounds | null => {
-  const branches = branchesOf(flow, bar)
-    .filter((node) => !isBar(node))
-    .map(boundsOf);
-  if (branches.length === 0) return null;
-  const { width, height } = nodeLook(bar.type).box;
-  const top = Math.min(...branches.map((branch) => branch.top));
-  return {
-    left: x,
-    top,
-    right: x + width,
-    bottom: Math.max(top + height, ...branches.map(({ bottom }) => bottom)),
-  };
-};
 
 const frameView = (
   id: string,

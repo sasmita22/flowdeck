@@ -1,7 +1,11 @@
 import { moveNodes } from "../../../../src/app/renderer/canvas/commands.js";
 import {
+  BAR_LABEL_GAP,
+  BAR_LABEL_LINE_HEIGHT,
   boundsOf,
   FRAME_PADDING,
+  FRAME_TITLE_LINE_HEIGHT,
+  FRAME_TITLE_TOP,
   labelledBounds,
   type Bounds,
 } from "../../../../src/app/renderer/canvas/frames.js";
@@ -37,6 +41,24 @@ export const overlaps = (a: Bounds, b: Bounds) =>
 const barCaptionWidth = 170;
 
 const captionHeight = 4 + 14.85;
+
+export const barLabelBox = ({ left, top, right }: Bounds): Bounds => {
+  const centre = (left + right) / 2;
+  const bottom = top - BAR_LABEL_GAP;
+  return {
+    left: centre - barCaptionWidth / 2,
+    top: bottom - BAR_LABEL_LINE_HEIGHT,
+    right: centre + barCaptionWidth / 2,
+    bottom,
+  };
+};
+
+export const frameTitleBox = ({ left, top, right }: Bounds): Bounds => ({
+  left,
+  top: top + FRAME_TITLE_TOP,
+  right,
+  bottom: top + FRAME_TITLE_TOP + FRAME_TITLE_LINE_HEIGHT,
+});
 
 type Clearance = { owner: string; name: string; bounds: Bounds };
 

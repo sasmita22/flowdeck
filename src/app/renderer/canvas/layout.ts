@@ -5,7 +5,14 @@ import { flowContainerOf } from "../../../core/flow/structure.js";
 import { parallelSections } from "../../../core/nodes/fork/execute.js";
 import { nodeLook } from "../nodes/look.js";
 import type { Move } from "./commands.js";
-import { FRAME_PADDING, hasSideLabel, isContainer, sideLabelSpan, widthOf } from "./frames.js";
+import {
+  BAR_LABEL_RESERVE,
+  FRAME_PADDING,
+  hasSideLabel,
+  isContainer,
+  sideLabelSpan,
+  widthOf,
+} from "./frames.js";
 
 type Position = { x: number; y: number };
 
@@ -13,7 +20,15 @@ type Size = { width: number; height: number };
 
 type Box = Position & Size;
 
-type Laid = { width: number; boxes: Map<string, Box>; wide: Set<string>; elk: ElkNode };
+type Laid = {
+  width: number;
+  boxes: Map<string, Box>;
+  frames: Map<string, Box>;
+  wide: Set<string>;
+  elk: ElkNode;
+};
+
+type Room = ReadonlyMap<string, number>;
 
 type Packed = Size & { boxes: Map<string, Box> };
 
@@ -66,10 +81,10 @@ const sectionOptions: LayoutOptions = {
   "elk.padding": "[top=0,left=0,bottom=0,right=0]",
 };
 
-const containerOptions: LayoutOptions = {
+const containerOptions = (room = 0): LayoutOptions => ({
   ...layerGap,
-  "elk.padding": `[top=${FRAME_PADDING},left=${FRAME_PADDING},bottom=${FRAME_PADDING},right=${FRAME_PADDING}]`,
-};
+  "elk.padding": `[top=${FRAME_PADDING + room},left=${FRAME_PADDING},bottom=${FRAME_PADDING},right=${FRAME_PADDING}]`,
+});
 
 const connectedGroups = (
   children: readonly ElkNode[],
@@ -149,6 +164,7 @@ const graphOf = (
   elkIds: Map<string, string>,
   options: LayoutOptions,
   packed: ReadonlyMap<string, Packed>,
+  room: Room,
 ): ElkNode => {
   const childrenOf = new Map<string | undefined, Node[]>();
   for (const node of flow.nodes) {
@@ -183,7 +199,7 @@ const graphOf = (
   }
   const frames: ElkNode[] = flow.containers.map((_, index) => ({
     id: `c${index}`,
-    layoutOptions: containerOptions,
+    layoutOptions: containerOptions(room.get(`c${index}`)),
     children: [],
   }));
   const frameOf = new Map(
@@ -263,12 +279,13 @@ const elkIdsOf = (flow: Flow): Map<string, string> =>
 const layOut = async (
   flow: Flow,
   canvas: Size,
+  room: Room,
   options: LayoutOptions = {},
   packed: ReadonlyMap<string, Packed> = new Map(),
   packsRoot = false,
 ): Promise<Laid> => {
   const elkIds = elkIdsOf(flow);
-  const laid = await (await loadEngine()).layout(graphOf(flow, elkIds, options, packed));
+  const laid = await (await loadEngine()).layout(graphOf(flow, elkIds, options, packed, room));
   const rootPack =
     packsRoot && (laid.width ?? 0) > canvas.width
       ? pack(laid, canvas.width, linksOf(laid), 0)
@@ -289,7 +306,8 @@ const layOut = async (
   const wide = new Set(
     [...elkBoxes].flatMap(([id, { width }]) => (width > canvas.width ? [id] : [])),
   );
-  return { width: rootPack?.width ?? laid.width ?? 0, boxes, wide, elk: laid };
+  const frames = new Map([...elkBoxes].filter(([id]) => id.startsWith("c")));
+  return { width: rootPack?.width ?? laid.width ?? 0, boxes, frames, wide, elk: laid };
 };
 
 const ELK_DEFAULT_LAYER_GAP = 20;
@@ -390,10 +408,11 @@ const pack = (
   rowWidth: number,
   links: readonly Link[],
   margin = FRAME_PADDING,
+  room = 0,
 ): Packed => {
   const items = (frame.children ?? []).map(itemOf).sort((a, b) => a.left - b.left);
   const boxes = new Map<string, Box>();
-  let top = margin;
+  let top = margin + room;
   let width = 0;
   for (const row of rowsOf(blocksOf(items), rowWidth)) {
     const dx = margin - row.left;
@@ -448,7 +467,7 @@ const holdsOnlyCanvasEnds = (flow: Flow, root: readonly ElkNode[]): boolean => {
   return rootLeavesOf(root).every((id) => ends.has(id));
 };
 
-const wrapped = (flow: Flow, canvas: Size, unwrapped: Laid): Promise<Laid> => {
+const wrapped = (flow: Flow, canvas: Size, unwrapped: Laid, room: Room): Promise<Laid> => {
   const rowWidth = canvas.width - 2 * FRAME_PADDING;
   const links = linksOf(unwrapped.elk);
   const root = unwrapped.elk.children ?? [];
@@ -456,11 +475,21 @@ const wrapped = (flow: Flow, canvas: Size, unwrapped: Laid): Promise<Laid> => {
   const packed = new Map(
     drawn
       .filter(({ id }) => unwrapped.wide.has(id))
-      .map((frame) => [frame.id, pack(frame, rowWidth, links)] as const),
+      .map(
+        (frame) =>
+          [frame.id, pack(frame, rowWidth, links, FRAME_PADDING, room.get(frame.id))] as const,
+      ),
   );
   if (drawn.length > 0)
-    return layOut(flow, canvas, {}, packed, drawn.length > 1 || !holdsOnlyCanvasEnds(flow, root));
-  return layOut(flow, canvas, {
+    return layOut(
+      flow,
+      canvas,
+      room,
+      {},
+      packed,
+      drawn.length > 1 || !holdsOnlyCanvasEnds(flow, root),
+    );
+  return layOut(flow, canvas, room, {
     "elk.layered.wrapping.strategy": "MULTI_EDGE",
     "elk.aspectRatio": String(wrapRatio(flow, canvas)),
   });
@@ -499,13 +528,40 @@ const placeOf = (flow: Flow, node: Node, laid: Laid): Position | undefined => {
   return { x: Math.round(found.x + offset), y: Math.round(y) };
 };
 
+const labelRoom = (flow: Flow, laid: Laid): Room =>
+  new Map(
+    flow.containers.flatMap(({ nodes }, index) => {
+      const id = `c${index}`;
+      const frame = laid.frames.get(id);
+      if (frame === undefined) return [];
+      const innerTop = frame.y + FRAME_PADDING;
+      const members = new Set(nodes);
+      const barTops = flow.nodes
+        .filter((node) => members.has(node.id) && isBar(node))
+        .flatMap((bar) => {
+          const found = laid.boxes.get(bar.id);
+          return found === undefined ? [] : [barTop(flow, bar, laid) ?? found.y];
+        });
+      const room = Math.max(0, ...barTops.map((top) => BAR_LABEL_RESERVE - (top - innerTop)));
+      return room > 0 ? [[id, room] as const] : [];
+    }),
+  );
+
+const arranged = async (flow: Flow, canvasSize: Size, room: Room): Promise<Laid> => {
+  const unwrapped = await layOut(flow, canvasSize, room);
+  return alignedBranches(
+    flow,
+    unwrapped.width <= canvasSize.width
+      ? unwrapped
+      : await wrapped(flow, canvasSize, unwrapped, room),
+  );
+};
+
 export async function tidyMoves(flow: Flow, canvasSize: Size): Promise<Move[]> {
   if (flow.nodes.length === 0) return [];
-  const unwrapped = await layOut(flow, canvasSize);
-  const laid = alignedBranches(
-    flow,
-    unwrapped.width <= canvasSize.width ? unwrapped : await wrapped(flow, canvasSize, unwrapped),
-  );
+  const first = await arranged(flow, canvasSize, new Map());
+  const room = labelRoom(flow, first);
+  const laid = room.size === 0 ? first : await arranged(flow, canvasSize, room);
   return flow.nodes.flatMap((node) => {
     const to = placeOf(flow, node, laid);
     if (to === undefined || (to.x === node.position.x && to.y === node.position.y)) return [];

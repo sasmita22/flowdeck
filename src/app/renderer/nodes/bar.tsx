@@ -1,5 +1,10 @@
 import type { NodeProps } from "@xyflow/react";
-import { labelFonts, labelTextWidth } from "../canvas/frames.js";
+import {
+  BAR_LABEL_GAP,
+  BAR_LABEL_LINE_HEIGHT,
+  labelFonts,
+  labelTextWidth,
+} from "../canvas/frames.js";
 import { nodeTitle } from "../canvas/palette-items.js";
 import { nodeLook } from "./look.js";
 import { barLook } from "./outlines.js";
@@ -72,13 +77,14 @@ export function ParallelBar({
           bottom: "100%",
           left: "50%",
           transform: "translateX(-50%)",
-          marginBottom: 6,
+          marginBottom: BAR_LABEL_GAP,
           maxWidth: Math.max(170, labelWidth),
           overflow: "hidden",
           textOverflow: "ellipsis",
           whiteSpace: "nowrap",
           color: "var(--fg)",
           font: labelFonts.body,
+          lineHeight: `${BAR_LABEL_LINE_HEIGHT}px`,
         }}
       >
         {data.label}

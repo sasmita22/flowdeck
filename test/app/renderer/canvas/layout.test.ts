@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Move } from "../../../../src/app/renderer/canvas/commands.js";
 import {
+  BAR_LABEL_RESERVE,
   bodyFrameBounds,
   boundsOf,
+  FRAME_PADDING,
   flowContainerBounds,
   sideLabelSpan,
   type Bounds,
@@ -35,7 +37,16 @@ import {
   wire,
   workspaceContainer,
 } from "../../../fixtures/flow-builders.js";
-import { box, canvas, clearancePairs, drawnBoxes, overlaps, tidied } from "./canvas-geometry.js";
+import {
+  barLabelBox,
+  box,
+  canvas,
+  clearancePairs,
+  drawnBoxes,
+  frameTitleBox,
+  overlaps,
+  tidied,
+} from "./canvas-geometry.js";
 
 const canvasWidths = [860, 1000, 1200, 1400, 1600];
 
@@ -401,6 +412,12 @@ const inSession = (
   wires: readonly (readonly [string, string])[],
 ) => ({ shape, scope: "session-1", flow: () => droppedInSession(types, wires) });
 
+const unfinishedForkAndSpareAgent = inSession(
+  "an unfinished Fork and a spare Agent",
+  ["fork", "agent", "agent", "agent"],
+  [startToAgent, forkToAgent],
+);
+
 const unfinishedBars: { shape: string; scope: string; flow: () => Flow }[] = [
   inSession(
     "an unfinished Fork beside an Agent wired from the session Start",
@@ -412,11 +429,7 @@ const unfinishedBars: { shape: string; scope: string; flow: () => Flow }[] = [
     ["fork", "agent", "agent"],
     [startToAgent, forkToAgent, ["agent-1", "fork-1"]],
   ),
-  inSession(
-    "an unfinished Fork and a spare Agent",
-    ["fork", "agent", "agent", "agent"],
-    [startToAgent, forkToAgent],
-  ),
+  unfinishedForkAndSpareAgent,
   inSession(
     "an unfinished Fork and a Gate",
     ["fork", "agent", "agent", "gate"],
@@ -455,6 +468,211 @@ const unfinishedBars: { shape: string; scope: string; flow: () => Flow }[] = [
 ];
 
 const clearWidths = [...canvasWidths, 400];
+
+const firstRowBars: { shape: string; flow: () => Flow }[] = [
+  unfinishedForkAndSpareAgent,
+  {
+    shape: "a complete Parallel section not wired from the session Start",
+    flow: () =>
+      droppedInSession(
+        ["fork", "agent", "agent", "join"],
+        [
+          ["fork-1", "agent-1"],
+          ["fork-1", "agent-2"],
+          ["agent-1", "join-1"],
+          ["agent-2", "join-1"],
+        ],
+      ),
+  },
+];
+
+const firstRowWidths = [320, ...clearWidths];
+
+const barsOverTitles = (current: Flow): string[] => {
+  const drawn = drawnBoxes(current);
+  return current.containers.flatMap(({ id, nodes }) => {
+    const title = frameTitleBox(flowContainerBounds(current, id));
+    return current.nodes
+      .filter((node) => nodes.includes(node.id) && (node.type === "fork" || node.type === "join"))
+      .filter((node) => overlaps(barLabelBox(box(drawn, node.id)), title))
+      .map((node) => `${node.id} label over the ${id} title`);
+  });
+};
+
+const barDepth = (current: Flow, barId: string, frameId: string): number =>
+  box(drawnBoxes(current), barId).top - flowContainerBounds(current, frameId).top;
+
+const firstRowDepth = BAR_LABEL_RESERVE + FRAME_PADDING + 1;
+
+const noFirstRowBar: {
+  shape: string;
+  flow: () => Flow;
+  layouts: { widths: number[]; positions: Record<string, [number, number]> }[];
+}[] = [
+  {
+    shape: "no bar",
+    flow: () => droppedInSession(["agent", "agent"], [startToAgent, ["agent-1", "agent-2"]]),
+    layouts: [
+      {
+        widths: [320],
+        positions: {
+          "trigger-1": [265, 24],
+          "output-1": [265, 222],
+          "trigger-2": [222, 338],
+          "output-2": [222, 536],
+          "trigger-3": [0, 123],
+          "output-3": [530, 123],
+          "agent-1": [222, 604],
+          "agent-2": [222, 802],
+        },
+      },
+      {
+        widths: [400],
+        positions: {
+          "trigger-1": [265, 24],
+          "output-1": [506, 24],
+          "trigger-2": [339, 140],
+          "output-2": [339, 338],
+          "trigger-3": [0, 24],
+          "output-3": [764, 24],
+          "agent-1": [339, 406],
+          "agent-2": [339, 604],
+        },
+      },
+      {
+        widths: [860, 1000, 1200, 1400, 1600],
+        positions: {
+          "trigger-1": [265, 24],
+          "output-1": [506, 24],
+          "trigger-2": [59, 148],
+          "output-2": [300, 140],
+          "trigger-3": [0, 24],
+          "output-3": [764, 24],
+          "agent-1": [300, 208],
+          "agent-2": [620, 208],
+        },
+      },
+    ],
+  },
+  {
+    shape: "a complete Parallel section below the first row",
+    flow: () =>
+      droppedInSession(
+        ["fork", "agent", "agent", "join"],
+        [
+          ["trigger-2", "fork-1"],
+          ["fork-1", "agent-1"],
+          ["fork-1", "agent-2"],
+          ["agent-1", "join-1"],
+          ["agent-2", "join-1"],
+        ],
+      ),
+    layouts: [
+      {
+        widths: [320],
+        positions: {
+          "trigger-1": [265, 24],
+          "output-1": [265, 222],
+          "trigger-2": [44, 338],
+          "output-2": [44, 536],
+          "trigger-3": [0, 123],
+          "output-3": [530, 123],
+          "fork-1": [44, 617],
+          "agent-1": [222, 685],
+          "agent-2": [222, 617],
+          "join-1": [542, 617],
+        },
+      },
+      {
+        widths: [400],
+        positions: {
+          "trigger-1": [265, 24],
+          "output-1": [506, 24],
+          "trigger-2": [161, 140],
+          "output-2": [161, 338],
+          "trigger-3": [0, 24],
+          "output-3": [764, 24],
+          "fork-1": [161, 419],
+          "agent-1": [339, 487],
+          "agent-2": [339, 419],
+          "join-1": [659, 419],
+        },
+      },
+      {
+        widths: [860, 1000, 1200, 1400, 1600],
+        positions: {
+          "trigger-1": [265, 24],
+          "output-1": [506, 24],
+          "trigger-2": [38, 148],
+          "output-2": [284, 140],
+          "trigger-3": [0, 24],
+          "output-3": [764, 24],
+          "fork-1": [284, 221],
+          "agent-1": [462, 289],
+          "agent-2": [462, 221],
+          "join-1": [782, 221],
+        },
+      },
+    ],
+  },
+];
+
+const firstRowBarsOf = (current: Flow): string[] =>
+  current.containers.flatMap(({ id, nodes }) =>
+    current.nodes
+      .filter((node) => nodes.includes(node.id) && (node.type === "fork" || node.type === "join"))
+      .filter((node) => barDepth(current, node.id, id) <= firstRowDepth)
+      .map((node) => `${node.id} in ${id}`),
+  );
+
+const parallelBarSessions = (): Flow => {
+  const ids = ["session-1", "session-2"];
+  const inside = (id: string) => ({
+    start: `${id}-start`,
+    stop: `${id}-stop`,
+    bar: `${id}-fork`,
+    agents: [`${id}-a1`, `${id}-a2`, `${id}-a3`],
+  });
+  return flow(
+    [
+      trigger("canvas-start"),
+      output("canvas-stop"),
+      ...ids.flatMap((id) => {
+        const { start, stop, bar, agents } = inside(id);
+        return [trigger(start), output(stop), fork(bar), ...agents.map((each) => agent(each))];
+      }),
+    ],
+    ids.flatMap((id) => {
+      const { start, stop, bar, agents } = inside(id);
+      return [
+        thenWire(start, stop),
+        thenWire(start, agents[0] ?? ""),
+        thenWire(bar, agents[1] ?? ""),
+        wire("canvas-start", "out", id, "flow-in"),
+        wire(id, "flow-out", "canvas-stop", "in"),
+      ];
+    }),
+    flowSettings,
+    {
+      containers: ids.map((id) => {
+        const { start, stop, bar, agents } = inside(id);
+        return sessionContainer([start, stop, bar, ...agents], { id });
+      }),
+    },
+  );
+};
+
+const frameClashes = (current: Flow): string[] => {
+  const frames = current.containers.map(
+    ({ id }) => [id, flowContainerBounds(current, id)] as const,
+  );
+  return frames.flatMap(([id, bounds], index) =>
+    frames
+      .slice(index + 1)
+      .filter(([, other]) => overlaps(bounds, other))
+      .map(([otherId]) => `${id}/${otherId}`),
+  );
+};
 
 const noInstructions = { settings: { instructions: "" } };
 
@@ -514,21 +732,21 @@ describe("tidyMoves", () => {
     expectSpaced(after, ["F", "b2", "J"]);
   });
 
-  it("lays a complete Parallel section whose nodes show no caption out where it always has", async () => {
+  it("lays a complete Parallel section whose nodes show no caption out with room for its bar labels under the session title", async () => {
     const source = parallelSection();
     expect(selectNodeIssues(source)).toEqual({});
 
     const moves = await tidyMoves(source, wideCanvas);
 
     expect(Object.fromEntries(moves.map(({ id, to }) => [id, to]))).toEqual({
-      start: { x: 24, y: 172 },
-      a: { x: 265, y: 172 },
-      F: { x: 590, y: 153 },
-      b1: { x: 768, y: 221 },
-      b2: { x: 768, y: 153 },
-      J: { x: 1088, y: 153 },
-      c: { x: 1271, y: 172 },
-      stop: { x: 1591, y: 172 },
+      start: { x: 24, y: 181 },
+      a: { x: 265, y: 181 },
+      F: { x: 590, y: 162 },
+      b1: { x: 768, y: 230 },
+      b2: { x: 768, y: 162 },
+      J: { x: 1088, y: 162 },
+      c: { x: 1271, y: 181 },
+      stop: { x: 1591, y: 181 },
       "workspace-1-start": { x: 607, y: 24 },
       "workspace-1-stop": { x: 932, y: 24 },
       "canvas-start": { x: 293, y: 24 },
@@ -692,20 +910,11 @@ describe("tidyMoves", () => {
 
   it("leaves no two container frames overlapping", async () => {
     const source = parallelAndLoop();
-    const frames = (current: Flow) =>
-      current.containers.map(({ id }) => [id, flowContainerBounds(current, id)] as const);
-    const clashes = (current: Flow) =>
-      frames(current).flatMap(([id, bounds], index) =>
-        frames(current)
-          .slice(index + 1)
-          .filter(([, other]) => overlaps(bounds, other))
-          .map(([otherId]) => `${id}/${otherId}`),
-      );
-    expect(clashes(source)).not.toEqual([]);
+    expect(frameClashes(source)).not.toEqual([]);
 
     const after = await tidied(source);
 
-    expect(clashes(after)).toEqual([]);
+    expect(frameClashes(after)).toEqual([]);
   });
 
   it("lays the canvas Start out left of the workspace's frame and the canvas Stop right of it", async () => {
@@ -898,6 +1107,46 @@ describe("tidyMoves", () => {
       const after = await tidied(shape(), { ...canvas, width });
 
       expect(clearancePairs(after, scope)).toEqual([]);
+    },
+  );
+
+  it.each(firstRowWidths.flatMap((width) => firstRowBars.map((bars) => ({ ...bars, width }))))(
+    "keeps the bar labels of $shape in a frame's first row clear of the frame title in a $width px canvas",
+    async ({ shape, flow: make, width }) => {
+      const after = await tidied(make(), { ...canvas, width });
+
+      expect(barDepth(after, "fork-1", "session-1")).toBeLessThanOrEqual(firstRowDepth);
+      expect(barsOverTitles(after), `${shape} at ${width} px`).toEqual([]);
+    },
+  );
+
+  it.each(
+    noFirstRowBar.flatMap(({ shape, flow: make, layouts }) =>
+      layouts.flatMap(({ widths, positions }) =>
+        widths.map((width) => ({ shape, make, positions, width })),
+      ),
+    ),
+  )(
+    "lays a session with $shape out where it always has in a $width px canvas",
+    async ({ make, positions, width }) => {
+      const after = await tidied(make(), { ...canvas, width });
+
+      expect(firstRowBarsOf(after)).toEqual([]);
+      expect(
+        Object.fromEntries(after.nodes.map(({ id, position }) => [id, [position.x, position.y]])),
+      ).toEqual(positions);
+    },
+  );
+
+  it.each(firstRowWidths)(
+    "leaves two side-by-side sessions with a first-row bar clear of each other in a %i px canvas",
+    async (width) => {
+      const after = await tidied(parallelBarSessions(), { ...canvas, width });
+
+      for (const id of ["session-1", "session-2"])
+        expect(barDepth(after, `${id}-fork`, id)).toBeLessThanOrEqual(firstRowDepth);
+      expect(frameClashes(after)).toEqual([]);
+      expect(barsOverTitles(after)).toEqual([]);
     },
   );
 
