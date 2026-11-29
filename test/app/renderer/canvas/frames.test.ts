@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  BAR_LABEL_RESERVE,
   bodyFrameBounds,
   boundsOf,
   centerOf,
@@ -21,9 +22,12 @@ import {
   agent,
   flow,
   flowSettings,
+  fork,
+  join,
   loop,
   output,
   sessionContainer,
+  thenWire,
   trigger,
   workspaceContainer,
 } from "../../../fixtures/flow-builders.js";
@@ -181,6 +185,54 @@ describe("flow container frames", () => {
     expect(flowContainerBounds(source, "workspace-1").right).toBe(
       boundsOf(stop).right + sideLabelSpan(stop.label) + FRAME_PADDING,
     );
+  });
+
+  const barOnTop = (bar: "fork" | "join", agentTop = 300): Flow => {
+    const [barNode, wires] =
+      bar === "fork"
+        ? [fork("B"), [thenWire("B", "b1"), thenWire("B", "b2")]]
+        : [join("B"), [thenWire("b1", "B"), thenWire("b2", "B")]];
+    return flow(
+      [
+        placed(barNode, bar === "fork" ? 0 : 400, 100),
+        placed(agent("b1"), 150, 100),
+        placed(agent("b2"), 150, 200),
+        placed(agent("A"), 150, agentTop),
+      ],
+      wires,
+      flowSettings,
+      { containers: [sessionContainer(["B", "b1", "b2", "A"])] },
+    );
+  };
+
+  it.each(["fork", "join"] as const)(
+    "rises above a %s at the top of the frame by its label",
+    (bar) => {
+      const source = barOnTop(bar);
+
+      expect(flowContainerBounds(source, "session-1").top).toBe(
+        100 - BAR_LABEL_RESERVE - FRAME_PADDING,
+      );
+    },
+  );
+
+  it.each(["fork", "join"] as const)(
+    "keeps the frame's left and right when a %s's label sets its top",
+    (bar) => {
+      const source = barOnTop(bar);
+      const members = padded(["B", "b1", "b2", "A"].map((id) => boundsOf(node(source, id))));
+
+      const { left, right } = flowContainerBounds(source, "session-1");
+
+      expect({ left, right }).toEqual({ left: members.left, right: members.right });
+    },
+  );
+
+  it("keeps the frame's top at an Agent that sits higher than a bar's label", () => {
+    const agentTop = 100 - BAR_LABEL_RESERVE - 1;
+    const source = barOnTop("fork", agentTop);
+
+    expect(flowContainerBounds(source, "session-1").top).toBe(agentTop - FRAME_PADDING);
   });
 
   it("finds the container under a point, and none outside every frame", () => {

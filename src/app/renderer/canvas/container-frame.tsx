@@ -4,6 +4,7 @@ import { flowIn, flowOut } from "../../../core/flow/structure.js";
 import { FrameRect, ignoredMarks } from "../nodes/shape.js";
 import { frameLook } from "../nodes/outlines.js";
 import { containerTestIds, type FrameGripSide } from "../test-ids.js";
+import { FRAME_TITLE_LINE_HEIGHT, FRAME_TITLE_TOP } from "./frames.js";
 import { CanvasEditingContext, CanvasStoreContext } from "./status.js";
 import { connectionPorts } from "./view.js";
 
@@ -109,10 +110,11 @@ export function ContainerFrame({
       <span
         style={{
           position: "absolute",
-          top: 6,
+          top: FRAME_TITLE_TOP,
           left: 12,
           color: "var(--c-io)",
           fontSize: "var(--fs-xs)",
+          lineHeight: `${FRAME_TITLE_LINE_HEIGHT}px`,
           fontWeight: 600,
           letterSpacing: "0.04em",
           textTransform: "uppercase",

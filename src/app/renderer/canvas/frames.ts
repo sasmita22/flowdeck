@@ -10,6 +10,16 @@ export type Bounds = { left: number; top: number; right: number; bottom: number 
 
 export const FRAME_PADDING = 24;
 
+export const BAR_LABEL_GAP = 6;
+
+export const BAR_LABEL_LINE_HEIGHT = 16;
+
+export const BAR_LABEL_RESERVE = BAR_LABEL_GAP + BAR_LABEL_LINE_HEIGHT;
+
+export const FRAME_TITLE_TOP = 6;
+
+export const FRAME_TITLE_LINE_HEIGHT = 15;
+
 const labelCharWidth = 7;
 
 export const labelFonts = {
@@ -121,8 +131,45 @@ export const labelledBounds = (node: Node): Bounds => {
     : bounds;
 };
 
-const memberBounds = (flow: Flow, node: Node): Bounds =>
-  isContainer(node) ? bodyFrameBounds(flow, node) : labelledBounds(node);
+const isBar = (node: Node) => node.type === "fork" || node.type === "join";
+
+const branchesOf = (flow: Flow, bar: Node): Node[] => {
+  const ids = new Set(
+    flow.wires.flatMap(({ kind, from, to }) => {
+      if (kind !== "then") return [];
+      if (bar.type === "fork" && from.node === bar.id) return [to.node];
+      if (bar.type === "join" && to.node === bar.id) return [from.node];
+      return [];
+    }),
+  );
+  return flow.nodes.filter((node) => ids.has(node.id));
+};
+
+export const barBounds = (flow: Flow, bar: Node, x = bar.position.x): Bounds | null => {
+  const branches = branchesOf(flow, bar)
+    .filter((node) => !isBar(node))
+    .map(boundsOf);
+  if (branches.length === 0) return null;
+  const { width, height } = nodeLook(bar.type).box;
+  const top = Math.min(...branches.map((branch) => branch.top));
+  return {
+    left: x,
+    top,
+    right: x + width,
+    bottom: Math.max(top + height, ...branches.map(({ bottom }) => bottom)),
+  };
+};
+
+const labelledBarBounds = (flow: Flow, bar: Node): Bounds => {
+  const bounds = labelledBounds(bar);
+  const drawnTop = (barBounds(flow, bar) ?? bounds).top;
+  return { ...bounds, top: drawnTop - BAR_LABEL_RESERVE };
+};
+
+const memberBounds = (flow: Flow, node: Node): Bounds => {
+  if (isContainer(node)) return bodyFrameBounds(flow, node);
+  return isBar(node) ? labelledBarBounds(flow, node) : labelledBounds(node);
+};
 
 export const flowContainerBounds = (flow: Flow, containerId: string): Bounds => {
   const members = new Set(
