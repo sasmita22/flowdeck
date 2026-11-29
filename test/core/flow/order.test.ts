@@ -12,7 +12,7 @@ const agent = (id: string, parent?: string) => ({
   label: id,
   position: at,
   type: "agent",
-  settings: { role: "", instructions: id, model: "sonnet", tools: [] },
+  settings: { instructions: id, model: "sonnet", tools: [] },
   ...withParent(parent),
 });
 

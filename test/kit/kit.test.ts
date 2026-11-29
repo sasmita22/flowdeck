@@ -315,6 +315,16 @@ describe("the build kit", () => {
     },
   );
 
+  it("skill analyze-job reads an Agent's instructions and produces, and no role", () => {
+    const settingsLine =
+      skill("analyze-job")
+        .split("\n")
+        .find((line) => line.includes("read its `settings`")) ?? "";
+
+    expect(settingsLine).toContain("`instructions`");
+    expect(settingsLine).not.toContain("`role`");
+  });
+
   it("skill extract-shared invents no need and names every file by its path from the repo root", () => {
     const content = skill("extract-shared");
 

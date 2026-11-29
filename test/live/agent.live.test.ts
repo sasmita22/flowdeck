@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { HookSocketServer } from "../../src/adapters/hook-socket/hook-socket-server.js";
 import { EventLog } from "../fixtures/event-log.js";
 import { pieceNames } from "../../src/core/compiler/pieces.js";
-import { asWorkspaceWorkflow } from "../fixtures/flow-builders.js";
+import { asWorkspaceWorkflow, liveInstructions } from "../fixtures/flow-builders.js";
 import { agentTurnText } from "../../src/core/nodes/agent/execute.js";
 import type { HookEvent } from "../../src/ports/event-source.js";
 import { liveEngine, type LiveEngine } from "../fixtures/live-engine.js";
@@ -49,8 +49,9 @@ function liveFlow(secret: string) {
           type: "agent",
           position: at(1),
           settings: {
-            role: "",
-            instructions: `The secret word is ${secret}. Write it to secret.md, then reply with only the secret word.`,
+            instructions: liveInstructions(
+              `The secret word is ${secret}. Write it to secret.md, then reply with only the secret word.`,
+            ),
             model: "haiku",
             writes: ["secret.md"],
           },
@@ -61,9 +62,9 @@ function liveFlow(secret: string) {
           type: "agent",
           position: at(2),
           settings: {
-            role: "",
-            instructions:
+            instructions: liveInstructions(
               "Write a file notes.md whose only content is the secret word you were told. If you were not told one, write UNKNOWN.",
+            ),
             model: "haiku",
           },
         },
@@ -73,9 +74,9 @@ function liveFlow(secret: string) {
           type: "agent",
           position: at(3),
           settings: {
-            role: "",
-            instructions:
+            instructions: liveInstructions(
               "Write a file control.md whose only content is the secret word in secret.md.",
+            ),
             model: "haiku",
             given: ["secret.md"],
           },

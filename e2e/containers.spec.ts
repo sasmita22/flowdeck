@@ -16,7 +16,7 @@ import {
 } from "../src/app/renderer/test-ids.js";
 import type { Flow, FlowContainer } from "../src/core/flow/schema.js";
 import { sessionWorktree } from "../src/core/run/workspace.js";
-import { sessionsWorkflow } from "../test/fixtures/flow-builders.js";
+import { agentInstructions, sessionsWorkflow } from "../test/fixtures/flow-builders.js";
 import { seedBlueprint } from "../test/fixtures/seed-flow.js";
 import { createTmpRepo, type TmpRepo } from "../test/fixtures/tmp-repo.js";
 import { latestFlowId, launchOnCanvas, type LaunchedApp } from "../scripts/drive.js";
@@ -393,7 +393,7 @@ test("A workspace instruction that starts and waits for android runs android's n
         { workspace: ["Coordinate"] },
       ),
       "workspace-1-coordinate",
-      "fake: start android\nfake: wait android",
+      `fake: start android\nfake: wait android\n${agentInstructions}`,
     ),
   );
   launched = await launchWithFakeClaude({ home, logPath: test.info().outputPath("app.log") });
@@ -448,10 +448,10 @@ test("The run page's terminal switches between the workspace and a session it st
           { workspace: ["Coordinate"] },
         ),
         "workspace-1-coordinate",
-        "fake: start android\nfake: wait android",
+        `fake: start android\nfake: wait android\n${agentInstructions}`,
       ),
       "session-1-plan",
-      "fake: hang",
+      `fake: hang\n${agentInstructions}`,
     ),
   );
   launched = await launchWithFakeClaude({ home, logPath: test.info().outputPath("app.log") });

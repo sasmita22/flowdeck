@@ -11,6 +11,7 @@ import type { Flow } from "../src/core/flow/schema.js";
 import { sessionWorktree } from "../src/core/run/workspace.js";
 import {
   agent,
+  agentInstructions,
   flow,
   gate,
   inOneSession,
@@ -288,7 +289,7 @@ test("agent add_node and wire reach the open canvas unsaved", async () => {
           type: "agent",
           label: "Tests",
           parent: "session-1",
-          settings: { instructions: "Run npm test." },
+          settings: { instructions: `Run npm test. ${agentInstructions}` },
         },
       },
       { name: "wire", input: thenWire("p1", "agent-1") },

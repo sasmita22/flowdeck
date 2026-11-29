@@ -19,14 +19,14 @@ A question is only for a blueprint input: an empty required field or setting, a 
 
    Keep it word for word as the first text of `description`. Never move, reword or drop it.
 
-2. After it, say what the agent does and when to dispatch it: "Use after …, when …". At least 60 characters, and never the node label alone.
+2. After it, say what the agent does and when to dispatch it, written from the node's instructions: "Use after …, when …". At least 60 characters, and never the node label alone.
 3. Keep the value on one line in double quotes, with any `"` inside written as `\"`.
 
 ## Body
 
 Keep the five sections code laid down, in this order:
 
-- `## Role`: one job, in one or two sentences. A node that mixes two jobs is written as drawn and added to `mixedJobs` in `build-report.json` as `{ "nodeId": "<node id>", "note": "<the two jobs>" }`; never split it.
+- `## Role`: one job, in one or two sentences, written from the node's instructions. A node that mixes two jobs is written as drawn and added to `mixedJobs` in `build-report.json` as `{ "nodeId": "<node id>", "note": "<the two jobs>" }`; never split it.
 - `## Inputs`: every file it reads and who writes it, as the node's instructions name them. In a merged agent whose nodes read different files, give each node its own line instead of hard-coding one node's files.
 - `## Steps`: imperative and numbered, built from the node's instructions. Each step reads or produces something named.
 - `## Output`: the files it writes, as the node's instructions name them, and their pinned shape: headings or fields, in order, that the next node reads as is; where the node's own instructions narrow the file's form, the node's own instructions win. A node that produces yes/no variables ends its reply with the fenced json object its prompt asks for. In a merged piece where the nodes' output layouts differ, add one line per node, `NODE <id>: <layout>`, so each node keeps its own layout.

@@ -476,7 +476,6 @@ describe("SessionWatch", () => {
 
   describe("an Agent that produces a variable", () => {
     const produces = {
-      role: "",
       instructions: "",
       model: "sonnet",
       produces: [{ variable: "x", yesIf: "it works", noIf: "it does not" }],

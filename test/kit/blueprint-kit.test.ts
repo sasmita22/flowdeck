@@ -193,12 +193,19 @@ describe("the blueprint kit", () => {
     const writeNode = () => readKit("skills/write-node/SKILL.md");
     const copyFlow = () => readKit("skills/copy-flow/SKILL.md");
 
-    it("write-node covers a node's role, instructions and expected output", () => {
+    it("write-node covers a node's instructions and expected output", () => {
       const content = writeNode();
 
-      expect(content).toMatch(/\brole\b/i);
       expect(content).toMatch(/\binstructions\b/i);
       expect(content).toMatch(/expected output/i);
+    });
+
+    it("write-node gives an Agent no Role row and no role setting", () => {
+      const agentSection = sectionOf(writeNode(), "## Agent node");
+
+      expect(agentSection).toContain("| Instructions ");
+      expect(agentSection).not.toMatch(/^\|\s*Role\s*\|/m);
+      expect(writeNode()).not.toContain("`role`");
     });
 
     it("write-node makes every work step an Agent", () => {
@@ -546,10 +553,10 @@ describe("the blueprint kit", () => {
 
     it("reads a setting left out of a node row as a mismatch", () => {
       const row = rows.find((candidate) => candidate.type === "agent");
-      const without = row?.settings.replace("`role`", "role") ?? "";
+      const without = row?.settings.replace("`model`", "model") ?? "";
 
       expect(settingKeys("agent").filter((key) => !without.includes(`\`${key}\``))).toContain(
-        "role",
+        "model",
       );
     });
 

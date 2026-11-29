@@ -160,7 +160,7 @@ describe("drop", () => {
         type: "agent",
         label: "Agent",
         position: { x: 120, y: 80 },
-        settings: { role: "", instructions: "", model: "sonnet", produces: [] },
+        settings: { instructions: "", model: "sonnet", produces: [] },
       },
     ]);
     expect(state.flow.wires).toEqual([]);

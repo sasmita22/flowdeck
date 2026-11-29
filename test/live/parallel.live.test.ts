@@ -21,6 +21,7 @@ import {
   thenWire,
   trigger,
   withSession,
+  liveInstructions,
 } from "../fixtures/flow-builders.js";
 import { liveEngine } from "../fixtures/live-engine.js";
 import { createTmpRepo } from "../fixtures/tmp-repo.js";
@@ -41,8 +42,9 @@ const hookKinds = [
 const sleeper = (id: string, seconds: number) =>
   agent(id, {
     settings: {
-      role: "",
-      instructions: `Run \`sleep ${seconds}\` with the Bash tool. Then reply DONE.`,
+      instructions: liveInstructions(
+        `Run \`sleep ${seconds}\` with the Bash tool. Then reply DONE.`,
+      ),
       model: "haiku",
     },
   });
@@ -55,7 +57,7 @@ function parallelFlow(seconds: Record<string, number>, wait: "all" | "first") {
       fork("f"),
       ...Object.entries(seconds).map(([id, sleep]) => sleeper(id, sleep)),
       joinNode("j", { settings: { wait } }),
-      agent("after", { settings: { instructions: "Reply OK." } }),
+      agent("after", { settings: { instructions: liveInstructions("Reply OK.") } }),
       output("o"),
     ],
     [
@@ -78,9 +80,9 @@ function missingReadThenEchoFlow(): Flow {
       trigger("t"),
       agent("a", {
         settings: {
-          role: "",
-          instructions:
+          instructions: liveInstructions(
             "Use the Read tool on missing.txt. Then run `echo ok` with the Bash tool. Then reply DONE.",
+          ),
           model: "haiku",
         },
       }),

@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { rule } from "../../../../src/core/compiler/rules/required-settings.js";
+import { agentPlaceholder, rule } from "../../../../src/core/compiler/rules/required-settings.js";
 import { agent, flow, loop, output } from "../../../fixtures/flow-builders.js";
 
 const errorsFor = (node: unknown) =>
   rule.check(flow([node], [])).map(({ rule, node, field }) => ({ rule, node, field }));
 
 const messageFor = (node: unknown) => rule.check(flow([node], []))[0]?.message;
+
+const written = (field: string) => (field === "instructions" ? "x".repeat(200) : "Written.");
 
 describe("required-settings", () => {
   it.each([
@@ -27,7 +29,7 @@ describe("required-settings", () => {
     ["output", output, "name"],
     ["output", output, "type"],
   ] as const)("accepts a %s whose %s is written", (_type, make, field) => {
-    expect(errorsFor(make("N", { settings: { [field]: "Written." } }))).toEqual([]);
+    expect(errorsFor(make("N", { settings: { [field]: written(field) } }))).toEqual([]);
   });
 
   it("reports an agent still holding the old placeholder task", () => {
@@ -35,6 +37,46 @@ describe("required-settings", () => {
       errorsFor(agent("A", { settings: { instructions: " Describe the agent's task. " } })),
     ).toEqual([{ rule: "required-settings", node: "A", field: "instructions" }]);
   });
+
+  it("reports an agent with 199 characters of instructions once, naming the 200 minimum", () => {
+    const short = agent("A", { settings: { instructions: "x".repeat(199) } });
+
+    expect(rule.check(flow([short], []))).toEqual([
+      {
+        rule: "required-settings",
+        node: "A",
+        field: "instructions",
+        message: expect.stringContaining("200") as string,
+      },
+    ]);
+  });
+
+  it("accepts an agent with exactly 200 characters of instructions", () => {
+    expect(errorsFor(agent("A", { settings: { instructions: "x".repeat(200) } }))).toEqual([]);
+  });
+
+  it("counts the trimmed instructions, so surrounding whitespace does not reach 200", () => {
+    const padded = `  \n${"x".repeat(199)}\n\t  `;
+
+    expect(padded.length).toBeGreaterThan(200);
+    expect(errorsFor(agent("A", { settings: { instructions: padded } }))).toEqual([
+      { rule: "required-settings", node: "A", field: "instructions" },
+    ]);
+  });
+
+  it.each(["", "  ", agentPlaceholder])(
+    "gives an agent whose instructions are %j only the blank message",
+    (instructions) => {
+      expect(rule.check(flow([agent("A", { settings: { instructions } })], []))).toEqual([
+        {
+          rule: "required-settings",
+          node: "A",
+          field: "instructions",
+          message: "Write what the agent should do.",
+        },
+      ]);
+    },
+  );
 
   it("reports a stop with no output name and no type once per field", () => {
     expect(errorsFor(output("S", { settings: { name: "", type: " " } }))).toEqual([

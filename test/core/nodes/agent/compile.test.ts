@@ -10,7 +10,6 @@ const piece = "review-the-diff";
 
 const agentNode = (
   settings: Partial<{
-    role: string;
     instructions: string;
     model: string;
   }> = {},
@@ -20,7 +19,6 @@ const agentNode = (
   label: "Review",
   position: { x: 0, y: 0 },
   settings: {
-    role: "Checks the diff",
     instructions: "Review it.",
     model: "haiku",
     ...settings,
@@ -47,18 +45,30 @@ describe("compileAgent", () => {
     expect(frontmatter(compiled().content).name).toBe("review-the-diff");
   });
 
-  it("opens the description with the scope line, followed by the role", () => {
-    expect(afterScope(compiled().content)).toBe("Checks the diff");
+  it("opens the description with the scope line, followed by the instructions, not the label", () => {
+    const description = afterScope(compiled().content);
+
+    expect(description).toBe("Review it.");
+    expect(description).not.toBe("Review");
   });
 
-  it("falls back to the label after the scope line when the role is empty", () => {
-    expect(afterScope(compiled(agentNode({ role: "" })).content)).toBe("Review");
+  it("fills variable references in the description as in the steps", () => {
+    const content = compiled(agentNode({ instructions: "Review {{ticket}} on {{ base }}." }), {
+      values: { ticket: "FD-99", base: "main" },
+    }).content;
+
+    expect(afterScope(content)).toBe("Review FD-99 on main.");
   });
 
-  it("keeps a role with YAML-special characters on one quoted line", () => {
-    expect(afterScope(compiled(agentNode({ role: 'a: b # "c"\nd' })).content)).toBe(
-      'a: b # "c"\nd',
-    );
+  it("keeps multi-line instructions with YAML-special characters on one quoted description line", () => {
+    const content = compiled(agentNode({ instructions: 'a: b # "c"\nd' })).content;
+
+    expect(content.split("\n").filter((line) => line.startsWith("description: "))).toHaveLength(1);
+    expect(afterScope(content)).toBe('a: b # "c"\nd');
+  });
+
+  it("drafts the Role section from the same instructions", () => {
+    expect(sectionOf(compiled().content, /^## Role$/).trim()).toBe("Review it.");
   });
 
   it("keeps the agent's own model and writes no tools line", () => {

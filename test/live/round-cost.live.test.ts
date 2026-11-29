@@ -3,7 +3,7 @@ import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { CostReport } from "../../src/core/run/cost.js";
-import { asWorkspaceWorkflow } from "../fixtures/flow-builders.js";
+import { asWorkspaceWorkflow, liveInstructions } from "../fixtures/flow-builders.js";
 import type { HumanWaiter, WaitRequest } from "../../src/core/run/wait.js";
 import { liveEngine, type LiveEngine } from "../fixtures/live-engine.js";
 import { createTmpRepo, type TmpRepo } from "../fixtures/tmp-repo.js";
@@ -36,7 +36,7 @@ function twoRoundLoop() {
           type: "agent",
           position: at(2),
           parent: "l1",
-          settings: { role: "", instructions: "Reply ok.", model: "haiku" },
+          settings: { instructions: liveInstructions("Reply ok."), model: "haiku" },
         },
         {
           id: "o",

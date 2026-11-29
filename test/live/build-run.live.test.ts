@@ -22,7 +22,7 @@ import {
   sessionIdsIn,
   type LiveEngine,
 } from "../fixtures/live-engine.js";
-import { asWorkspaceWorkflow } from "../fixtures/flow-builders.js";
+import { asWorkspaceWorkflow, liveInstructions } from "../fixtures/flow-builders.js";
 import { createTmpRepo, type TmpRepo } from "../fixtures/tmp-repo.js";
 import { useTempClaudeConfig } from "../fixtures/claude-config.js";
 
@@ -67,8 +67,7 @@ function liveFlow(steps: Step[]): Flow {
           type: step.type,
           position: at(index + 1),
           settings: {
-            role: "",
-            instructions: step.instructions,
+            instructions: liveInstructions(step.instructions),
             model: "haiku",
           },
         })),

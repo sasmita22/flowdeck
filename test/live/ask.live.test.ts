@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { pieceNames } from "../../src/core/compiler/pieces.js";
-import { asWorkspaceWorkflow } from "../fixtures/flow-builders.js";
+import { asWorkspaceWorkflow, liveInstructions } from "../fixtures/flow-builders.js";
 import { FakeWaiter } from "../fakes/fake-waiter.js";
 import { liveEngine, type LiveEngine } from "../fixtures/live-engine.js";
 import { createTmpRepo, type TmpRepo } from "../fixtures/tmp-repo.js";
@@ -52,7 +52,7 @@ function liveFlow() {
           label: "Write",
           type: "agent",
           position: at(2),
-          settings: { role: "", instructions: promptText, model: "haiku" },
+          settings: { instructions: liveInstructions(promptText), model: "haiku" },
         },
         {
           id: "o",

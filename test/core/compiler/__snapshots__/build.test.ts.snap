@@ -72,9 +72,8 @@ exports[`build > writes the same bytes as the recorded build 1`] = `
           "label": "p",
           "piece": "p",
           "settings": {
-            "instructions": "Do the work.",
-            "model": "sonnet",
-            "role": "implementer"
+            "instructions": "Do the work. Implement the plan. Read the plan file first, then change only the files it names. Write a failing test before each change, make it pass with the smallest edit, and run the whole test suite before you finish. Report every file you changed.",
+            "model": "sonnet"
           },
           "type": "agent"
         },
@@ -84,9 +83,8 @@ exports[`build > writes the same bytes as the recorded build 1`] = `
           "label": "a",
           "piece": "a",
           "settings": {
-            "instructions": "Implement the plan.",
-            "model": "sonnet",
-            "role": "implementer"
+            "instructions": "Implement the plan. Read the plan file first, then change only the files it names. Write a failing test before each change, make it pass with the smallest edit, and run the whole test suite before you finish. Report every file you changed.",
+            "model": "sonnet"
           },
           "type": "agent"
         },
@@ -145,8 +143,8 @@ exports[`build > writes the same bytes as the recorded build 1`] = `
   "files": {
     "sessions/main/CLAUDE.md": "50dfad688b8c520cc8da1536705e4a38dda3eb0191c29761d130778dfb0be06a",
     "sessions/main/plugin/.claude-plugin/plugin.json": "889a5055dba69a8ba5e084f8f72077de21b44af9adee44d90d0e68ecb918dc9c",
-    "sessions/main/plugin/agents/a.md": "1a40fbe9b380ce952ec27797c003fab7375ddc3bd24294bae2570bee3b91215e",
-    "sessions/main/plugin/agents/p.md": "7c6ec9b5adae599c22719e8c70e522a11de7e2375a6a68b33a7cf5db54c4a108",
+    "sessions/main/plugin/agents/a.md": "065945daca573dcffa685b190cb285581e3892cd493eba94e110b5d6ed8be80c",
+    "sessions/main/plugin/agents/p.md": "8be2e1fcd779c3d85a9162fe145604bbd7e6e9b4702c218ebcfb4541b4e324ab",
     "sessions/main/plugin/hooks/hooks.json": "0b6668db51a29aed2069452af8a4c3ad439201d1eceaa71745f77769f33e3d76",
     "sessions/main/plugin/hooks/no-force-push.sh": "eb7a0c70479abf06c8ff5ea6966ed3fb3e465a9799d4fcd6dc13b2a34ee44625",
     "sessions/main/plugin/hooks/rules-after-compact.sh": "be6ec85c23c48ecbc8219e52c0fc49b9fbece67d29767c92c2c961e80f6444e1",
@@ -160,7 +158,7 @@ exports[`build > writes the same bytes as the recorded build 1`] = `
     "workspace/plugin/skills/run/SKILL.md": "a3b9c11e20634d8c334689ddf02d39ed7c442864b476f3ae75dc84c8293eee9e",
     "workspace/settings.json": "1ecefb7457ec56704f34c6e34f0bca16b14e7d2e94b4b47326595d50743d77fd"
   },
-  "hash": "773874171894762b40a3b2faa5cbe7590db95c88282b3a2a8c760077d09c7c6e",
+  "hash": "e34289f679e53e86392ce9257955b942c7ed69f08ba56b1eb6056d926078c41a",
   "layout": "workspace",
   "outputs": [
     {
@@ -215,14 +213,14 @@ exports[`build > writes the same bytes as the recorded build 1`] = `
 ",
   "sessions/main/plugin/agents/a.md": "---
 name: "a"
-description: "Part of build fix-login-main (repo repo, build folder /fd-home/workspaces/b1111111-0000-4000-8000-000000000001). For work in this build, use this, not a similarly named skill from elsewhere. implementer"
+description: "Part of build fix-login-main (repo repo, build folder /fd-home/workspaces/b1111111-0000-4000-8000-000000000001). For work in this build, use this, not a similarly named skill from elsewhere. Implement the plan. Read the plan file first, then change only the files it names. Write a failing test before each change, make it pass with the smallest edit, and run the whole test suite before you finish. Report every file you changed."
 model: "sonnet"
 ---
 @unfilled: the build agents replace this draft with the finished agent.
 
 ## Role
 
-implementer
+Implement the plan. Read the plan file first, then change only the files it names. Write a failing test before each change, make it pass with the smallest edit, and run the whole test suite before you finish. Report every file you changed.
 
 ## Inputs
 
@@ -230,7 +228,7 @@ Hand-off files are read and written by bare name (\`<file>\`, not \`repo/<file>\
 
 ## Steps
 
-Implement the plan.
+Implement the plan. Read the plan file first, then change only the files it names. Write a failing test before each change, make it pass with the smallest edit, and run the whole test suite before you finish. Report every file you changed.
 
 ## Output
 
@@ -240,14 +238,14 @@ Stop once the output is written.
 ",
   "sessions/main/plugin/agents/p.md": "---
 name: "p"
-description: "Part of build fix-login-main (repo repo, build folder /fd-home/workspaces/b1111111-0000-4000-8000-000000000001). For work in this build, use this, not a similarly named skill from elsewhere. implementer"
+description: "Part of build fix-login-main (repo repo, build folder /fd-home/workspaces/b1111111-0000-4000-8000-000000000001). For work in this build, use this, not a similarly named skill from elsewhere. Do the work. Implement the plan. Read the plan file first, then change only the files it names. Write a failing test before each change, make it pass with the smallest edit, and run the whole test suite before you finish. Report every file you changed."
 model: "sonnet"
 ---
 @unfilled: the build agents replace this draft with the finished agent.
 
 ## Role
 
-implementer
+Do the work. Implement the plan. Read the plan file first, then change only the files it names. Write a failing test before each change, make it pass with the smallest edit, and run the whole test suite before you finish. Report every file you changed.
 
 ## Inputs
 
@@ -255,7 +253,7 @@ Hand-off files are read and written by bare name (\`<file>\`, not \`repo/<file>\
 
 ## Steps
 
-Do the work.
+Do the work. Implement the plan. Read the plan file first, then change only the files it names. Write a failing test before each change, make it pass with the smallest edit, and run the whole test suite before you finish. Report every file you changed.
 
 ## Output
 

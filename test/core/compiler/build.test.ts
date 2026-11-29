@@ -13,6 +13,7 @@ import { FakeFileSystem } from "../../fakes/fake-file-system.js";
 import { build } from "../../fixtures/build.js";
 import {
   agent,
+  agentInstructions,
   onMainFlow,
   thenWire,
   twoSessionWorkflow,
@@ -57,7 +58,7 @@ const workspace = (overrides: Partial<Workspace> = {}): Workspace => ({
   ...overrides,
 });
 
-const sample = (instructions = "Do the work."): Flow =>
+const sample = (instructions = `Do the work. ${agentInstructions}`): Flow =>
   onMainFlow([agent("p", { settings: { instructions } }), agent("a")], [thenWire("p", "a")]);
 
 const run = (fs: FakeFileSystem, input: Flow = sample(), named: Workspace = workspace()) =>
@@ -269,8 +270,12 @@ describe("build", () => {
   });
 
   it("gives a different hash when one character of a prompt changes", async () => {
-    const before = succeeded(await run(new FakeFileSystem(), sample("Do the work.")));
-    const after = succeeded(await run(new FakeFileSystem(), sample("Do the work!")));
+    const before = succeeded(
+      await run(new FakeFileSystem(), sample(`${agentInstructions} Do the work.`)),
+    );
+    const after = succeeded(
+      await run(new FakeFileSystem(), sample(`${agentInstructions} Do the work!`)),
+    );
 
     expect(after.hash).not.toBe(before.hash);
   });

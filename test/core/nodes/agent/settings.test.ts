@@ -2,9 +2,30 @@ import { describe, expect, it } from "vitest";
 import { defaultSettings } from "../../../../src/core/nodes/agent/defaults.js";
 import { settings } from "../../../../src/core/nodes/agent/settings.js";
 
-const base = { role: "", instructions: "", model: "sonnet" };
+const base = { instructions: "", model: "sonnet" };
 
 describe("Agent settings", () => {
+  it("refuses a stored role", () => {
+    const parsed = settings.safeParse({ ...base, produces: [], role: "Reviewer" });
+
+    expect(parsed.success).toBe(false);
+    expect(parsed.error?.issues).toContainEqual(
+      expect.objectContaining({ code: "unrecognized_keys", keys: ["role"] }),
+    );
+  });
+
+  it("parses instructions, model and produces, stripping a legacy tools list", () => {
+    const parsed = settings.safeParse({
+      instructions: "Review it.",
+      model: "sonnet",
+      produces: [],
+      tools: ["Read"],
+    });
+
+    expect(parsed.success).toBe(true);
+    expect(parsed.data).toEqual({ instructions: "Review it.", model: "sonnet", produces: [] });
+  });
+
   it("parses an agent saved before produce rows existed", () => {
     expect(settings.safeParse(base).success).toBe(true);
   });

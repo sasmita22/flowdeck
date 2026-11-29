@@ -26,7 +26,6 @@ type Lowered = Exclude<NodeType, "library">;
 
 const settings: Record<Lowered, Record<string, [unknown, Landing]>> = {
   agent: {
-    role: ["M-agent-role", inFile(`${sessionRoot}/plugin/agents/label-agent.md`, "M-agent-role")],
     instructions: [
       "M-agent-instructions",
       inFile(`${sessionRoot}/plugin/agents/label-agent.md`, "M-agent-instructions"),

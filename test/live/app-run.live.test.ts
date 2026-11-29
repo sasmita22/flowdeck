@@ -42,6 +42,7 @@ import {
   thenWire,
   trigger,
   withSession,
+  liveInstructions,
 } from "../fixtures/flow-builders.js";
 import { expectPaneToShow } from "../fixtures/pane-text.js";
 import { createTmpRepo, type TmpRepo } from "../fixtures/tmp-repo.js";
@@ -63,7 +64,9 @@ const promptIds = ["p1", "p2", "p3"];
 const buildName = "live-app-run";
 const slugOf = (folder: string) => folder.replace(/[^a-zA-Z0-9]/g, "-");
 const activityFiles = ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"];
-const activityPrompt = `Use the Read tool once on each of these five files, one call at a time: ${activityFiles.map((file) => `{{repo}}/${file}`).join(", ")}. Then use the Agent tool once with the prompt "Reply ok". Use no other tools. Then reply DONE.`;
+const activityPrompt = liveInstructions(
+  `Use the Read tool once on each of these five files, one call at a time: ${activityFiles.map((file) => `{{repo}}/${file}`).join(", ")}. Then use the Agent tool once with the prompt "Reply ok". Use no other tools. Then reply DONE.`,
+);
 
 const hasCode = (error: unknown, ...codes: (string | number)[]) =>
   error instanceof Error && "code" in error && codes.includes(error.code as string | number);
@@ -471,7 +474,11 @@ describe.skipIf(process.env.FLOWDECK_LIVE !== "1")("the app engine running a sav
   it("runs Claude on the session's model", { timeout: runDeadlineMs + 30_000 }, async () => {
     const snapshots: RunSnapshot[] = [];
     const oneReply = buildFlow(
-      [trigger("start"), agent("p1", { settings: { instructions: "Reply ok" } }), output("done")],
+      [
+        trigger("start"),
+        agent("p1", { settings: { instructions: liveInstructions("Reply ok") } }),
+        output("done"),
+      ],
       [thenWire("start", "p1"), thenWire("p1", "done")],
     );
     const { runId, runs } = await startSavedFlow(

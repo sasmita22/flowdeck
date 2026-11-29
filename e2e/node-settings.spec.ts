@@ -12,7 +12,14 @@ import {
   produceRowTestIds,
   readoutTestIds,
 } from "../src/app/renderer/test-ids.js";
-import { bareFlow, branch, thenWire, trigger, wire } from "../test/fixtures/flow-builders.js";
+import {
+  agentInstructions,
+  bareFlow,
+  branch,
+  thenWire,
+  trigger,
+  wire,
+} from "../test/fixtures/flow-builders.js";
 import { seedFlow } from "../test/fixtures/seed-flow.js";
 import { launchOnCanvas, type LaunchedApp } from "../scripts/drive.js";
 import { endSessionsOfHome } from "./own-sessions.js";
@@ -414,7 +421,7 @@ test("Undo reverts a settings edit, and a field shows the validator's reason", a
   const reason = window.getByTestId("node-setting-instructions-issue");
   await expect(reason).toHaveText("Write what the agent should do.");
 
-  await setText(instructions, "Review the plan.");
+  await setText(instructions, agentInstructions);
 
   await expect(reason).toHaveCount(0);
   await expect(window.getByTestId("node-issue-agent-1")).toHaveCount(0);
@@ -431,7 +438,7 @@ test("Undo reverts a settings edit, and a field shows the validator's reason", a
     .toMatchObject({ settings: { instructions: "" } });
 
   await window.getByTestId(controlTestIds.redo).click();
-  await expect(instructions).toHaveValue("Review the plan.");
+  await expect(instructions).toHaveValue(agentInstructions);
 });
 
 const verdictNameReason = `"done" is the name a Loop's verdict uses; give the value another name`;

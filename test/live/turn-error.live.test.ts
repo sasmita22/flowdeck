@@ -73,7 +73,11 @@ describe.skipIf(process.env.FLOWDECK_LIVE !== "1")("a turn that errors, with rea
     { timeout: runDeadlineMs + 30_000 },
     async () => {
       const parsed = builders.onWorkspaceMainFlow(
-        [builders.agent("p1", { settings: { instructions: "Say hi." } })],
+        [
+          builders.agent("p1", {
+            settings: { instructions: builders.liveInstructions("Say hi.") },
+          }),
+        ],
         [],
       );
       const flow = builders.withSession(parsed, { model: "haiku" });

@@ -15,9 +15,16 @@ const node =
   });
 
 export const trigger = node("trigger", { inputs: [], flags: {} });
+export const agentInstructions =
+  "Implement the plan. Read the plan file first, then change only the files it names. " +
+  "Write a failing test before each change, make it pass with the smallest edit, and run the " +
+  "whole test suite before you finish. Report every file you changed.";
+export const liveInstructions = (task: string) =>
+  "This step is part of an automated Flowdeck test that runs on a temporary repo created for it. " +
+  "The test checks how Flowdeck builds and runs the step, so the step's own job is only the task " +
+  `on the line below; follow that task as it is written.\n${task}`;
 export const agent = node("agent", {
-  role: "implementer",
-  instructions: "Implement the plan.",
+  instructions: agentInstructions,
   model: "sonnet",
 });
 export const gate = node("gate", { stopWhen: "always", condition: "", instruction: "" });

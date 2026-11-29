@@ -18,6 +18,7 @@ import {
 import type { Flow } from "../src/core/flow/schema.js";
 import {
   agent,
+  agentInstructions,
   branch,
   bareFlow,
   flow,
@@ -269,7 +270,7 @@ test("A dropped Agent shows an issue until its task is written", async () => {
   const instructions = window.getByTestId("node-setting-instructions");
   await expect(instructions).toHaveValue("");
   await expect(instructions).toHaveAttribute("placeholder", "Describe the agent's task.");
-  await instructions.fill("Review the plan.");
+  await instructions.fill(agentInstructions);
   await instructions.blur();
 
   await expect(issue).toHaveCount(0);
@@ -470,7 +471,9 @@ test("A new blueprint with one Agent asks for its repository at Build, then runs
     window.getByTestId("port-output-1-in"),
   );
   await window.getByTestId("node-agent-1").click();
-  await window.getByTestId("node-setting-instructions").fill("Print the working folder.");
+  await window
+    .getByTestId("node-setting-instructions")
+    .fill(`Print the working folder. ${agentInstructions}`);
   await window.getByTestId("node-setting-instructions").blur();
 
   await window.getByTestId(controlTestIds.build).click();

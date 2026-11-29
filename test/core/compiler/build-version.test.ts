@@ -45,6 +45,7 @@ import { FakeStore } from "../../fakes/fake-store.js";
 import { FakeWorktree } from "../../fakes/fake-worktree.js";
 import {
   agent,
+  agentInstructions,
   branch,
   flow,
   flowSettings,
@@ -89,7 +90,10 @@ const withBuildModel = (base: Flow, buildModel: string): Flow => ({
 
 const ticketFlow = (buildConfig: BuildConfig = ticketConfig) =>
   withConfig(
-    onMainFlow([agent("p1", { settings: { instructions: "Fix {{ticket}}" } })], []),
+    onMainFlow(
+      [agent("p1", { settings: { instructions: `Fix {{ticket}}. ${agentInstructions}` } })],
+      [],
+    ),
     buildConfig,
   );
 
@@ -652,6 +656,44 @@ describe("buildVersion", () => {
       expectNothingDone(store, fs, worktree);
     });
 
+    const savedWithInstructions = (length: number) => {
+      const saved = withConfig(
+        onMainFlow([agent("a1", { settings: { instructions: "x".repeat(length) } })], []),
+        ticketConfig,
+      );
+      const { flows, store, fs, worktree, deps } = setup({ flows: [saved] });
+      return { store, fs, worktree, deps, ...savedV1(flows) };
+    };
+
+    it("refuses a saved blueprint whose Agent has 199 characters of instructions, and reserves nothing", async () => {
+      const { store, fs, worktree, deps, flow: saved, origin } = savedWithInstructions(199);
+
+      const result = await startBuild(saved, request, deps, origin);
+
+      expect(result).toEqual({
+        ok: false,
+        errors: [
+          expect.objectContaining({
+            rule: "required-settings",
+            node: "a1",
+            field: "instructions",
+            message: expect.stringContaining("200") as string,
+          }),
+        ],
+      });
+      expect(store.listPendingBuilds()).toEqual([]);
+      expectNothingDone(store, fs, worktree);
+    });
+
+    it("starts a saved blueprint whose Agent has 200 characters of instructions", async () => {
+      const { store, deps, flow: saved, origin } = savedWithInstructions(200);
+
+      const result = await startBuild(saved, request, deps, origin);
+
+      expect(errorMessages(result)).toEqual([]);
+      expect(store.listPendingBuilds()).toHaveLength(1);
+    });
+
     const connectedSessions = (...pairs: [string, string][]): Flow => ({
       ...twoSessionWorkflow(),
       connections: pairs.map((between, index) => ({ id: `c${index + 1}`, between })),
@@ -1078,7 +1120,7 @@ describe("buildVersion", () => {
         onMainFlow(
           [
             labelled(
-              agent("p1", { settings: { instructions: "Fix {{ticket}}" } }),
+              agent("p1", { settings: { instructions: `Fix {{ticket}}. ${agentInstructions}` } }),
               "Draft the fix",
             ),
             labelled(agent("a"), "Review the fix"),
@@ -2527,7 +2569,13 @@ describe("buildVersion", () => {
         flows: [
           withConfig(
             onMainFlow(
-              [agent("p1", { settings: { instructions: "Fix {{ticket}} for {{reviewer}}" } })],
+              [
+                agent("p1", {
+                  settings: {
+                    instructions: `Fix {{ticket}} for {{reviewer}}. ${agentInstructions}`,
+                  },
+                }),
+              ],
               [],
             ),
             ticketConfig,

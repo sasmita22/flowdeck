@@ -34,8 +34,7 @@
       },
       "parent": "retry",
       "settings": {
-        "role": "",
-        "instructions": "Do the work.",
+        "instructions": "Do the work. Read the files the change touches, keep to this one job and change nothing outside it. When you finish, reply with a short summary of what you did, each file you changed and anything you could not do.",
         "model": "sonnet"
       }
     },

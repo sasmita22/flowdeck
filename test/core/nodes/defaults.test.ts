@@ -72,6 +72,10 @@ describe("node defaults", () => {
     expect(Object.keys(nodeDefaults)).not.toContain(type);
   });
 
+  it("starts a new Agent with no role", () => {
+    expect(nodeDefaults.agent.settings).not.toHaveProperty("role");
+  });
+
   it("starts a new Gate as Always, with no condition and no instruction", () => {
     expect(nodeDefaults.gate.settings).toEqual({
       stopWhen: "always",

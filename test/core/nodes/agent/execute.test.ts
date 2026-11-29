@@ -106,7 +106,7 @@ describe("agentPrompt for an Agent that produces variables", () => {
   it("reads the rows from the Agent's settings", () => {
     const node = agentTurnNode({
       id: "a1",
-      settings: { role: "", instructions: "", model: "", produces: producer.produces },
+      settings: { instructions: "", model: "", produces: producer.produces },
     });
 
     expect(agentPrompt(node)).toBe(agentPrompt(producer));

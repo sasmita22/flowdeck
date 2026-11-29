@@ -7,7 +7,14 @@ import { nodeStatus } from "../../src/core/run/run-events.js";
 import type { RunSessionRecord } from "../../src/core/run/store.js";
 import type { HumanWaiter, WaitRequest } from "../../src/core/run/wait.js";
 import { useTempClaudeConfig } from "../fixtures/claude-config.js";
-import { agent, output, thenWire, trigger, workspaceFlow } from "../fixtures/flow-builders.js";
+import {
+  agent,
+  output,
+  thenWire,
+  trigger,
+  workspaceFlow,
+  liveInstructions,
+} from "../fixtures/flow-builders.js";
 import { killTmuxServer, removeClaudeSessions } from "../fixtures/live-claude.js";
 import { liveEngine, type LiveEngine } from "../fixtures/live-engine.js";
 import { createTmpRepo, type TmpRepo } from "../fixtures/tmp-repo.js";
@@ -22,7 +29,9 @@ function startsOneSession(repo: string): Flow {
       agent("go", {
         settings: {
           model,
-          instructions: "Run the app session's start command from CLAUDE.md, then run sleep 60.",
+          instructions: liveInstructions(
+            "Run the app session's start command from CLAUDE.md, then run sleep 60.",
+          ),
         },
       }),
       output("stop"),

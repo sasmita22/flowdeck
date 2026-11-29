@@ -35,12 +35,11 @@ const cases: Case[] = [
     settings: agentSettings,
     ports: agentPorts,
     valid: {
-      role: "reviewer",
       instructions: "Review",
       model: "sonnet",
       produces: [{ variable: "approved", yesIf: "it reads well", noIf: "it does not" }],
     },
-    bad: { role: "reviewer", instructions: "Review", model: 1 },
+    bad: { instructions: "Review", model: 1 },
     badPath: ["model"],
     expectedPorts: [inPort, outPort],
   },
@@ -144,7 +143,6 @@ describe("required and lenient settings", () => {
 
   it("accepts an agent with empty instructions", () => {
     const result = agentSettings.safeParse({
-      role: "reviewer",
       instructions: "",
       model: "sonnet",
     });
@@ -153,9 +151,10 @@ describe("required and lenient settings", () => {
 
   it("has no tools setting on an agent, keeping its own model", () => {
     expect(Object.keys(agentSettings.shape)).not.toContain("tools");
-    expect(
-      agentSettings.parse({ role: "", instructions: "Go.", model: "haiku", tools: ["Read"] }),
-    ).toEqual({ role: "", instructions: "Go.", model: "haiku" });
+    expect(agentSettings.parse({ instructions: "Go.", model: "haiku", tools: ["Read"] })).toEqual({
+      instructions: "Go.",
+      model: "haiku",
+    });
   });
 });
 

@@ -42,8 +42,7 @@
         "y": 0
       },
       "settings": {
-        "role": "reviewer",
-        "instructions": "Review the change.",
+        "instructions": "Review the change. Read the files the change touches, keep to this one job and change nothing outside it. When you finish, reply with a short summary of what you did, each file you changed and anything you could not do.",
         "model": "sonnet"
       }
     },
@@ -79,8 +78,7 @@
         "y": 240
       },
       "settings": {
-        "role": "reviewer",
-        "instructions": "Review the change.",
+        "instructions": "Review the change. Read the files the change touches, keep to this one job and change nothing outside it. When you finish, reply with a short summary of what you did, each file you changed and anything you could not do.",
         "model": "sonnet"
       }
     },
