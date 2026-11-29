@@ -48,6 +48,8 @@ const isBar = (node: Node): boolean => node.type === "fork" || node.type === "jo
 
 const LABEL_GAP = 6;
 
+const LABEL_SIZE = 12;
+
 const tagWidth = (tag: string): number => tag.length * CHAR_WIDTH + 10;
 
 const escape = (text: string): string =>
@@ -69,6 +71,13 @@ const widthOf = (node: Node): number => {
 const boundsOf = (node: Node): Bounds => {
   const { x, y } = node.position;
   return { left: x, top: y, right: x + widthOf(node), bottom: y + looks[node.type].height };
+};
+
+const memberBounds = (node: Node): Bounds => {
+  const bounds = boundsOf(node);
+  return isBar(node) && node.label !== ""
+    ? { ...bounds, top: bounds.top - LABEL_GAP - LABEL_SIZE }
+    : bounds;
 };
 
 const noteBounds = (note: CanvasNote): Bounds => ({
@@ -116,7 +125,7 @@ const barTexts = (box: Bounds, tag: string, label: string): string[] => {
     ...(label === ""
       ? []
       : [
-          `<text x="${cx}" y="${round(box.top - LABEL_GAP)}" fill="${palette.text}" font-family="sans-serif" font-size="12" text-anchor="middle">${escape(label)}</text>`,
+          `<text x="${cx}" y="${round(box.top - LABEL_GAP)}" fill="${palette.text}" font-family="sans-serif" font-size="${LABEL_SIZE}" text-anchor="middle">${escape(label)}</text>`,
         ]),
   ];
 };
@@ -154,7 +163,7 @@ const layoutOf = (flow: Flow) => {
   const containerFrames = flow.containers.flatMap((container) => {
     const members = new Set(flowContainerMembers(flow, container.id));
     const boxes = [
-      ...flow.nodes.filter((node) => members.has(node.id)).map(boundsOf),
+      ...flow.nodes.filter((node) => members.has(node.id)).map(memberBounds),
       ...frames.filter((frame) => members.has(frame.container.id)).map(({ box }) => box),
     ];
     return boxes.length === 0 ? [] : [{ container, box: padded(boxes) }];

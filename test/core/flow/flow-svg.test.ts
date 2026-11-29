@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { DOMParser, type Document, type Element } from "@xmldom/xmldom";
 import { describe, expect, it } from "vitest";
 import { edgeId, toViewEdges } from "../../../src/app/renderer/canvas/view.js";
@@ -390,6 +391,108 @@ describe("flowSvg", () => {
           overlaps(box, boxOf(other)),
           `label of ${id} over ${other.getAttribute("data-id")}`,
         ).toBe(false);
+    });
+
+    const inSession = (nodes: { id: string }[], wires: unknown[]): Flow =>
+      flow(nodes, wires, flowSettings, {
+        containers: [sessionContainer(nodes.map(({ id }) => id))],
+      });
+
+    const firstRowBars: [string, Flow, string[]][] = [
+      [
+        "an unfinished Fork",
+        inSession(
+          [
+            at({ ...fork("fork-1"), label: "Fork" }, 0, 0),
+            at(agent("agent-2"), 100, 0),
+            at(trigger("trigger-2"), 0, 160),
+            at(agent("agent-1"), 100, 160),
+          ],
+          [thenWire("fork-1", "agent-2"), thenWire("trigger-2", "agent-1")],
+        ),
+        ["fork-1"],
+      ],
+      [
+        "a complete Parallel section",
+        inSession(
+          [
+            at({ ...fork("fork-1"), label: "Fork" }, 0, 0),
+            at(agent("agent-2"), 100, 0),
+            at(agent("agent-3"), 100, 144),
+            at({ ...join("join-1"), label: "Join" }, 330, 0),
+          ],
+          [
+            thenWire("fork-1", "agent-2"),
+            thenWire("fork-1", "agent-3"),
+            thenWire("agent-2", "join-1"),
+            thenWire("agent-3", "join-1"),
+          ],
+        ),
+        ["fork-1", "join-1"],
+      ],
+    ];
+
+    it.each(firstRowBars)(
+      "keeps the label of %s at the top left of a session clear of the session's title",
+      (_name, shape, bars) => {
+        const svg = flowSvg(shape);
+        const nodes = drawn(svg, "node");
+        const frame = byId(drawn(svg, "container-frame"), "session-1");
+        const title = labelBox(single(textsOf(frame)));
+        const topmost = Math.min(...nodes.map((node) => boxOf(node).top));
+
+        for (const id of bars) {
+          const group = byId(nodes, id);
+          expect(boxOf(group).top, `${id} in the first row`).toBe(topmost);
+          const text = shape.nodes.find((node) => node.id === id)?.label ?? "";
+          const label = labelBox(textReading(group, text));
+          expect(overlaps(label, title), `${id} label over the title`).toBe(false);
+        }
+      },
+    );
+
+    const noFirstRowBar: [string, Flow, string][] = [
+      [
+        "a session with no bar",
+        inSession(
+          [at(trigger("s-start"), 0, 0), at(agent("a"), 100, 0), at(output("s-stop"), 330, 0)],
+          [thenWire("s-start", "a"), thenWire("a", "s-stop")],
+        ),
+        "048a8cedb93fe282db20bdfd8273a8a8550016d78960876b98146d0bae56e0b9",
+      ],
+      [
+        "a session whose Parallel section sits below its first row",
+        inSession(
+          [
+            at(trigger("s-start"), 0, 0),
+            at(agent("a"), 100, 0),
+            at({ ...fork("fork-1"), label: "Fork" }, 0, 160),
+            at(agent("agent-2"), 100, 160),
+            at(agent("agent-3"), 100, 304),
+            at({ ...join("join-1"), label: "Join" }, 330, 160),
+          ],
+          [
+            thenWire("s-start", "a"),
+            thenWire("fork-1", "agent-2"),
+            thenWire("fork-1", "agent-3"),
+            thenWire("agent-2", "join-1"),
+            thenWire("agent-3", "join-1"),
+          ],
+        ),
+        "d11ac97ace73690fa68f7a36d34b69f5846c95ca8e1c143748b081dedd1de163",
+      ],
+    ];
+
+    it.each(noFirstRowBar)("draws %s exactly as before", (_name, shape, digest) => {
+      const svg = flowSvg(shape);
+      const nodes = drawn(svg, "node");
+      const topmost = Math.min(...nodes.map((node) => boxOf(node).top));
+      const bars = nodes.filter((node) =>
+        ["fork-1", "join-1"].includes(node.getAttribute("data-id") ?? ""),
+      );
+
+      for (const bar of bars) expect(boxOf(bar).top).toBeGreaterThan(topmost);
+      expect(createHash("sha256").update(svg).digest("hex")).toBe(digest);
     });
   });
 
