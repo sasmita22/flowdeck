@@ -6,6 +6,8 @@ import {
   boundsOf,
   FRAME_PADDING,
   flowContainerBounds,
+  labelledBounds,
+  labelTextWidth,
   sideLabelSpan,
   type Bounds,
 } from "../../../../src/app/renderer/canvas/frames.js";
@@ -625,6 +627,46 @@ const firstRowBarsOf = (current: Flow): string[] =>
       .map((node) => `${node.id} in ${id}`),
   );
 
+const longBarLabel = "Gather every finding from the security, performance and style reviews";
+
+const withLongBarLabels = (current: Flow): Flow => ({
+  ...current,
+  nodes: current.nodes.map((node) =>
+    node.type === "fork" || node.type === "join" ? { ...node, label: longBarLabel } : node,
+  ),
+});
+
+const barLabelsOutsideFrames = (current: Flow): string[] => {
+  const drawn = drawnBoxes(current);
+  return current.containers.flatMap(({ id, nodes }) => {
+    const frame = flowContainerBounds(current, id);
+    return current.nodes
+      .filter((node) => nodes.includes(node.id) && (node.type === "fork" || node.type === "join"))
+      .filter((node) => {
+        const bar = box(drawn, node.id);
+        const centre = (bar.left + bar.right) / 2;
+        const half = labelTextWidth(node.label, "body") / 2;
+        return centre - half < frame.left || centre + half > frame.right;
+      })
+      .map((node) => `${node.id} label outside ${id}`);
+  });
+};
+
+const containerIntruders = (current: Flow): string[] => {
+  const boxes = drawnBoxes(current);
+  return current.containers.flatMap(({ id }) => {
+    const frame = flowContainerBounds(current, id);
+    return current.nodes
+      .filter((node) => flowContainerOf(current, node.id)?.id !== id)
+      .filter((node) => {
+        const drawn = box(boxes, node.id);
+        const labelled = labelledBounds(node);
+        return overlaps({ ...drawn, right: Math.max(drawn.right, labelled.right) }, frame);
+      })
+      .map((node) => `${node.id} in ${id}`);
+  });
+};
+
 const parallelBarSessions = (): Flow => {
   const ids = ["session-1", "session-2"];
   const inside = (id: string) => ({
@@ -1147,6 +1189,29 @@ describe("tidyMoves", () => {
         expect(barDepth(after, `${id}-fork`, id)).toBeLessThanOrEqual(firstRowDepth);
       expect(frameClashes(after)).toEqual([]);
       expect(barsOverTitles(after)).toEqual([]);
+    },
+  );
+
+  it.each(firstRowWidths.flatMap((width) => firstRowBars.map((bars) => ({ ...bars, width }))))(
+    "keeps the long bar labels of $shape inside their frame in a $width px canvas",
+    async ({ shape, flow: make, width }) => {
+      const after = await tidied(withLongBarLabels(make()), { ...canvas, width });
+
+      expect(barLabelsOutsideFrames(after), `${shape} at ${width} px`).toEqual([]);
+      expect(frameClashes(after)).toEqual([]);
+      expect(containerIntruders(after)).toEqual([]);
+      expect(await tidyMoves(after, { ...canvas, width })).toEqual([]);
+    },
+  );
+
+  it.each(firstRowWidths)(
+    "leaves two side-by-side sessions with long bar labels clear of each other in a %i px canvas",
+    async (width) => {
+      const after = await tidied(withLongBarLabels(parallelBarSessions()), { ...canvas, width });
+
+      expect(barLabelsOutsideFrames(after)).toEqual([]);
+      expect(frameClashes(after)).toEqual([]);
+      expect(containerIntruders(after)).toEqual([]);
     },
   );
 

@@ -9,6 +9,7 @@ import {
   flowContainerAt,
   flowContainerBounds,
   FRAME_PADDING,
+  labelTextWidth,
   nodeWidth,
   padded,
   sideLabelSpan,
@@ -187,14 +188,14 @@ describe("flow container frames", () => {
     );
   });
 
-  const barOnTop = (bar: "fork" | "join", agentTop = 300): Flow => {
+  const barOnTop = (bar: "fork" | "join", agentTop = 300, label = "B"): Flow => {
     const [barNode, wires] =
       bar === "fork"
         ? [fork("B"), [thenWire("B", "b1"), thenWire("B", "b2")]]
         : [join("B"), [thenWire("b1", "B"), thenWire("b2", "B")]];
     return flow(
       [
-        placed(barNode, bar === "fork" ? 0 : 400, 100),
+        placed({ ...barNode, label }, bar === "fork" ? 0 : 400, 100),
         placed(agent("b1"), 150, 100),
         placed(agent("b2"), 150, 200),
         placed(agent("A"), 150, agentTop),
@@ -227,6 +228,31 @@ describe("flow container frames", () => {
       expect({ left, right }).toEqual({ left: members.left, right: members.right });
     },
   );
+
+  const longLabel = "Gather every finding from the review";
+
+  const longLabelSpan = (source: Flow) => {
+    const bar = boundsOf(node(source, "B"));
+    const centre = (bar.left + bar.right) / 2;
+    const half = labelTextWidth(longLabel, "body") / 2;
+    return { left: centre - half, right: centre + half };
+  };
+
+  it("reaches past a leftmost fork's long label on the left", () => {
+    const source = barOnTop("fork", 300, longLabel);
+
+    expect(flowContainerBounds(source, "session-1").left).toBeLessThanOrEqual(
+      longLabelSpan(source).left,
+    );
+  });
+
+  it("reaches past a rightmost join's long label on the right", () => {
+    const source = barOnTop("join", 300, longLabel);
+
+    expect(flowContainerBounds(source, "session-1").right).toBeGreaterThanOrEqual(
+      longLabelSpan(source).right,
+    );
+  });
 
   it("keeps the frame's top at an Agent that sits higher than a bar's label", () => {
     const agentTop = 100 - BAR_LABEL_RESERVE - 1;
