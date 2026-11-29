@@ -5,7 +5,7 @@ const id = "required-settings";
 
 export const agentPlaceholder = "Describe the agent's task.";
 
-const instructionsMinimum = 200;
+export const instructionsMinimum = 200;
 
 const required: Partial<Record<Node["type"], { field: string; message: string }[]>> = {
   agent: [{ field: "instructions", message: "Write what the agent should do." }],
@@ -37,7 +37,7 @@ const tooShort = (node: Node): ValidationError[] => {
 
 export const rule: Rule = {
   id,
-  message: "Agents need instructions, Loops a condition and Stops an output name and type.",
+  message: `Agents need instructions of at least ${instructionsMinimum} characters, Loops a condition and Stops an output name and type.`,
   check: (flow) =>
     flow.nodes.flatMap((node): ValidationError[] => [
       ...(required[node.type] ?? [])
