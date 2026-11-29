@@ -1055,6 +1055,11 @@ describe("forceExit", () => {
       readonly calls: string[] = [];
       private readonly electronProcess: ChildProcess;
 
+      windows = 0;
+      diskWriteMs: number | undefined;
+      userData = "";
+      private pendingStorage: string[] = [];
+
       constructor(
         private readonly shutdownMs = 0,
         script = "process.on('SIGTERM', () => {}); setTimeout(() => {}, 60_000);",
@@ -1085,11 +1090,31 @@ describe("forceExit", () => {
             exit: () => {
               setTimeout(() => this.electronProcess.kill("SIGINT"), this.shutdownMs).unref();
             },
+            getPath: () => this.userData,
+          },
+          BrowserWindow: {
+            getAllWindows: () =>
+              Array.from({ length: this.windows }, () => ({
+                webContents: {
+                  executeJavaScript: (script: string) => {
+                    this.pendingStorage.push(script);
+                    return Promise.resolve();
+                  },
+                },
+              })),
           },
           session: {
             defaultSession: {
               flushStorageData: () => {
                 this.calls.push("flushStorageData");
+                const written = this.pendingStorage.splice(0).join("\n");
+                if (this.diskWriteMs === undefined) return;
+                setTimeout(() => {
+                  const dir = join(this.userData, "Local Storage", "leveldb");
+                  void mkdir(dir, { recursive: true })
+                    .then(() => writeFile(join(dir, "000003.log"), written))
+                    .then(() => this.calls.push("on disk"));
+                }, this.diskWriteMs).unref();
               },
             },
           },
@@ -1111,14 +1136,31 @@ describe("forceExit", () => {
       vi.restoreAllMocks();
     });
 
-    it("ends an app whose shutdown is slow by flushing storage, then killing its process group", async () => {
-      const app = new ElectronFakeApp(30_000);
-      const pid = app.proc.pid ?? -1;
+    const userDataDirs: string[] = [];
+    const withUserData = async (app: ElectronFakeApp) => {
+      app.userData = await mkdtemp(join(tmpdir(), "fd-drive-user-data-"));
+      userDataDirs.push(app.userData);
+      return app;
+    };
+
+    afterEach(async () => {
+      await Promise.all(
+        userDataDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })),
+      );
+    });
+
+    const recordingKills = (app: ElectronFakeApp) => {
       const kill = process.kill.bind(process);
       vi.spyOn(process, "kill").mockImplementation((target, signal) => {
         if (signal === "SIGKILL") app.calls.push(`kill ${target} ${signal}`);
         return kill(target, signal);
       });
+    };
+
+    it("ends an app whose shutdown is slow by flushing storage, then killing its process group", async () => {
+      const app = new ElectronFakeApp(30_000);
+      const pid = app.proc.pid ?? -1;
+      recordingKills(app);
 
       await expect(forceExit(app, { timeoutMs: 1000 })).resolves.toBeUndefined();
 
@@ -1130,6 +1172,29 @@ describe("forceExit", () => {
         probe = error;
       }
       expect(probe).toMatchObject({ code: "ESRCH" });
+    });
+
+    it("kills the app only after the storage its windows hold has reached disk", async () => {
+      const app = await withUserData(new ElectronFakeApp(30_000));
+      app.windows = 1;
+      app.diskWriteMs = 150;
+      const pid = app.proc.pid ?? -1;
+      recordingKills(app);
+
+      await expect(forceExit(app, { timeoutMs: 2000 })).resolves.toBeUndefined();
+
+      expect(app.calls).toEqual(["flushStorageData", "on disk", `kill ${-pid} SIGKILL`]);
+    });
+
+    it("kills the app, then throws, when its storage never reaches disk", async () => {
+      const app = await withUserData(new ElectronFakeApp(30_000));
+      app.windows = 1;
+      recordingKills(app);
+
+      await expect(forceExit(app, { timeoutMs: 300 })).rejects.toThrow(
+        "storage did not reach disk within 300 ms",
+      );
+      await vi.waitFor(() => expect(app.proc.signalCode).toBe("SIGKILL"));
     });
 
     it("still exits the app when an engine pid is already gone", async () => {
