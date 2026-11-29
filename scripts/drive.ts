@@ -2,7 +2,8 @@ import { _electron, type Page } from "@playwright/test";
 import Database from "better-sqlite3";
 import type * as Electron from "electron";
 import { createWriteStream } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
@@ -336,9 +337,12 @@ const isRunning = (pid: number) => {
 const pollMs = 25;
 const defaultExitGraceMs = 10_000;
 
-async function waitUntil(done: () => boolean, timeoutMs: number): Promise<boolean> {
+async function waitUntil(
+  done: () => boolean | Promise<boolean>,
+  timeoutMs: number,
+): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
-  while (!done()) {
+  while (!(await done())) {
     if (Date.now() >= deadline) return false;
     await sleep(pollMs);
   }
@@ -346,6 +350,21 @@ async function waitUntil(done: () => boolean, timeoutMs: number): Promise<boolea
 }
 
 const defaultEngineStopMs = 10_000;
+
+const flushSentinelKey = "flowdeck.drive.flushed";
+
+const storageHolds = async (userData: string, nonce: string): Promise<boolean> => {
+  const dir = join(userData, "Local Storage", "leveldb");
+  const logs = await readdir(dir).then(
+    (names) => names.filter((name) => name.endsWith(".log")),
+    () => [],
+  );
+  for (const name of logs) {
+    const bytes = await readFile(join(dir, name)).catch(() => undefined);
+    if (bytes?.includes(nonce, 0, "latin1")) return true;
+  }
+  return false;
+};
 
 export async function forceExit(app: DriveApp, options: { timeoutMs?: number } = {}) {
   const timeoutMs = options.timeoutMs ?? defaultEngineStopMs;
@@ -389,13 +408,37 @@ export async function forceExit(app: DriveApp, options: { timeoutMs?: number } =
   if (!appExited()) {
     const { pid } = proc;
     if (pid === undefined) throw new Error("the app has no pid");
+    const nonce = randomUUID();
     const flushed = await evaluateUnlessGone(() =>
-      app.evaluate(({ session }) => {
-        session.defaultSession.flushStorageData();
-        return true;
-      }),
+      app.evaluate(
+        async ({ app: electronApp, BrowserWindow, session }, sentinel) => {
+          const marked = await Promise.all(
+            BrowserWindow.getAllWindows().map((window) =>
+              Promise.race([
+                window.webContents
+                  .executeJavaScript(
+                    `localStorage.setItem(${JSON.stringify(sentinel.key)}, ${JSON.stringify(sentinel.nonce)})`,
+                  )
+                  .then(
+                    () => true,
+                    () => false,
+                  ),
+                new Promise<boolean>((resolve) =>
+                  setTimeout(() => resolve(false), sentinel.timeoutMs),
+                ),
+              ]),
+            ),
+          );
+          session.defaultSession.flushStorageData();
+          return { userData: electronApp.getPath("userData"), marked: marked.includes(true) };
+        },
+        { key: flushSentinelKey, nonce, timeoutMs },
+      ),
     );
     if (flushed !== undefined) {
+      const onDisk =
+        !flushed.marked ||
+        (await waitUntil(() => storageHolds(flushed.userData, nonce), timeoutMs));
       try {
         process.kill(-pid, "SIGKILL");
       } catch (error) {
@@ -404,6 +447,7 @@ export async function forceExit(app: DriveApp, options: { timeoutMs?: number } =
       if (!(await waitUntil(appExited, timeoutMs))) {
         throw new Error(`the app did not exit within ${timeoutMs} ms`);
       }
+      if (!onDisk) throw new Error(`storage did not reach disk within ${timeoutMs} ms`);
     }
   }
   if (outlived.length > 0) {
