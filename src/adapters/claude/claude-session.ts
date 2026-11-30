@@ -88,7 +88,12 @@ export async function openClaudeSession(
     stop: async () => {
       closed = true;
       await starting?.catch(() => undefined);
-      if (started && (await sessions.has(sessionName))) await sessions.stop(sessionName);
+      if (!started || !(await sessions.has(sessionName))) return;
+      try {
+        await sessions.stop(sessionName);
+      } catch (error) {
+        if (await sessions.has(sessionName)) throw error;
+      }
     },
   };
 }

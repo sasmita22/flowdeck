@@ -316,7 +316,8 @@ export async function execute(deps: ExecuteDeps, execution: Execution): Promise<
     if (deps.onInterrupt) {
       stopListening = deps.onInterrupt((code) => {
         wasInterrupted = true;
-        void stopAll().then(() => resolve(code));
+        const resolveStopped = () => resolve(code);
+        void stopAll().then(resolveStopped, resolveStopped);
       });
     }
   });

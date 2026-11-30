@@ -13,6 +13,7 @@ import {
   sessionWorktree,
   workspaceFolder,
 } from "../../../src/core/run/workspace.js";
+import { RacingStopHost } from "../../fakes/fake-racing-stop-host.js";
 import { FakeSessionHost } from "../../fakes/fake-session-host.js";
 import { agent, onMainFlow, thenWire } from "../../fixtures/flow-builders.js";
 
@@ -88,6 +89,18 @@ class RecordingHost extends FakeSessionHost {
     this.calls.push("typeText");
     await super.typeText(name, text);
   }
+}
+
+class FailingStopHost extends FakeSessionHost {
+  override async stop(): Promise<void> {
+    throw new Error("kill failed");
+  }
+}
+
+async function attachedTo(sessions: FakeSessionHost) {
+  await sessions.start("fd-run", "/repo", "claude");
+  sessions.setPane("fd-run", readyPane);
+  return open(sessions, true);
 }
 
 function open(sessions: FakeSessionHost, attach = false) {
@@ -426,6 +439,22 @@ describe("openClaudeSession", () => {
       await opened.stop();
       expect(sessions.calls).not.toContain("start");
       expect(await sessions.list()).toEqual([]);
+    });
+
+    it("counts a session another stop already ended as stopped", async () => {
+      const sessions = new RacingStopHost();
+      const opened = await attachedTo(sessions);
+
+      await expect(Promise.all([opened.stop(), opened.stop()])).resolves.toBeDefined();
+      expect(await sessions.list()).toEqual([]);
+    });
+
+    it("reports a stop that fails while the session is still running", async () => {
+      const sessions = new FailingStopHost();
+      const opened = await attachedTo(sessions);
+
+      await expect(opened.stop()).rejects.toThrow("kill failed");
+      expect(await sessions.list()).toEqual(["fd-run"]);
     });
 
     it("refuses a session that is gone and asks nothing else of tmux", async () => {
