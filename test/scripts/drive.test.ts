@@ -1663,6 +1663,30 @@ describe("launchApp log", () => {
 
     expect(received[0]).toBe("canvas-save");
   });
+
+  it("records the exit code and signal when the app ends before close is asked for", async () => {
+    const app = new FakeApp();
+    const logPath = join(outDir, "app.log");
+    const launched = await launchApp({ home: outDir, logPath, launch: () => Promise.resolve(app) });
+
+    app.proc.signalCode = "SIGKILL";
+    app.proc.emit("exit", null, "SIGKILL");
+    await launched.close();
+
+    const log = await readFile(logPath, "utf8");
+    expect(log).toMatch(/^exit code=null signal=SIGKILL at=\d{4}-\d\d-\d\dT[\d:.]+Z$/m);
+  });
+
+  it("records no exit line when the app ends because close asked it to", async () => {
+    const app = new FakeApp();
+    const logPath = join(outDir, "app.log");
+    const launched = await launchApp({ home: outDir, logPath, launch: () => Promise.resolve(app) });
+
+    await launched.close();
+
+    expect(app.proc.exitCode).toBe(0);
+    expect(await readFile(logPath, "utf8")).not.toContain("exit code=");
+  });
 });
 
 describe("launchApp colour scheme", () => {

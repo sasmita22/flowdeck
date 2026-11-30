@@ -46,13 +46,14 @@ describe("ending the tmux sessions of a test's home", () => {
   };
   const die = (name: string) => run("tmux", ["-L", name, "kill-server"]);
 
-  const useTmuxThatHangsOn = async (name: string, command: string) => {
+  const useTmuxThatHangsOn = async (names: string | string[], command: string) => {
     const tmux = (await run("sh", ["-c", "command -v tmux"])).stdout.trim();
     const bin = join(tmp, "bin");
     await mkdir(bin);
+    const hanging = [names].flat().map((name) => `"${name} ${command}"`);
     await writeFile(
       join(bin, "tmux"),
-      `#!/bin/sh\nif [ "$2 $3" = "${name} ${command}" ]; then sleep 3; fi\nexec ${tmux} "$@"\n`,
+      `#!/bin/sh\ncase "$2 $3" in ${hanging.join("|")}) sleep 3;; esac\nexec ${tmux} "$@"\n`,
     );
     await chmod(join(bin, "tmux"), 0o755);
     await run(join(bin, "tmux"), ["-V"]);
@@ -185,6 +186,24 @@ describe("ending the tmux sessions of a test's home", () => {
     expect(await answers(`${prefix}home`)).toBe(false);
     expect(await readdir(socketFolder)).not.toContain(`${prefix}home`);
   });
+
+  it("waits one timeout in all for several sessions that do not answer, and still ends the home's session", async () => {
+    const slow = [1, 2, 3].map((n) => `${prefix}a-slow-${n}`);
+    await start(`${prefix}home`, socketOf(home));
+    await mkdir(socketFolder, { recursive: true, mode: 0o700 });
+    for (const name of slow) await writeFile(join(socketFolder, name), "");
+    await useTmuxThatHangsOn(slow, "show-environment");
+
+    const startedAt = Date.now();
+    const failure = await endSessionsOfHome(home, { timeoutMs: 1_000 }).catch(
+      (error: Error) => error,
+    );
+
+    expect(Date.now() - startedAt).toBeLessThan(1_500);
+    for (const name of slow) expect(String(failure)).toContain(`tmux session ${name}`);
+    expect(await answers(`${prefix}home`)).toBe(false);
+    expect(await readdir(socketFolder)).not.toContain(`${prefix}home`);
+  }, 10_000);
 
   it("fails naming the home's session when it does not end in time and is still running", async () => {
     await start(`${prefix}home`, socketOf(home));
