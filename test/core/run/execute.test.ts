@@ -2,6 +2,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ClaudeCli } from "../../../src/adapters/claude/claude-cli.js";
+import { openClaudeSession } from "../../../src/adapters/claude/claude-session.js";
 import type { WaitReply } from "../../../src/ports/waiter.js";
 import { NodeFileSystem } from "../../../src/adapters/node-fs/node-file-system.js";
 import { layDown, lockBuild } from "../../../src/core/compiler/build.js";
@@ -21,6 +23,7 @@ import {
   loadBuild,
   needsClaude,
   noClaude,
+  type OpenedSession,
   runSocketPath,
   type StartedSessionsView,
   turnNodeIds,
@@ -32,6 +35,7 @@ import type { PermissionDecision } from "../../../src/ports/permission-source.js
 import type { UsageEntry } from "../../../src/ports/usage-source.js";
 import { FakeEventSource } from "../../fakes/fake-event-source.js";
 import { FakePermissionSource } from "../../fakes/fake-permission-source.js";
+import { RacingStopHost } from "../../fakes/fake-racing-stop-host.js";
 import { FakeStore } from "../../fakes/fake-store.js";
 import { FakeUsageSource } from "../../fakes/fake-usage-source.js";
 import { FakeWaiter } from "../../fakes/fake-waiter.js";
@@ -864,6 +868,100 @@ describe("execute wiring", () => {
     expect(log.slice(log.indexOf("started"))).toContain("session stopped");
     expect(log.filter((entry) => entry.startsWith("send"))).toEqual([]);
     expect(store.findRun(id)?.status).toBe("stopped");
+  });
+
+  function stopDuringStart(open: (interrupt: () => void) => Promise<OpenedSession>) {
+    const store = new FakeStore();
+    const manifest = agentBuild();
+    let interrupt: (code: number) => void = () => undefined;
+    const { id } = store.createRun({
+      buildDir: "/fd/builds/abc",
+      inputs: {},
+      nodeIds: workspaceOf(manifest).nodes.map((node) => node.id),
+      session: { tmuxName: "fd-run-abcd1234", cwd: "/repo", claudeSessionId },
+      buildId: manifest.hash,
+    });
+    const run = execute(
+      {
+        fs,
+        waiter: new FakeWaiter([]),
+        startEvents: async () => ({ events: new FakeEventSource(), stop: async () => undefined }),
+        openSession: async () => {
+          throw new Error("execute opens the session through the execution");
+        },
+        store,
+        onChange: () => undefined,
+        onInterrupt: (handler) => {
+          interrupt = handler;
+          return () => undefined;
+        },
+      },
+      {
+        store,
+        runId: id,
+        manifest,
+        auto: false,
+        socketPath: "/fd/sockets/fd-run-abcd1234.sock",
+        open: () => open(() => interrupt(130)),
+      },
+    );
+    return { run, status: () => store.findRun(id)?.status };
+  }
+
+  it("records the run stopped when both of Stop's kills race and the session is already gone", async () => {
+    class StartingSessionHost extends RacingStopHost {
+      onFirstCapture: () => void = () => undefined;
+
+      override async capture(): Promise<string> {
+        this.onFirstCapture();
+        this.onFirstCapture = () => undefined;
+        return ["─".repeat(40), "❯ ", "─".repeat(40)].join("\n");
+      }
+    }
+    const sessions = new StartingSessionHost();
+    const claude = new ClaudeCli({ sessions, pollIntervalMs: 2, readyTimeoutMs: 100 });
+
+    const { run, status } = stopDuringStart((interrupt) => {
+      sessions.onFirstCapture = interrupt;
+      return openClaudeSession(
+        {
+          sessionName: "fd-run-abcd1234",
+          model: "haiku",
+          socketPath: "/fd/sockets/fd-run-abcd1234.sock",
+          cwd: "/repo",
+          claudeSessionId,
+          hooks: { nodePath: "/bin/node", hookScriptPath: "/fd/hooks/flowdeck-hook.cjs" },
+          workspaceFolder: "/repo",
+        },
+        { sessions, claude, sessionId: claudeSessionId },
+      );
+    });
+
+    await expect(run).resolves.toEqual(expect.any(Number));
+    expect(status()).toBe("stopped");
+    expect(await sessions.list()).toEqual([]);
+  });
+
+  it("reports a kill that fails during start without leaving its rejection unhandled", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const { run, status } = stopDuringStart(async (interrupt) => ({
+        sessionId: claudeSessionId,
+        session: { ensureStarted: async () => interrupt() },
+        prompts: { interrupt: async () => undefined, sendPrompt: async () => undefined },
+        stop: () => Promise.reject(new Error("kill failed")),
+      }));
+
+      await expect(run).rejects.toThrow("kill failed");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(unhandled).toEqual([]);
+      expect(status()).not.toBe("stopped");
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
   });
 
   it("never pauses for a budget a stored manifest still carries", async () => {
