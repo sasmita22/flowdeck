@@ -8,6 +8,8 @@ import { agentCallOf, type AgentCall } from "../../../src/core/run/agent-calls.j
 import { runSocketPath } from "../../../src/core/run/execute.js";
 import type { HookEvent } from "../../../src/ports/event-source.js";
 import { FakeEventSource } from "../../fakes/fake-event-source.js";
+import { FailingStopHost } from "../../fakes/fake-failing-stop-host.js";
+import { RacingStopHost } from "../../fakes/fake-racing-stop-host.js";
 import { FakeSessionHost } from "../../fakes/fake-session-host.js";
 
 const rule = "─".repeat(40);
@@ -508,6 +510,32 @@ describe("ClaudeBuildAgents", () => {
       expect(t.socketNames.every((socketName) => socketName === name)).toBe(true);
       expect(t.socketNames.length).toBeGreaterThan(0);
       expect(await t.hosts.get(name)?.list()).toEqual([]);
+    });
+
+    const closingOn = async (sessions: FakeSessionHost) => {
+      await sessions.start(name, "/repo", "claude");
+      return new ClaudeBuildAgents({
+        home,
+        sessions: () => sessions,
+        cli: (host) => new ClaudeCli({ sessions: host }),
+        events: async () => ({ events: new FakeEventSource(), stop: async () => undefined }),
+      });
+    };
+
+    it("counts a session another close already ended as closed", async () => {
+      const sessions = new RacingStopHost();
+      const agents = await closingOn(sessions);
+
+      await expect(Promise.all([agents.close(name), agents.close(name)])).resolves.toBeDefined();
+      expect(await sessions.list()).toEqual([]);
+    });
+
+    it("reports a close that fails while the session is still running", async () => {
+      const sessions = new FailingStopHost();
+      const agents = await closingOn(sessions);
+
+      await expect(agents.close(name)).rejects.toThrow("kill failed");
+      expect(await sessions.list()).toEqual([name]);
     });
   });
 });

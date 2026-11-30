@@ -3,6 +3,7 @@ import {
   sessionStatesVariable,
   workspaceTmuxVariable,
 } from "../../core/compiler/hook-settings.js";
+import { endIfStillThere } from "../../core/run/end-session.js";
 import type { ClaudeCli } from "./claude-cli.js";
 import type { SessionHost } from "../../ports/session-host.js";
 import type { OpenedSession, OpenSessionOptions } from "../../core/run/execute.js";
@@ -88,12 +89,7 @@ export async function openClaudeSession(
     stop: async () => {
       closed = true;
       await starting?.catch(() => undefined);
-      if (!started || !(await sessions.has(sessionName))) return;
-      try {
-        await sessions.stop(sessionName);
-      } catch (error) {
-        if (await sessions.has(sessionName)) throw error;
-      }
+      if (started) await endIfStillThere(sessions, sessionName);
     },
   };
 }

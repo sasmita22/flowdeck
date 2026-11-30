@@ -504,6 +504,51 @@ describe("run controls", () => {
         expect(ended).toEqual(["fd-run-child"]);
       });
 
+      const withChild = async () => {
+        const buildId = await builtId(onWorkspaceMainFlow([agent("s1")], []));
+        const { id } = runs.createRun({
+          buildDir: buildDirOf(buildId),
+          inputs: {},
+          nodeIds: ["s1"],
+          session: { tmuxName: "fd-run-left", cwd: repo.path, claudeSessionId: "c-left" },
+          sessions: [
+            { tmuxName: "fd-run-child", cwd: "/b/sessions/web/app", claudeSessionId: "c-child" },
+          ],
+          buildId,
+        });
+        alive.add("fd-run-left");
+        alive.add("fd-run-child");
+        return id;
+      };
+
+      const endingLeftFails = (endsFirst: boolean) =>
+        handlerWith({
+          endSession: async (name) => {
+            if (name === "fd-run-left") {
+              if (endsFirst) alive.delete(name);
+              throw new Error("no current target");
+            }
+            ended.push(name);
+            alive.delete(name);
+          },
+        });
+
+      it("counts a session that ended just before its kill as ended, and ends the rest", async () => {
+        handler = endingLeftFails(true);
+        const runId = await withChild();
+
+        await expect(call("stop-run", { runId })).resolves.toEqual({ stopped: true });
+
+        expect(ended).toEqual(["fd-run-child"]);
+      });
+
+      it("reports a kill that fails while the session is still running", async () => {
+        handler = endingLeftFails(false);
+        const runId = await withChild();
+
+        await expect(call("stop-run", { runId })).rejects.toThrow("no current target");
+      });
+
       it("never ends a session that is not one of Flowdeck's own", async () => {
         const { runId } = await interrupted("work");
         alive.add("work");
