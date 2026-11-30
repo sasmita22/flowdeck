@@ -13,6 +13,7 @@ import {
   sessionWorktree,
   workspaceFolder,
 } from "../../../src/core/run/workspace.js";
+import { FailingStopHost } from "../../fakes/fake-failing-stop-host.js";
 import { RacingStopHost } from "../../fakes/fake-racing-stop-host.js";
 import { FakeSessionHost } from "../../fakes/fake-session-host.js";
 import { agent, onMainFlow, thenWire } from "../../fixtures/flow-builders.js";
@@ -88,12 +89,6 @@ class RecordingHost extends FakeSessionHost {
   override async typeText(name: string, text: string): Promise<void> {
     this.calls.push("typeText");
     await super.typeText(name, text);
-  }
-}
-
-class FailingStopHost extends FakeSessionHost {
-  override async stop(): Promise<void> {
-    throw new Error("kill failed");
   }
 }
 

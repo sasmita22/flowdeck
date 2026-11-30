@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { endIfStillThere } from "../../core/run/end-session.js";
 import type { BlueprintSessionSpec, BlueprintSessions } from "../../ports/blueprint-sessions.js";
 import type { SessionHost } from "../../ports/session-host.js";
 import type { ClaudeCli } from "./claude-cli.js";
@@ -39,8 +40,7 @@ export class ClaudeBlueprintSessions implements BlueprintSessions {
   }
 
   async stop(session: string): Promise<void> {
-    const sessions = this.deps.sessions(session);
-    if (await sessions.has(session)) await sessions.stop(session);
+    await endIfStillThere(this.deps.sessions(session), session);
   }
 
   async alive(session: string): Promise<boolean> {

@@ -1,5 +1,6 @@
 import { reportOf } from "../../core/run/activity.js";
 import { agentCallOf, type AgentCall } from "../../core/run/agent-calls.js";
+import { endIfStillThere } from "../../core/run/end-session.js";
 import { runSocketPath } from "../../core/run/execute.js";
 import { turnFailure } from "../../core/run/turns.js";
 import { sessionFolder, workspaceFolder } from "../../core/run/workspace.js";
@@ -178,7 +179,6 @@ export class ClaudeBuildAgents implements BuildAgents {
     const session = this.opened.get(sessionName);
     this.opened.delete(sessionName);
     await session?.hooks?.stop();
-    const sessions = this.deps.sessions(sessionName);
-    if (await sessions.has(sessionName)) await sessions.stop(sessionName);
+    await endIfStillThere(this.deps.sessions(sessionName), sessionName);
   }
 }

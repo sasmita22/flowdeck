@@ -129,12 +129,17 @@ describe("StartedSessions", () => {
     history,
     fs,
     build = manifest,
+    endSession = async (name: string) => {
+      ended.push(name);
+      alive[name] = false;
+    },
   }: {
     dialogs?: boolean | "fail" | Promise<void>;
     replies?: (WaitReply | Promise<WaitReply>)[];
     history?: StoredEvent[];
     fs?: FakeFileSystem;
     build?: LoadedBuild;
+    endSession?: (name: string) => Promise<void>;
   } = {}) => {
     waiter = new FakeWaiter(replies);
     if (build !== manifest) runId = runOf(build);
@@ -148,10 +153,7 @@ describe("StartedSessions", () => {
         aliveChecks.push(name);
         return alive[name] ?? false;
       },
-      endSession: async (name) => {
-        ended.push(name);
-        alive[name] = false;
-      },
+      endSession,
       ...(dialogs === false
         ? {}
         : {
@@ -708,6 +710,35 @@ describe("StartedSessions", () => {
       await sessionsView.finish();
 
       expect(ended).toEqual([]);
+    });
+
+    const androidKillFails = (endsFirst: boolean) =>
+      supervisor({
+        endSession: async (name) => {
+          if (name === androidTmux) {
+            if (endsFirst) alive[name] = false;
+            throw new Error("no current target");
+          }
+          ended.push(name);
+          alive[name] = false;
+        },
+      });
+
+    it("counts a session that ended just before its kill as ended, and ends the next one", async () => {
+      const sessionsView = androidKillFails(true);
+      alive[androidTmux] = true;
+      alive[iosTmux] = true;
+
+      await expect(sessionsView.finish()).resolves.toBeUndefined();
+
+      expect(ended).toEqual([iosTmux]);
+    });
+
+    it("reports a kill that fails while the session is still running", async () => {
+      const sessionsView = androidKillFails(false);
+      alive[androidTmux] = true;
+
+      await expect(sessionsView.finish()).rejects.toThrow("no current target");
     });
   });
 

@@ -1,5 +1,6 @@
 import { dirname } from "node:path";
 import type { ManifestContainer } from "../../core/compiler/lower.js";
+import { endIfStillThere } from "../../core/run/end-session.js";
 import type { LoadedBuild, StartedSessionsView } from "../../core/run/execute.js";
 import {
   denied,
@@ -142,10 +143,9 @@ export class StartedSessions implements StartedSessionsView {
   async finish(): Promise<void> {
     this.halt();
     for (const unsubscribe of this.unsubscribes.splice(0)) unsubscribe();
+    const { sessionAlive, endSession } = this.options;
     for (const { session } of this.watched) {
-      if (await this.options.sessionAlive(session.tmuxName)) {
-        await this.options.endSession(session.tmuxName);
-      }
+      await endIfStillThere({ has: sessionAlive, stop: endSession }, session.tmuxName);
     }
   }
 

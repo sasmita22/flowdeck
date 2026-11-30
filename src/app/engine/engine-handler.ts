@@ -53,6 +53,7 @@ import {
 } from "../../adapters/claude/claude-build-agents.js";
 import { SessionGoneError } from "../../adapters/claude/claude-session.js";
 import { chargeUsage, costReport, usageOwners, type CostReport } from "../../core/run/cost.js";
+import { endIfStillThere } from "../../core/run/end-session.js";
 import {
   execute,
   loadBuild,
@@ -1877,9 +1878,10 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
       .runSessions(runId)
       .filter((row) => row.parent !== null)
       .map(({ tmuxName }) => tmuxName);
+    const { endSession } = options;
     for (const tmuxName of [record.session.tmuxName, ...children]) {
-      if (tmuxName.startsWith("fd-") && (await sessionAlive(tmuxName))) {
-        await options.endSession?.(tmuxName);
+      if (tmuxName.startsWith("fd-") && endSession !== undefined) {
+        await endIfStillThere({ has: sessionAlive, stop: endSession }, tmuxName);
       }
     }
     return { stopped: true };

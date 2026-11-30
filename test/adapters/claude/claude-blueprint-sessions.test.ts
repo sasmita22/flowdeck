@@ -2,6 +2,8 @@ import { assert, describe, expect, it } from "vitest";
 import { ClaudeBlueprintSessions } from "../../../src/adapters/claude/claude-blueprint-sessions.js";
 import { ClaudeCli } from "../../../src/adapters/claude/claude-cli.js";
 import type { BlueprintSessionSpec } from "../../../src/ports/blueprint-sessions.js";
+import { FailingStopHost } from "../../fakes/fake-failing-stop-host.js";
+import { RacingStopHost } from "../../fakes/fake-racing-stop-host.js";
 import { FakeSessionHost } from "../../fakes/fake-session-host.js";
 
 const rule = "─".repeat(40);
@@ -98,6 +100,30 @@ describe("ClaudeBlueprintSessions", () => {
       await t.sessions.stop(name);
 
       expect(await t.hosts.get(name)?.has(name)).toBe(false);
+    });
+
+    const stoppingOn = async (host: FakeSessionHost) => {
+      await host.start(name, spec.cwd, "claude");
+      return new ClaudeBlueprintSessions({
+        sessions: () => host,
+        cli: (sessionHost) => new ClaudeCli({ sessions: sessionHost }),
+      });
+    };
+
+    it("counts a session another stop already ended as stopped", async () => {
+      const host = new RacingStopHost();
+      const sessions = await stoppingOn(host);
+
+      await expect(Promise.all([sessions.stop(name), sessions.stop(name)])).resolves.toBeDefined();
+      expect(await host.list()).toEqual([]);
+    });
+
+    it("reports a stop that fails while the session is still running", async () => {
+      const host = new FailingStopHost();
+      const sessions = await stoppingOn(host);
+
+      await expect(sessions.stop(name)).rejects.toThrow("kill failed");
+      expect(await host.list()).toEqual([name]);
     });
   });
 
