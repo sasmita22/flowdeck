@@ -489,7 +489,15 @@ export async function launchApp(options: LaunchOptions): Promise<LaunchedApp> {
   const log = createWriteStream(options.logPath, { flags: "a" });
   proc.stdout?.pipe(log, { end: false });
   proc.stderr?.pipe(log, { end: false });
+  let closing = false;
+  proc.once("exit", () => {
+    if (closing) return;
+    log.write(
+      `exit code=${proc.exitCode} signal=${proc.signalCode} at=${new Date().toISOString()}\n`,
+    );
+  });
   const close = async () => {
+    closing = true;
     try {
       await forceExit(app);
     } finally {
