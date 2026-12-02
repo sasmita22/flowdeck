@@ -9,6 +9,7 @@ export const manifestOf = (input: Flow, hash: string): string => {
     branch: "flowdeck/stale",
     branchCreated: true,
     workspace: "/nowhere",
+    runLogScript: "flowdeck-run-log",
   });
   const manifest = files.find((file) => file.path === "manifest.json");
   if (manifest === undefined) throw new Error("emit wrote no manifest.json");

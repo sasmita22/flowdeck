@@ -28,6 +28,7 @@ export default {
       build: [
         { entry: "src/app/main/main.ts", config: "vite.node.config.ts", target: "main" },
         { entry: "src/app/engine/engine.ts", config: "vite.engine.config.ts", target: "main" },
+        { entry: "bin/flowdeck-run-log.ts", config: "vite.node.config.ts", target: "main" },
         { entry: "src/app/preload/preload.ts", config: "vite.node.config.ts", target: "preload" },
       ],
       renderer: [{ name: "main_window", config: "vite.renderer.config.ts" }],

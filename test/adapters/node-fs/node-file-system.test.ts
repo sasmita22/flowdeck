@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, realpath, rm, stat, symlink } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, realpath, rm, stat, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -149,6 +149,16 @@ describe("NodeFileSystem", () => {
     await mkdir(join(tmp, "a"));
 
     expect(await fs.folders(tmp)).toEqual(["a", "b"]);
+  });
+
+  it("makes a nested empty folder, and makes it again without throwing", async () => {
+    const folder = join(tmp, "workspaces/b1/runs");
+
+    await fs.mkdir(folder);
+    await fs.mkdir(folder);
+
+    expect((await stat(folder)).isDirectory()).toBe(true);
+    expect(await readdir(folder)).toEqual([]);
   });
 
   it("lists no folders inside a missing folder", async () => {

@@ -122,6 +122,7 @@ A `wire` edit that breaks `ports`, `references` or `container-wires` is refused,
 - `session-connections`: a connection joins two different sessions, at most once per pair.
 - `outside-container`: in a workflow, every node except the canvas Start, the canvas Stop and session library nodes sits in the workspace or a session.
 - `workflow-path`: a workflow runs from its canvas Start through the workspace to a canvas Stop.
+- `session-required`: a workflow needs one or more session containers to build.
 - `container-wires`: a wire stays inside its workspace or session, or at canvas level; it enters a container only at its `flow-in` and leaves only from its `flow-out`.
 - `library-use`: a library node names a node or session library that exists, and sits where that kind fits.
 - `library-labels`: each library node's `label` uses letters, digits, spaces, dashes and underscores, and no other library node's evens out to the same.

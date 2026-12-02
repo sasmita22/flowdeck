@@ -228,4 +228,23 @@ describe("FakeFileSystem", () => {
       { method: "list", path: "a" },
     ]);
   });
+
+  it("makes an empty folder that exists, is listed among its parent's folders and holds no files", async () => {
+    const fs = new FakeFileSystem({ "/w/manifest.json": "{}" });
+
+    await fs.mkdir("/w/runs");
+
+    expect(await fs.exists("/w/runs")).toBe(true);
+    expect(await fs.folders("/w")).toContain("runs");
+    expect(await fs.list("/w/runs")).toEqual([]);
+    expect(fs.calls).toContainEqual({ method: "mkdir", path: "/w/runs" });
+  });
+
+  it("makes a folder that already exists without throwing", async () => {
+    const fs = new FakeFileSystem();
+    await fs.mkdir("/w/runs");
+
+    await expect(fs.mkdir("/w/runs")).resolves.toBeUndefined();
+    expect(await fs.exists("/w/runs")).toBe(true);
+  });
 });

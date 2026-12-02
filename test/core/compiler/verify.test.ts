@@ -23,6 +23,7 @@ const workspace: BuildDeps["workspace"] = {
   base: "main",
   branch: "flowdeck/fix-login",
   branchCreated: true,
+  runLogScript: "flowdeck-run-log",
   values: {},
 };
 const otherHash = "0".repeat(64);
@@ -127,6 +128,41 @@ describe("workspaceListing per container", () => {
   });
 });
 
+describe("workspaceListing of a workspace laid out at its root", () => {
+  const dir = "/fd-home/workspaces/b-root";
+  const ours = [
+    "manifest.json",
+    "flow.json",
+    "workspace/CLAUDE.md",
+    "workspace/settings.json",
+    "workspace/plugin/skills/run/SKILL.md",
+    "sessions/android/CLAUDE.md",
+    "sessions/android/settings.json",
+    "sessions/android/plugin/agents/plan.md",
+  ];
+  const notOurs = [
+    "android/README.md",
+    "android/CLAUDE.md",
+    "android/flow.json",
+    "android/plugin/agents/plan.md",
+    "runs/active",
+    "runs/FD-1/state.json",
+    "runs/FD-1/events.jsonl",
+    "runs/FD-1/handoff/plan.md",
+  ];
+
+  it("lists flow.json with the manifest, never a worktree at the root or anything under runs/", async () => {
+    const fs = new FakeFileSystem(
+      Object.fromEntries([...ours, ...notOurs].map((path) => [`${dir}/${path}`, path])),
+    );
+
+    const listing = await workspaceListing(fs, dir, workspaceRootFiles);
+
+    expect(workspaceRootFiles).toContain("flow.json");
+    expect([...(listing?.paths ?? [])].sort()).toStrictEqual([...ours].sort());
+  });
+});
+
 describe("verify", () => {
   let tmp: string | undefined;
 
@@ -150,6 +186,21 @@ describe("verify", () => {
       const { fs, dir, hash } = await built();
 
       expect(dir.endsWith(hash)).toBe(false);
+      expect(await verify(dir, hash, { fs })).toStrictEqual({ ok: true });
+    });
+
+    it("accepts a fresh build with flow.json at its root, work in its root worktree and a run under runs/", async () => {
+      const { fs, dir, hash } = await built();
+      const manifest = JSON.parse(await fs.readFile(`${dir}/manifest.json`)) as {
+        files: Record<string, string>;
+      };
+      await fs.writeFile(`${dir}/main/src/login.ts`, "export {};\n");
+      await fs.writeFile(`${dir}/main/flow.json`, "{}");
+      await fs.writeFile(`${dir}/runs/active`, "FD-1");
+      await fs.writeFile(`${dir}/runs/FD-1/events.jsonl`, "{}\n");
+
+      expect(await fs.exists(`${dir}/flow.json`)).toBe(true);
+      expect(Object.keys(manifest.files)).toContain("flow.json");
       expect(await verify(dir, hash, { fs })).toStrictEqual({ ok: true });
     });
 
@@ -196,6 +247,7 @@ describe("verify", () => {
     });
 
     it.each([
+      "flow.json",
       "sessions/main/plugin/agents/p.md",
       "sessions/main/plugin/.claude-plugin/plugin.json",
       "sessions/main/settings.json",

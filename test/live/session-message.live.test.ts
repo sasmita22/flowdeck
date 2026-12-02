@@ -172,7 +172,14 @@ describe.skipIf(process.env.FLOWDECK_LIVE !== "1")("a message between connected 
         join(repo.path, "CLAUDE.md"),
         workspaceClaudeMd(
           { name: "msg-android", values: {} },
-          { repo: repo.path, base: "main", branch: "main", branchCreated: false, workspace },
+          {
+            slug: "android",
+            repo: repo.path,
+            base: "main",
+            branch: "main",
+            branchCreated: false,
+            workspace,
+          },
           [{ name: "ios", slug: "ios", tmux: iosVariable }],
         ),
       );

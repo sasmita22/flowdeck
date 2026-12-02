@@ -5,6 +5,7 @@ export interface FileSystem {
   writeFile(path: string, content: string): Promise<void>;
   writePrivateFile(path: string, content: string): Promise<void>;
   replaceFile(path: string, content: string): Promise<void>;
+  mkdir(path: string): Promise<void>;
   readFile(path: string): Promise<string>;
   list(dir: string, options?: { skip?: readonly string[] }): Promise<string[]>;
   folders(dir: string): Promise<string[]>;

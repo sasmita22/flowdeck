@@ -294,6 +294,28 @@ describe("ClaudeCli", () => {
     expect(sessions.get("fd-b")?.command).toContain("--plugin-dir '/fd/builds/abc'");
   });
 
+  it("starts claude with the session's rules file as its system prompt", async () => {
+    await cli.start(
+      "fd-b",
+      "/repo",
+      { sessionId, model: "haiku" },
+      { settingsPath, rulesFile: "/w/sessions/android/CLAUDE.md" },
+    );
+
+    expect(sessions.get("fd-b")?.command).toBe(
+      `${claudeCommand({ sessionId, model: "haiku" }, settingsPath)} --append-system-prompt "$(cat '/w/sessions/android/CLAUDE.md')"`,
+    );
+  });
+
+  it("starts claude with no system prompt flag without a rules file", async () => {
+    await cli.start("fd-b", "/repo", { sessionId, model: "haiku" }, { settingsPath });
+
+    expect(sessions.get("fd-b")?.command).toBe(
+      claudeCommand({ sessionId, model: "haiku" }, settingsPath),
+    );
+    expect(sessions.get("fd-b")?.command).not.toContain("--append-system-prompt");
+  });
+
   it("is ready without sending anything when the input box is showing", async () => {
     sessions.setPane("fd-a", readyPane);
 

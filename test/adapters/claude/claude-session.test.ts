@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ClaudeCli } from "../../../src/adapters/claude/claude-cli.js";
 import {
   openClaudeSession,
@@ -111,7 +111,9 @@ describe("openClaudeSession", () => {
 
     await opened.session.ensureStarted();
 
-    expect(sessions.get("fd-run")?.command).toContain("--plugin-dir '../plugin'");
+    expect(sessions.get("fd-run")?.command).toContain(
+      "--plugin-dir '/fd/workspaces/abc/sessions/repo/plugin'",
+    );
     expect(sessions.get("fd-run")?.env).toEqual({
       FLOWDECK_SOCK: "/fd/sockets/fd-run.sock",
       FD_WORKSPACE_TMUX: "fd-run",
@@ -178,9 +180,9 @@ describe("openClaudeSession", () => {
 
     const command = sessions.get("fd-run")?.command ?? "";
     expect(command).toContain(" claude --resume s1 --name fd-run --model 'haiku'");
-    expect(command).toContain(" --settings '../settings.json'");
-    expect(command).toMatch(
-      / --plugin-dir '\.\.\/plugin' --add-dir '\.\.' --add-dir '\/fd\/workspaces\/abc\/workspace'$/,
+    expect(command).toContain(" --settings '/fd/workspaces/abc/sessions/repo/settings.json'");
+    expect(command).toContain(
+      " --plugin-dir '/fd/workspaces/abc/sessions/repo/plugin' --add-dir '/fd/workspaces/abc/sessions/repo' --add-dir '/fd/workspaces/abc/workspace' --add-dir '/fd/workspaces/abc/runs' --append-system-prompt \"$(cat '/fd/workspaces/abc/sessions/repo/CLAUDE.md')\"",
     );
     expect(sessions.get("fd-run")?.env?.["FLOWDECK_SOCK"]).toBe("/fd/sockets/fd-run.sock");
     await opened.stop();
@@ -246,7 +248,7 @@ describe("openClaudeSession", () => {
       return { sessions, opened };
     };
 
-    it("starts Claude in the worktree, reading the workspace above it", async () => {
+    it("starts Claude in the worktree, reading its session folder and the workspace", async () => {
       const { sessions, opened } = openWorkspace();
       const session = await opened;
 
@@ -254,9 +256,12 @@ describe("openClaudeSession", () => {
 
       expect(sessions.get("fd-run")?.cwd).toBe("/fd/workspaces/b1/carousell-web");
       const command = sessions.get("fd-run")?.command ?? "";
-      expect(command).toContain(" --add-dir '..'");
-      expect(command).toContain(" --settings '../settings.json'");
-      expect(command).toContain(" --plugin-dir '../plugin'");
+      expect(command).toContain(" --add-dir '/fd/workspaces/b1/sessions/carousell-web'");
+      expect(command).toContain(
+        " --settings '/fd/workspaces/b1/sessions/carousell-web/settings.json'",
+      );
+      expect(command).toContain(" --plugin-dir '/fd/workspaces/b1/sessions/carousell-web/plugin'");
+      expect(command).not.toMatch(/'\.\.(\/|')/);
       expect(command).not.toMatch(/'\/fd\/workspaces\/b1\/(settings\.json|plugin)'/);
       await session.stop();
     });
@@ -279,12 +284,14 @@ describe("openClaudeSession", () => {
         return command;
       };
 
-      it("starts a session container reading its own folder and the workspace", async () => {
-        const command = await startCommand(`${dir}/sessions/web/carousell-web`);
+      it("starts a session container reading its own folder, the workspace and the runs folder", async () => {
+        const command = await startCommand(`${dir}/web`);
 
-        expect(command).toContain(" --settings '../settings.json'");
-        expect(command).toContain(" --plugin-dir '../plugin'");
-        expect(command).toContain(" --add-dir '..' --add-dir '/fd/workspaces/b1/workspace'");
+        expect(command).toContain(" --settings '/fd/workspaces/b1/sessions/web/settings.json'");
+        expect(command).toContain(" --plugin-dir '/fd/workspaces/b1/sessions/web/plugin'");
+        expect(command).toContain(
+          " --add-dir '/fd/workspaces/b1/sessions/web' --add-dir '/fd/workspaces/b1/workspace' --add-dir '/fd/workspaces/b1/runs'",
+        );
       });
 
       it("adds no workspace folder when starting the workspace container", async () => {
@@ -302,9 +309,51 @@ describe("openClaudeSession", () => {
 
       const command = sessions.get("fd-run")?.command ?? "";
       expect(command).toContain(" claude --resume s1 --name fd-run --model 'haiku'");
-      expect(command).toContain(" --add-dir '..'");
-      expect(command).toContain(" --plugin-dir '../plugin'");
+      expect(command).toContain(" --add-dir '/fd/workspaces/b1/sessions/carousell-web'");
+      expect(command).toContain(" --plugin-dir '/fd/workspaces/b1/sessions/carousell-web/plugin'");
+      expect(command).toContain(
+        ` --append-system-prompt "$(cat '/fd/workspaces/b1/sessions/carousell-web/CLAUDE.md')"`,
+      );
       await session.stop();
+    });
+
+    describe("hands Claude its session files from the build's folders", () => {
+      const ws = "/fd/workspaces/b1";
+      const startOptions = async (cwd: string) => {
+        const sessions = new SlowStartHost();
+        const claude = new ClaudeCli({ sessions, pollIntervalMs: 2, readyTimeoutMs: 100 });
+        const start = vi.spyOn(claude, "start");
+        const opened = openClaudeSession(
+          { ...workspace, cwd, workspaceFolder: `${ws}/workspace` },
+          { sessions, claude, sessionId: "s1" },
+        );
+        sessions.finishStart();
+        const session = await opened;
+        await session.session.ensureStarted();
+        await session.stop();
+        expect(start).toHaveBeenCalledTimes(1);
+        return start.mock.calls[0]?.[3] ?? {};
+      };
+
+      it("gives a session container its session folder's settings, plugin and rules, and adds the workspace and runs", async () => {
+        expect(await startOptions(`${ws}/android`)).toMatchObject({
+          settingsPath: `${ws}/sessions/android/settings.json`,
+          pluginDirs: [`${ws}/sessions/android/plugin`],
+          addDir: [`${ws}/sessions/android`, `${ws}/workspace`, `${ws}/runs`],
+          rulesFile: `${ws}/sessions/android/CLAUDE.md`,
+        });
+      });
+
+      it("gives the workspace container its own settings and plugin, adds the runs folder and no rules file", async () => {
+        const started = await startOptions(`${ws}/workspace`);
+
+        expect(started).toMatchObject({
+          settingsPath: "settings.json",
+          pluginDirs: ["plugin"],
+          addDir: [`${ws}/runs`],
+        });
+        expect(started).not.toHaveProperty("rulesFile");
+      });
     });
   });
 
@@ -320,7 +369,7 @@ describe("openClaudeSession", () => {
     const launch = async (
       build: { id: string; name: string },
       {
-        cwdOf = (dir: string) => sessionWorktree(dir, "main", repo),
+        cwdOf = (dir: string) => sessionWorktree(dir, "main"),
         env,
       }: { cwdOf?: (dir: string) => string; env?: Record<string, string> } = {},
     ) => {
@@ -333,8 +382,8 @@ describe("openClaudeSession", () => {
           base: "main",
           branch,
           branchCreated: true,
+          runLogScript: "flowdeck-run-log",
           values: {},
-          blueprint: { name: "shared", version: 1 },
         },
       });
       if (!laidDown.ok) throw new Error(JSON.stringify(laidDown.errors));
@@ -364,12 +413,11 @@ describe("openClaudeSession", () => {
     const pluginDirs = (command: string) =>
       [...command.matchAll(/ --plugin-dir '([^']*)'/g)].map((match) => match[1] ?? "");
 
-    it("gives each run exactly one plugin folder, its own build's ../plugin", async () => {
+    it("gives each run exactly one plugin folder, its own build's session plugin", async () => {
       for (const build of builds) {
-        const { dir, cwd, command } = await launch(build);
+        const { dir, command } = await launch(build);
 
-        expect(pluginDirs(command)).toEqual(["../plugin"]);
-        expect(resolve(cwd, "../plugin")).toBe(`${sessionFolder(dir, "main")}/plugin`);
+        expect(pluginDirs(command)).toEqual([`${sessionFolder(dir, "main")}/plugin`]);
       }
     });
 

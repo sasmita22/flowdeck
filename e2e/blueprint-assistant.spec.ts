@@ -585,7 +585,6 @@ test("an edit aimed at another blueprint is refused", async () => {
 test("the agent lists builds, leaves a deleted one out, and reads one", async () => {
   test.setTimeout(120_000);
   repo = await createTmpRepo({ commit: true });
-  const repoName = repo.path.split("/").at(-1) ?? "";
   const { flowId } = seedBlueprint(home, "a", runnable([agent("p1")], []), repo.path);
   const window = await launch();
   await openOn(window, flowId);
@@ -600,7 +599,7 @@ test("the agent lists builds, leaves a deleted one out, and reads one", async ()
   expect(rows("SELECT id FROM builds WHERE id = ?", goneId)).toEqual([]);
   const [kept] = rows<{ dir: string }>("SELECT dir FROM builds WHERE id = ?", keepId);
   if (kept === undefined) throw new Error("the kept build has no row");
-  const worktreePath = sessionWorktree(kept.dir, "main", repo.path);
+  const worktreePath = sessionWorktree(kept.dir, "main");
   await writeFile(join(worktreePath, "scratch.txt"), "uncommitted\n");
 
   await openOn(window, flowId);
@@ -645,7 +644,7 @@ test("the agent lists builds, leaves a deleted one out, and reads one", async ()
     ]),
   );
   expect(tree.some((path) => path.startsWith("sessions/main/plugin/"))).toBe(true);
-  expect(tree.filter((path) => path.startsWith(`sessions/main/${repoName}/`))).toEqual([]);
+  expect(tree.filter((path) => path.startsWith("main/"))).toEqual([]);
 
   await rm(kept.dir, { recursive: true, force: true });
   await askInPane(window, "read it again");

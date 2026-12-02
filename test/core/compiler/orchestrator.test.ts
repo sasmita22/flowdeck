@@ -20,7 +20,7 @@ import {
   twoSessionWorkflow,
   wire,
 } from "../../fixtures/flow-builders.js";
-import { expectBareHandoffRule } from "../../fixtures/handoff.js";
+import { handoffFolderLine } from "../../../src/core/flow/handoff.js";
 
 const scope = { build: "fix-login", repo: "carousell-web", workspace: "/fd/workspaces/b1" };
 
@@ -129,11 +129,26 @@ describe("orchestratorSkill", () => {
     expect(ids).toEqual(manifestOf(sample()).nodes.map((node) => node.id));
   });
 
-  it("says hand-off files are named bare in the run's working folder, which sits at the repo folder in this session's own folder", () => {
+  it("points a session container's hand-off files at the run's folder, never the repository folder", () => {
     const { content } = skill();
-    const body = content.slice(content.indexOf("\n---\n") + 5);
 
-    expectBareHandoffRule(body, "carousell-web");
+    expect(content).toContain(handoffFolderLine("session"));
+    expect(content).not.toContain("`carousell-web/`");
+    expect(content).not.toContain("this session's own folder");
+  });
+
+  it("points the workspace's hand-off files at the run's folder, never the repository folder", () => {
+    const workspace = lower(sample(), { name: scope.build, values: {} }).manifest.containers.find(
+      (container) => container.kind === "workspace",
+    );
+    expect(workspace).toBeDefined();
+    if (workspace === undefined) return;
+
+    const { content } = orchestratorSkill(workspace, { ...scope, kind: "workspace" });
+
+    expect(content).toContain(handoffFolderLine("workspace"));
+    expect(content).not.toContain("`carousell-web/`");
+    expect(content).not.toContain("`workspace/`");
   });
 
   it("hands work only to agents: no step reads a skill or runs a command, and no line names a Prompt", () => {

@@ -516,7 +516,7 @@ test("A new blueprint with one Agent asks for its repository at Build, then runs
     const dir = join(home, "workspaces", buildId);
     expect(await Promise.all(sessions.map(({ cwd }) => realpath(cwd)))).toEqual([
       await realpath(workspaceFolder(dir)),
-      await realpath(sessionWorktree(dir, "session", repo.path)),
+      await realpath(sessionWorktree(dir, "session")),
     ]);
   } finally {
     db.close();
@@ -582,10 +582,7 @@ test("A blueprint made with New blueprint never asks for permission, and the gea
 const runInBuild = async (writes: Record<string, string> = {}) => {
   const repo = await tempRepo();
   seedFlow(home, onWorkspaceMainFlow([at(agent("s1"), 80, 120)], []), repo.path);
-  const intoWorktree = relative(
-    workspaceFolder("/build"),
-    sessionWorktree("/build", "main", repo.path),
-  );
+  const intoWorktree = relative(workspaceFolder("/build"), sessionWorktree("/build", "main"));
   const window = await launch(undefined, {
     s1: Object.fromEntries(
       Object.entries(writes).map(([file, content]) => [join(intoWorktree, file), content]),
@@ -598,7 +595,7 @@ const runInBuild = async (writes: Record<string, string> = {}) => {
     "done",
     { timeout: 20_000 },
   );
-  const path = sessionWorktree(join(home, "workspaces", buildId), "main", repo.path);
+  const path = sessionWorktree(join(home, "workspaces", buildId), "main");
   return { window, repo, path, branch: "flowdeck/wt" };
 };
 

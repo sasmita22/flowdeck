@@ -37,7 +37,7 @@ export function pieceNames(flow: Flow): ReadonlyMap<string, string> {
 }
 
 export function containerSlugs(flow: Flow): ReadonlyMap<string, string> {
-  const taken = new Set([workspaceSlug]);
+  const taken = new Set([workspaceSlug, "sessions", "runs"]);
   const slugs = new Map<string, string>();
   for (const container of flow.containers) {
     if (container.kind === "workspace") {

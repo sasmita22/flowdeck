@@ -109,6 +109,16 @@ describe("containerSlugs", () => {
     });
   });
 
+  it("never gives a session a name the build's root folder already uses", () => {
+    expect(slugsOf(["Runs", "Sessions", "Workspace", "Android"])).toEqual({
+      "workspace-1": "workspace",
+      "session-1": "runs-2",
+      "session-2": "sessions-2",
+      "session-3": "workspace-2",
+      "session-4": "android",
+    });
+  });
+
   it("keeps only lowercase letters, digits and single hyphens", () => {
     expect(slugsOf(["../Web App/v2 ✓", "a_b.c"])).toEqual({
       "workspace-1": "workspace",

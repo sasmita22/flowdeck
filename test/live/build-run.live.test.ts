@@ -11,9 +11,11 @@ import { openDatabase } from "../../src/adapters/sqlite/open-database.js";
 import { SqliteStore } from "../../src/adapters/sqlite/sqlite-store.js";
 import { TmuxSessionHost } from "../../src/adapters/tmux/tmux-session-host.js";
 import { prepareKit } from "../../src/adapters/node-fs/kit-copy.js";
+import { shellQuote } from "../../src/core/compiler/hook-settings.js";
 import { parseFlow, type Flow } from "../../src/core/flow/schema.js";
 import type { RunEvent } from "../../src/core/run/run-events.js";
 import type { HumanWaiter } from "../../src/core/run/wait.js";
+import { runsFolder } from "../../src/core/run/workspace.js";
 import { killTmuxServer, removeClaudeSessions, sleep } from "../fixtures/live-claude.js";
 import { paneText } from "../fixtures/live-evidence.js";
 import {
@@ -332,7 +334,7 @@ describe.skipIf(process.env.FLOWDECK_LIVE !== "1")("built flows run with real cl
         await sessions.start(
           socketName,
           folder,
-          "claude --add-dir .. --settings ../settings.json --plugin-dir ../plugin --model haiku",
+          `claude --add-dir ${shellQuote(runsFolder(built.dir))} --settings settings.json --plugin-dir plugin --model haiku`,
         );
         await cli.waitUntilReady(socketName);
         await cli.sendPrompt(socketName, `/${name}:run`);

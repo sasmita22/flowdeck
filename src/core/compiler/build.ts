@@ -1,8 +1,9 @@
 import type { Flow } from "../flow/schema.js";
 import type { VariableValues } from "../flow/variables.js";
-import type { BuildSource, NewBuild } from "../run/store.js";
+import type { NewBuild } from "../run/store.js";
 import { canonicalJson } from "./canonical-json.js";
 import { emit, reportPath, type EmitTarget } from "./emit.js";
+import { flowData, flowDataPath } from "./flow-data.js";
 import { hashBuild } from "./hash.js";
 import { lower, type BuildFile, type Manifest } from "./lower.js";
 import { validateExpanded, type ValidationError } from "./validate.js";
@@ -11,6 +12,7 @@ import type { VerifyFileSystem } from "./verify.js";
 export type BuildFileSystem = VerifyFileSystem & {
   exists(path: string): Promise<boolean>;
   writeFile(path: string, content: string): Promise<void>;
+  mkdir(path: string): Promise<void>;
   remove(path: string): Promise<void>;
   realPath(path: string): Promise<string>;
 };
@@ -29,7 +31,6 @@ export type BuildDeps = {
   fs: BuildFileSystem;
   home: string;
   workspace: BuildWorkspace;
-  source?: BuildSource;
 };
 
 export type LayDownDeps = Omit<BuildDeps, "fs"> & { kitVersion?: string };
@@ -44,8 +45,9 @@ export async function layDown(flow: Flow, deps: LayDownDeps): Promise<LayDownRes
   const { id, name, values, ...target } = deps.workspace;
   const workspace = workspaceDir(deps.home, id);
   const kit = deps.kitVersion === undefined ? {} : { kitVersion: deps.kitVersion };
-  const lowered = lower(flow, { name, values, workspace, ...kit }, deps.source);
-  return { ok: true, files: emit(lowered, { ...target, workspace }) };
+  const lowered = lower(flow, { name, values, workspace, ...kit });
+  const flowFile = { path: flowDataPath, content: canonicalJson(flowData(flow, lowered.manifest)) };
+  return { ok: true, files: emit(lowered, { ...target, workspace }, [flowFile]) };
 }
 
 const manifestPath = "manifest.json";

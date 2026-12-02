@@ -1,14 +1,15 @@
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import { layDown } from "../../../src/core/compiler/build.js";
 import { emptyReport } from "../../../src/core/compiler/build-report.js";
 import { canonicalJson } from "../../../src/core/compiler/canonical-json.js";
-import { emit, workspaceClaudeMd } from "../../../src/core/compiler/emit.js";
+import { emit, workspaceClaudeMd, type EmitTarget } from "../../../src/core/compiler/emit.js";
 import { guardHookFiles } from "../../../src/core/compiler/guard-hooks.js";
 import {
   buildHookCommand,
   containerStartCommand,
   hookSettings,
+  runLogCommand,
   sessionEnvNames,
 } from "../../../src/core/compiler/hook-settings.js";
 import { lower, type ManifestContainer } from "../../../src/core/compiler/lower.js";
@@ -24,7 +25,7 @@ import {
   thenWire,
   twoSessionWorkflow,
 } from "../../fixtures/flow-builders.js";
-import { expectBareHandoffRule } from "../../fixtures/handoff.js";
+import { handoffFolderLine } from "../../../src/core/flow/handoff.js";
 
 const sample = (
   permissionMode = "acceptEdits",
@@ -62,6 +63,8 @@ const fixSignup = {
   workspace: "/fd-home/workspaces/b-signup",
 };
 
+const runLogScript = "module.exports = 'run log';\n";
+
 const lowered = (build = fixLogin) =>
   lower(sample(undefined, { repo: build.repo, branch: build.base }), {
     name: build.name,
@@ -74,15 +77,18 @@ const loginDeny = [
   "Write(//fd-home/workspaces/b-login/workspace/**)",
 ];
 
-const emitted = (build = fixLogin) =>
-  emit(lowered(build), {
-    blueprint: build.blueprint,
+const emitted = (build = fixLogin) => {
+  const handedABlueprint = { blueprint: build.blueprint };
+  return emit(lowered(build), {
+    ...handedABlueprint,
     repo: build.repo,
     base: build.base,
     branch: build.branch,
     branchCreated: build.branchCreated,
     workspace: build.workspace,
+    runLogScript,
   });
+};
 
 const fileAt = (files: { path: string; content: string }[], path: string) => {
   expect(files.map((file) => file.path)).toContain(path);
@@ -104,6 +110,7 @@ describe("emit", () => {
       "sessions/main/plugin/.claude-plugin/plugin.json",
       "sessions/main/plugin/agents/a.md",
       "sessions/main/plugin/agents/p.md",
+      "sessions/main/plugin/hooks/flowdeck-run-log.cjs",
       "sessions/main/plugin/hooks/hooks.json",
       "sessions/main/plugin/hooks/no-force-push.sh",
       "sessions/main/plugin/hooks/rules-after-compact.sh",
@@ -111,12 +118,28 @@ describe("emit", () => {
       "sessions/main/settings.json",
       "workspace/CLAUDE.md",
       "workspace/plugin/.claude-plugin/plugin.json",
+      "workspace/plugin/hooks/flowdeck-run-log.cjs",
       "workspace/plugin/hooks/hooks.json",
       "workspace/plugin/hooks/no-force-push.sh",
       "workspace/plugin/hooks/rules-after-compact.sh",
       "workspace/plugin/skills/run/SKILL.md",
       "workspace/settings.json",
     ]);
+  });
+
+  it.each([fixLogin, fixSignup])(
+    "names no blueprint in any file, even when handed one ($blueprint.name)",
+    (build) => {
+      for (const { path, content } of emitted(build)) {
+        expect(content, path).not.toContain("Blueprint:");
+        expect(content, path).not.toContain(build.blueprint.name);
+        expect(content, path).not.toMatch(new RegExp(`version ${build.blueprint.version}\\b`));
+      }
+    },
+  );
+
+  it("takes no blueprint", () => {
+    expectTypeOf<EmitTarget>().not.toHaveProperty("blueprint");
   });
 
   it("writes nothing under plugin/commands/ or plugin/scripts/", () => {
@@ -196,6 +219,7 @@ describe("emit", () => {
             base: fixLogin.base,
             branch: fixLogin.branch,
             branchCreated: true,
+            runLogScript: "flowdeck-run-log",
             workspace: fixLogin.workspace,
           }),
           inRoot("settings.json"),
@@ -236,11 +260,10 @@ describe("emit", () => {
     );
   });
 
-  it("writes hook settings that run the hook the session's environment names", () => {
+  it("writes hook settings that run the hook the session's environment names, then the session's run log", () => {
     const hooks = fileAt(emitted(), inRoot("plugin/hooks/hooks.json"));
 
-    expect(hooks).toBe(canonicalJson(hookSettings(buildHookCommand)));
-    expect(hooks.replaceAll("${CLAUDE_PLUGIN_ROOT}/hooks/", "")).not.toContain("/");
+    expect(hooks).toBe(canonicalJson(hookSettings(buildHookCommand, runLogCommand("session"))));
   });
 
   it("writes the lowered manifest with a sha256 per emitted file but the report, as canonical JSON, without a hash", () => {
@@ -258,7 +281,7 @@ describe("emit", () => {
         ? {
             ...container,
             branch: fixLogin.branch,
-            worktree: `${fixLogin.workspace}/sessions/main/carousell-web`,
+            worktree: `${fixLogin.workspace}/main`,
           }
         : container,
     );
@@ -275,7 +298,7 @@ describe("emit", () => {
     const branchLines = (branch: string, branchCreated: boolean) =>
       workspaceClaudeMd(
         { name: "x", values: {} },
-        { repo: "/work/flowdeck", base: "main", branch, branchCreated },
+        { slug: "main", repo: "/work/flowdeck", base: "main", branch, branchCreated },
       )
         .split("\n")
         .filter((line) => /branch/i.test(line) && line.startsWith("- "));
@@ -288,11 +311,10 @@ describe("emit", () => {
       expect(branchLines("feat-y", false)).toEqual(["- Branch: feat-y (existing)"]);
     });
 
-    it("opens with a summary naming the build, its blueprint and version, the repo folder, the base and each value", () => {
+    it("opens with a summary naming the build, the repo folder, the base and each value", () => {
       const { summary } = summaryOf(fileAt(emitted(), inRoot("CLAUDE.md")));
 
       expect(summary).toContain("fix-login");
-      expect(summary).toMatch(/Bugfix.*\b3\b/);
       expect(summary).toContain("carousell-web");
       expect(summary).toContain("release/2026-11");
       expect(summary).toMatch(/ticket.*FD-99/);
@@ -306,29 +328,33 @@ describe("emit", () => {
       );
     });
 
-    it("keeps the Repository folder label and value, saying it is in the session's own folder and that run sessions start inside it", () => {
-      const { summary } = summaryOf(fileAt(emitted(), inRoot("CLAUDE.md")));
-      const line = summary.split("\n").find((text) => text.startsWith("- Repository folder: "));
+    it("says the repository is checked out in the folder this session starts in", () => {
+      const lines = fileAt(emitted(), inRoot("CLAUDE.md")).split("\n");
 
-      expect(line).toMatch(/^- Repository folder: carousell-web\b/);
-      expect(line).toMatch(/in this session's own folder/i);
-      expect(line).not.toMatch(/workspace/i);
-      expect(line).toMatch(/run sessions start inside it/i);
+      expect(lines).toContain(
+        "- Repository: carousell-web, checked out in the folder this session starts in.",
+      );
     });
 
-    it("says the plugin folder is plugin/ in the session's own folder and run sessions reach it as ${CLAUDE_PLUGIN_ROOT}", () => {
+    it("no longer places anything in this session's own folder", () => {
+      expect(fileAt(emitted(), inRoot("CLAUDE.md"))).not.toContain("in this session's own folder");
+    });
+
+    it("says the plugin folder is ../sessions/main/plugin/ from the folder the session starts in and run sessions reach it as ${CLAUDE_PLUGIN_ROOT}", () => {
       const { summary } = summaryOf(fileAt(emitted(), inRoot("CLAUDE.md")));
       const line = summary.split("\n").find((text) => text.startsWith("- Plugin folder: ")) ?? "";
 
-      expect(line).toMatch(/^- Plugin folder: `?plugin\/`? in this session's own folder\b/);
+      expect(line).toMatch(
+        /^- Plugin folder: \.\.\/sessions\/main\/plugin\/ from the folder this session starts in;/,
+      );
       expect(line).toContain("${CLAUDE_PLUGIN_ROOT}");
       expect(line).toMatch(/run sessions reach it as/i);
     });
 
-    it("says hand-off files are named bare in the run's working folder, which sits at the repo folder in this session's own folder", () => {
-      const { summary } = summaryOf(fileAt(emitted(), inRoot("CLAUDE.md")));
+    it("points hand-off files at the run's hand-off folder", () => {
+      const lines = fileAt(emitted(), inRoot("CLAUDE.md")).split("\n");
 
-      expectBareHandoffRule(summary, "carousell-web");
+      expect(lines).toContain(`- ${handoffFolderLine("session")}`);
     });
 
     it("ends with the standard rules, after a blank line", () => {
@@ -365,6 +391,7 @@ describe("emit per container", () => {
         base: "main",
         branch: "flowdeck/fix-login",
         branchCreated: true,
+        runLogScript,
       },
     });
     expect(result.ok).toBe(true);
@@ -378,6 +405,19 @@ describe("emit per container", () => {
     "Edit(//fd-home/workspaces/b-login/workspace/**)",
     "Write(//fd-home/workspaces/b-login/workspace/**)",
   ];
+
+  it.each([
+    ["workspace", "workspace"],
+    ["sessions/android", "session"],
+    ["sessions/ios", "session"],
+  ] as const)("ships the run-log script in %s with its %s run-log hook", async (folder, kind) => {
+    const files = await laidDown();
+
+    expect(fileAt(files, `${folder}/plugin/hooks/flowdeck-run-log.cjs`)).toBe(runLogScript);
+    expect(fileAt(files, `${folder}/plugin/hooks/hooks.json`)).toContain(
+      JSON.stringify(runLogCommand(kind)),
+    );
+  });
 
   it("lists every container's Stop node in the manifest's outputs", async () => {
     const manifest = json(await laidDown(), "manifest.json");
@@ -432,11 +472,8 @@ describe("emit per container", () => {
     },
   );
 
-  const handoffLine = (text: string) =>
-    text.split("\n").find((line) => line.includes("Hand-off files")) ?? "";
-
   it.each(["android", "ios"])(
-    "tells the %s session's agent, orchestrator and CLAUDE.md that hand-off files live in this session's own folder, never the workspace",
+    "points the %s session's agent, orchestrator and CLAUDE.md at the run's hand-off folder, never its repository folder",
     async (slug) => {
       const files = await laidDown();
 
@@ -445,16 +482,15 @@ describe("emit per container", () => {
         `sessions/${slug}/plugin/skills/run/SKILL.md`,
         `sessions/${slug}/CLAUDE.md`,
       ]) {
-        const line = handoffLine(fileAt(files, path));
-        expect(line, path).toContain(`\`${slug}/\``);
-        expect(line, path).toContain("this session's own folder");
-        expect(line, path).not.toMatch(/in this build's workspace/i);
-        expect(line, path).not.toMatch(/never use the workspace folder itself/i);
+        const content = fileAt(files, path);
+        expect(content, path).toContain(handoffFolderLine("session"));
+        expect(content, path).not.toContain(`\`${slug}/\``);
+        expect(content, path).not.toContain("this session's own folder");
       }
     },
   );
 
-  it("keeps the workspace container's agent and orchestrator pointing hand-off files at the workspace folder", async () => {
+  it("points the workspace container's agent and orchestrator at the run's hand-off folder", async () => {
     const files = await laidDown(
       sessionsWorkflow(
         [
@@ -469,9 +505,9 @@ describe("emit per container", () => {
       "workspace/plugin/agents/review.md",
       "workspace/plugin/skills/run/SKILL.md",
     ]) {
-      const line = handoffLine(fileAt(files, path));
-      expect(line, path).toContain("`workspace/`");
-      expect(line, path).not.toContain("this session's own folder");
+      const content = fileAt(files, path);
+      expect(content, path).toContain(handoffFolderLine("workspace"));
+      expect(content, path).not.toContain("`workspace/`");
     }
   });
 
@@ -514,7 +550,7 @@ describe("emit per container", () => {
         prefix: "fix-login-android",
         repo: "/repos/android",
         base: "main",
-        worktree: `${dir}/sessions/android/android`,
+        worktree: `${dir}/android`,
         model: "sonnet",
         orchestrator: "sessions/android/plugin/skills/run/SKILL.md",
         nodes: ["session-1-start", "session-1-plan", "session-1-stop"],
@@ -526,7 +562,7 @@ describe("emit per container", () => {
         prefix: "fix-login-ios",
         repo: "/repos/ios",
         base: "develop",
-        worktree: `${dir}/sessions/ios/ios`,
+        worktree: `${dir}/ios`,
         model: "haiku",
         orchestrator: "sessions/ios/plugin/skills/run/SKILL.md",
         nodes: ["session-2-start", "session-2-plan", "session-2-stop"],
@@ -654,11 +690,25 @@ describe("emit per container", () => {
       expect(summary).toContain(`\n\n${stateLines}`);
     });
 
-    it("writes no session states section in a build without session containers", async () => {
-      const text = fileAt(await laidDown(sessionsWorkflow([])), "workspace/CLAUDE.md");
+    it("lays down no build without session containers", async () => {
+      const result = await layDown(sessionsWorkflow([]), {
+        home,
+        workspace: {
+          id: "b-login",
+          name: "fix-login",
+          values: {},
+          repo: "/repos/android",
+          base: "main",
+          branch: "flowdeck/fix-login",
+          branchCreated: true,
+          runLogScript: "flowdeck-run-log",
+        },
+      });
 
-      expect(text).not.toContain("## Session states");
-      expect(text).not.toContain("FD_SESSION_STATES");
+      expect(result).toEqual({
+        ok: false,
+        errors: [expect.objectContaining({ rule: "session-required" })],
+      });
     });
 
     it.each(["android", "ios"])(
@@ -815,7 +865,10 @@ describe("emit per container", () => {
 
     it.each<[string, Flow]>([
       ["with sessions", threeSessions(["session-1", "session-2"])],
-      ["without sessions", sessionsWorkflow([])],
+      [
+        "with one unconnected session",
+        sessionsWorkflow([{ name: "main", repo: "/work/repo", branch: "main" }]),
+      ],
     ])(
       "tells the workspace session, right after its talk-to-the-user line, to send only to the named session (%s)",
       async (_label, flow) => {
@@ -865,9 +918,8 @@ describe("emit per container", () => {
       const text = fileAt(await laidDown(input), path);
 
       expect(text).toContain("(repo workspace, build folder ");
-      expect(text).toContain("that folder is `workspace/`");
+      expect(text).toContain(handoffFolderLine("workspace"));
       expect(text).not.toContain("(repo , workspace ");
-      expect(text).not.toContain("that folder is `/`");
     },
   );
 });

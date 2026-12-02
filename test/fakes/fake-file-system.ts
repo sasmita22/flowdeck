@@ -7,6 +7,7 @@ export type FileSystemCall = {
     | "writeFile"
     | "writePrivateFile"
     | "replaceFile"
+    | "mkdir"
     | "readFile"
     | "list"
     | "folders"
@@ -23,6 +24,7 @@ export class FakeFileSystem implements FileSystem {
   private readonly files: Map<string, string>;
   private readonly privatePaths = new Set<string>();
   private readonly links = new Map<string, string>();
+  private readonly madeFolders = new Set<string>();
 
   constructor(seed: Record<string, string> = {}) {
     this.files = new Map(Object.entries(seed));
@@ -30,7 +32,12 @@ export class FakeFileSystem implements FileSystem {
 
   async exists(path: string): Promise<boolean> {
     this.calls.push({ method: "exists", path });
-    return this.files.has(path) || this.under(path).length > 0;
+    return this.files.has(path) || this.under(path).length > 0 || this.isMadeFolder(path);
+  }
+
+  async mkdir(path: string): Promise<void> {
+    this.calls.push({ method: "mkdir", path });
+    this.madeFolders.add(posix.normalize(path));
   }
 
   async writeFile(path: string, content: string): Promise<void> {
@@ -80,6 +87,10 @@ export class FakeFileSystem implements FileSystem {
       this.files.delete(file);
       this.privatePaths.delete(file);
     }
+    for (const folder of [path, ...this.foldersUnder(path).map((child) => `${path}/${child}`)]) {
+      if (keep.some((kept) => folder === kept || folder.startsWith(`${kept}/`))) continue;
+      this.madeFolders.delete(posix.normalize(folder));
+    }
   }
 
   async list(dir: string, { skip }: { skip?: readonly string[] } = {}): Promise<string[]> {
@@ -87,7 +98,7 @@ export class FakeFileSystem implements FileSystem {
       skip === undefined ? { method: "list", path: dir } : { method: "list", path: dir, skip },
     );
     const files = this.under(dir);
-    if (files.length === 0) {
+    if (files.length === 0 && !this.isMadeFolder(dir)) {
       throw Object.assign(new Error(`ENOENT: no such directory, scandir '${dir}'`), {
         code: "ENOENT",
       });
@@ -104,10 +115,13 @@ export class FakeFileSystem implements FileSystem {
 
   async folders(dir: string): Promise<string[]> {
     this.calls.push({ method: "folders", path: dir });
-    const names = this.under(dir).flatMap((path) => {
-      const slash = path.indexOf("/");
-      return slash === -1 ? [] : [path.slice(0, slash)];
-    });
+    const names = [
+      ...this.under(dir).flatMap((path) => {
+        const slash = path.indexOf("/");
+        return slash === -1 ? [] : [path.slice(0, slash)];
+      }),
+      ...this.foldersUnder(dir).map((path) => path.split("/")[0] ?? path),
+    ];
     return [...new Set(names)].sort();
   }
 
@@ -122,6 +136,9 @@ export class FakeFileSystem implements FileSystem {
     for (const path of this.under(folder)) {
       const slash = path.indexOf("/");
       kinds.set(slash === -1 ? path : path.slice(0, slash), slash === -1 ? "file" : "folder");
+    }
+    for (const path of this.foldersUnder(folder)) {
+      kinds.set(path.split("/")[0] ?? path, "folder");
     }
     const named = (kind: FileEntry["kind"]): FileEntry[] =>
       [...kinds]
@@ -141,6 +158,17 @@ export class FakeFileSystem implements FileSystem {
       if (path === link || path.startsWith(`${link}/`)) return real + path.slice(link.length);
     }
     return path;
+  }
+
+  private isMadeFolder(dir: string): boolean {
+    return this.madeFolders.has(posix.normalize(dir)) || this.foldersUnder(dir).length > 0;
+  }
+
+  private foldersUnder(dir: string): string[] {
+    const prefix = `${posix.normalize(dir)}/`;
+    return [...this.madeFolders]
+      .filter((path) => path.startsWith(prefix))
+      .map((path) => path.slice(prefix.length));
   }
 
   private under(dir: string): string[] {

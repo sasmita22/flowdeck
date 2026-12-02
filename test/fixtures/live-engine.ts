@@ -1,5 +1,6 @@
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { statSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { vi } from "vitest";
@@ -40,6 +41,8 @@ import { killTmuxServer, removeClaudeSessions } from "./live-claude.js";
 export const draftsOnly = process.env.FLOWDECK_LIVE_DRAFTS === "1";
 
 export const hookScriptPath = fileURLToPath(new URL("../../bin/flowdeck-hook.ts", import.meta.url));
+
+const runLogScript = `require(${JSON.stringify(createRequire(import.meta.url).resolve("tsx/cjs/api"))}).require(${JSON.stringify(fileURLToPath(new URL("../../bin/flowdeck-run-log.ts", import.meta.url)))}, __filename);\n`;
 export const guardScriptPath = fileURLToPath(
   new URL("../../bin/flowdeck-build-guard.ts", import.meta.url),
 );
@@ -261,6 +264,7 @@ export function liveEngine(options: LiveEngineOptions): LiveEngine {
       },
     },
     kit: options.kit ?? fakeBuild.kit,
+    runLogScript,
     connectors: new FakeConnectorSource(),
     isFolder: (folder) => statSync(folder, { throwIfNoEntry: false })?.isDirectory() === true,
     fs,

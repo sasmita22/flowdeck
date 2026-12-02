@@ -134,7 +134,7 @@ describe.skipIf(process.env.FLOWDECK_LIVE !== "1")("a session container and the 
       const workspace = workspaceFolder(built.dir);
       const notePath = join(workspace, "note.md");
       writerCwd = workspace;
-      readerCwd = sessionWorktree(built.dir, "app", repo.path);
+      readerCwd = sessionWorktree(built.dir, "app");
 
       const writer = new ClaudeCli({ sessions: new TmuxSessionHost({ socketName: writerName }) });
       await writer.start(

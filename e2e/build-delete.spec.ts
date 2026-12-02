@@ -56,8 +56,7 @@ const closeApp = async () => {
   await previous?.close();
 };
 
-const worktreeOf = (buildId: string) =>
-  sessionWorktree(join(home, "workspaces", buildId), "main", repo.path);
+const worktreeOf = (buildId: string) => sessionWorktree(join(home, "workspaces", buildId), "main");
 
 const worktreePaths = async (): Promise<string[]> =>
   (await run("git", ["-C", repo.path, "worktree", "list", "--porcelain"])).stdout

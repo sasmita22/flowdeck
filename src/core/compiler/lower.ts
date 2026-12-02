@@ -2,7 +2,6 @@ import { order } from "../flow/order.js";
 import type { Flow, FlowContainer, FlowSettings, Node, Wire } from "../flow/schema.js";
 import { flowContainerMembers } from "../flow/structure.js";
 import type { VariableValues } from "../flow/variables.js";
-import type { BuildSource } from "../run/store.js";
 import { compileAgent } from "../nodes/agent/compile.js";
 import { repoFolder } from "../run/workspace.js";
 import { orchestratorPath } from "./orchestrator.js";
@@ -42,7 +41,6 @@ export type Manifest = {
   kitVersion?: string;
   layout?: "workspace";
   values?: VariableValues;
-  source?: BuildSource;
   outputs?: ManifestOutput[];
   settings?: FlowSettings;
   containers: ManifestContainer[];
@@ -154,7 +152,6 @@ const slugPairs = (flow: Flow, slugs: ReadonlyMap<string, string>): [string, str
 export function lower(
   flow: Flow,
   inputs: LowerInputs,
-  source?: BuildSource,
 ): { manifest: LoweredManifest; nodeFiles: BuildFile[] } {
   const slugs = containerSlugs(flow);
   const lowered = flow.containers.map((container) =>
@@ -168,7 +165,6 @@ export function lower(
       ...(inputs.kitVersion === undefined ? {} : { kitVersion: inputs.kitVersion }),
       layout: "workspace",
       values: inputs.values,
-      ...(source === undefined ? {} : { source }),
       ...(outputs.length === 0 ? {} : { outputs }),
       settings: flow.settings,
       containers: lowered.map(({ container }) => container),

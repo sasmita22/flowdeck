@@ -4,6 +4,7 @@ import {
   workspaceTmuxVariable,
 } from "../../core/compiler/hook-settings.js";
 import { endIfStillThere } from "../../core/run/end-session.js";
+import { buildFolderOf, runsFolder, sessionFolderFor } from "../../core/run/workspace.js";
 import type { ClaudeCli } from "./claude-cli.js";
 import type { SessionHost } from "../../ports/session-host.js";
 import type { OpenedSession, OpenSessionOptions } from "../../core/run/execute.js";
@@ -35,13 +36,16 @@ export async function openClaudeSession(
   if (attach === true && !(await sessions.has(sessionName))) {
     throw new SessionGoneError(sessionName);
   }
+  const runs = runsFolder(buildFolderOf(workspaceFolder));
+  const folder = sessionFolderFor(workspaceFolder, cwd);
   const buildFiles =
     workspaceFolder === cwd
-      ? { settingsPath: "settings.json", pluginDirs: ["plugin"] }
+      ? { settingsPath: "settings.json", pluginDirs: ["plugin"], addDir: [runs] }
       : {
-          settingsPath: "../settings.json",
-          pluginDirs: ["../plugin"],
-          addDir: ["..", workspaceFolder],
+          settingsPath: `${folder}/settings.json`,
+          pluginDirs: [`${folder}/plugin`],
+          addDir: [folder, workspaceFolder, runs],
+          rulesFile: `${folder}/CLAUDE.md`,
         };
   let closed = false;
   let started = attach === true;

@@ -27,18 +27,34 @@ const quoted = (value: string) => JSON.stringify(value);
 const stopInstruction = (nodeId: string) =>
   `end your reply with the line \`${stopMarker(nodeId)}\` and end your turn`;
 
+type StepNode = Pick<ManifestNode, "id" | "type" | "parent">;
+
+export const outOf = (wires: readonly Wire[], id: string, port?: string): string[] =>
+  wires
+    .filter(
+      (wire) =>
+        wire.kind === "then" &&
+        wire.from.node === id &&
+        (port === undefined || wire.from.port === port),
+    )
+    .map((wire) => wire.to.node);
+
+export const into = (wires: readonly Wire[], id: string): string[] =>
+  wires.filter((wire) => wire.kind === "then" && wire.to.node === id).map((wire) => wire.from.node);
+
+export const inside = (nodes: readonly StepNode[], id: string): string[] =>
+  nodes.filter((node) => node.parent === id).map((node) => node.id);
+
+export const forkOf = (
+  nodes: readonly StepNode[],
+  wires: readonly Wire[],
+  id: string,
+): string | undefined =>
+  into(wires, id).find((from) => nodes.find((node) => node.id === from)?.type === "fork");
+
 export function orchestratorSkill(manifest: OrchestratorManifest, scope: ScopeParts): BuildFile {
   const { prefix, nodes, wires, orchestrator } = manifest;
   const byId = new Map(nodes.map((node) => [node.id, node]));
-  const thenWires = wires.filter((wire) => wire.kind === "then");
-  const outOf = (id: string, port?: string) =>
-    thenWires
-      .filter((wire) => wire.from.node === id && (port === undefined || wire.from.port === port))
-      .map((wire) => wire.to.node);
-  const into = (id: string) =>
-    thenWires.filter((wire) => wire.to.node === id).map((wire) => wire.from.node);
-  const inside = (id: string) => nodes.filter((node) => node.parent === id).map((node) => node.id);
-  const forkOf = (id: string) => into(id).find((from) => byId.get(from)?.type === "fork");
 
   const dispatch = (node: ManifestNode) =>
     `\`${agentType(prefix, pieceOf(node))}\` with the prompt ${quoted(agentPrompt(agentTurnNode(node)))}`;
@@ -53,7 +69,7 @@ export function orchestratorSkill(manifest: OrchestratorManifest, scope: ScopePa
       case "trigger":
         return "the run starts here.";
       case "agent": {
-        const fork = forkOf(node.id);
+        const fork = forkOf(nodes, wires, node.id);
         const dispatched =
           fork === undefined
             ? `dispatch ${dispatch(node)}, and wait for it to return.`
@@ -72,10 +88,10 @@ export function orchestratorSkill(manifest: OrchestratorManifest, scope: ScopePa
           settings.onCap === "ask"
             ? "ask in the chat what to do"
             : `stop the run as failed: ${stopInstruction(node.id)}`;
-        return `repeat the steps inside it (${nodeList(inside(node.id))}) until ${text(settings.condition)}, at most ${String(settings.cap)} rounds; at the cap, ${atCap}.`;
+        return `repeat the steps inside it (${nodeList(inside(nodes, node.id))}) until ${text(settings.condition)}, at most ${String(settings.cap)} rounds; at the cap, ${atCap}.`;
       }
       case "branch": {
-        const paths = `if yes, go to ${nodeList(outOf(node.id, "yes"))}; if no, go to ${nodeList(outOf(node.id, "no"))}.`;
+        const paths = `if yes, go to ${nodeList(outOf(wires, node.id, "yes"))}; if no, go to ${nodeList(outOf(wires, node.id, "no"))}.`;
         const name = text(settings.variable);
         const producers = [...producersOf(nodes, name)];
         const fallback = `read it from the run's choices; if they do not set it, read it from the build summary in CLAUDE.md`;
@@ -85,11 +101,11 @@ export function orchestratorSkill(manifest: OrchestratorManifest, scope: ScopePa
         return `read \`${name}\` from the json answer the latest of ${nodeList(producers)} that ran before this step returned (true is yes, false is no); if none of them ran, ${fallback}; ${paths}`;
       }
       case "fork":
-        return `dispatch every branch in one message, in parallel: ${outOf(node.id).map(branchCall).join("; ")}.`;
+        return `dispatch every branch in one message, in parallel: ${outOf(wires, node.id).map(branchCall).join("; ")}.`;
       case "join":
         return settings.wait === "first"
-          ? `continue with the first branch result that returns (${nodeList(into(node.id))}); the others are ignored.`
-          : `continue once every branch has returned (${nodeList(into(node.id))}).`;
+          ? `continue with the first branch result that returns (${nodeList(into(wires, node.id))}); the others are ignored.`
+          : `continue once every branch has returned (${nodeList(into(wires, node.id))}).`;
       case "library":
         throw new Error("library nodes are expanded before the build");
       case "output":
@@ -99,8 +115,8 @@ export function orchestratorSkill(manifest: OrchestratorManifest, scope: ScopePa
 
   const next = (node: ManifestNode) => {
     if (node.type === "branch" || node.type === "fork") return "";
-    const children = new Set(inside(node.id));
-    const after = outOf(node.id).filter((id) => !children.has(id));
+    const children = new Set(inside(nodes, node.id));
+    const after = outOf(wires, node.id).filter((id) => !children.has(id));
     return after.length === 0 ? "" : ` Then go on to ${nodeList(after)}.`;
   };
 
@@ -121,7 +137,7 @@ export function orchestratorSkill(manifest: OrchestratorManifest, scope: ScopePa
       "",
       `The run's choices, if any, are the \`Run choices:\` text after \`/${prefix}:run\`, for example \`Run choices: auto mode, go=yes\`. With none, ask at every Always Gate and use the build summary in CLAUDE.md.`,
       "",
-      handoffFolderLine(scope.repo, scope.kind),
+      handoffFolderLine(scope.kind),
       "",
       ...steps,
       "",

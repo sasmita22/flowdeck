@@ -7,7 +7,9 @@ import {
   type BuildFileSystem,
   type BuildResult,
 } from "../../../src/core/compiler/build.js";
+import { guardHookFiles } from "../../../src/core/compiler/guard-hooks.js";
 import { hashBuild } from "../../../src/core/compiler/hash.js";
+import { buildHookCommand, runLogCommand } from "../../../src/core/compiler/hook-settings.js";
 import { parseFlow, type Flow } from "../../../src/core/flow/schema.js";
 import { FakeFileSystem } from "../../fakes/fake-file-system.js";
 import { build } from "../../fixtures/build.js";
@@ -23,11 +25,13 @@ import {
 const home = "/fd-home";
 const expectedFiles = [
   "build-report.json",
+  "flow.json",
   "manifest.json",
   "sessions/main/CLAUDE.md",
   "sessions/main/plugin/.claude-plugin/plugin.json",
   "sessions/main/plugin/agents/a.md",
   "sessions/main/plugin/agents/p.md",
+  "sessions/main/plugin/hooks/flowdeck-run-log.cjs",
   "sessions/main/plugin/hooks/hooks.json",
   "sessions/main/plugin/hooks/no-force-push.sh",
   "sessions/main/plugin/hooks/rules-after-compact.sh",
@@ -35,6 +39,7 @@ const expectedFiles = [
   "sessions/main/settings.json",
   "workspace/CLAUDE.md",
   "workspace/plugin/.claude-plugin/plugin.json",
+  "workspace/plugin/hooks/flowdeck-run-log.cjs",
   "workspace/plugin/hooks/hooks.json",
   "workspace/plugin/hooks/no-force-push.sh",
   "workspace/plugin/hooks/rules-after-compact.sh",
@@ -46,6 +51,8 @@ const reportPath = "build-report.json";
 
 type Workspace = BuildDeps["workspace"];
 
+const handedABlueprint = { blueprint: { name: "Bugfix", version: 3 } };
+
 const workspace = (overrides: Partial<Workspace> = {}): Workspace => ({
   id: "b1111111-0000-4000-8000-000000000001",
   name: "fix-login",
@@ -54,7 +61,8 @@ const workspace = (overrides: Partial<Workspace> = {}): Workspace => ({
   branch: "flowdeck/fix-login",
   branchCreated: true,
   values: {},
-  blueprint: { name: "Bugfix", version: 3 },
+  runLogScript: "flowdeck-run-log",
+  ...handedABlueprint,
   ...overrides,
 });
 
@@ -207,7 +215,30 @@ describe("build", () => {
     for (const { content } of [...files, ...(await outsideWorkspace(second, b.dir))]) {
       expect(content).not.toContain("/Users/a");
       expect(content).not.toContain("/tmp/other home");
-      expect(content).not.toContain("flowdeck-hook");
+    }
+    const guardCommands = guardHookFiles().map(
+      ({ path }) => `bash "\${CLAUDE_PLUGIN_ROOT}/${path.replace(/^plugin\//, "")}"`,
+    );
+    const hookFiles = files.filter(({ path }) => path.endsWith("/plugin/hooks/hooks.json"));
+    expect(hookFiles.map(({ path }) => path)).toEqual([
+      "sessions/main/plugin/hooks/hooks.json",
+      "workspace/plugin/hooks/hooks.json",
+    ]);
+    for (const { path, content } of hookFiles) {
+      const runLog = runLogCommand(path.startsWith("workspace/") ? "workspace" : "session");
+      const allowed = [buildHookCommand, ...guardCommands, runLog];
+      const commands = Object.values(
+        (JSON.parse(content) as { hooks: Record<string, { hooks: { command: string }[] }[]> })
+          .hooks,
+      ).flatMap((entries) => entries.flatMap((entry) => entry.hooks.map((hook) => hook.command)));
+      expect(commands).toContain(runLog);
+      for (const command of commands) {
+        expect(
+          allowed.includes(command) ||
+            command.startsWith(`${buildHookCommand} --permission-deadline-ms=`),
+          `${path}: ${command}`,
+        ).toBe(true);
+      }
     }
   });
 
@@ -246,27 +277,34 @@ describe("build", () => {
     ]);
   });
 
-  it("names the saved flow version it was built from, so each version has its own hash", async () => {
-    const v1 = { flowId: "f1", version: 1 };
+  it("two sources give the same workspace bytes and hash", async () => {
     const named = workspace();
-    const build1 = succeeded(
-      await build(sample(), { fs: new FakeFileSystem(), home, source: v1, workspace: named }),
-    );
-    const again = succeeded(
-      await build(sample(), { fs: new FakeFileSystem(), home, source: v1, workspace: named }),
-    );
-    const build2 = succeeded(
+    const fromFlow1 = new FakeFileSystem();
+    const fromFlow2 = new FakeFileSystem();
+    const first = succeeded(
       await build(sample(), {
-        fs: new FakeFileSystem(),
+        fs: fromFlow1,
         home,
-        source: { flowId: "f1", version: 2 },
+        source: { flowId: "flow-1", version: 3 },
+        workspace: named,
+      }),
+    );
+    const second = succeeded(
+      await build(sample(), {
+        fs: fromFlow2,
+        home,
+        source: { flowId: "flow-2", version: 7 },
         workspace: named,
       }),
     );
 
-    expect(again.hash).toBe(build1.hash);
-    expect(build2.hash).not.toBe(build1.hash);
-    expect(build1.record.source).toEqual(v1);
+    const firstFiles = await readBack(fromFlow1, first.dir);
+    expect(await readBack(fromFlow2, second.dir)).toEqual(firstFiles);
+    expect(second.hash).toBe(first.hash);
+    for (const { content } of firstFiles) {
+      expect(content).not.toContain("flow-1");
+      expect(content).not.toContain("flow-2");
+    }
   });
 
   it("gives a different hash when one character of a prompt changes", async () => {
@@ -303,6 +341,7 @@ describe("build", () => {
       (await readBack(fs, dir)).map(({ path, content }) => [path, content]),
     );
 
+    expect(Object.values(files).join("\n")).not.toContain("Blueprint:");
     expect(files).toMatchSnapshot();
   });
 
@@ -344,10 +383,12 @@ describe("build", () => {
     expect(await fs.list(dir)).toMatchInlineSnapshot(`
       [
         "build-report.json",
+        "flow.json",
         "manifest.json",
         "sessions/android/CLAUDE.md",
         "sessions/android/plugin/.claude-plugin/plugin.json",
         "sessions/android/plugin/agents/plan.md",
+        "sessions/android/plugin/hooks/flowdeck-run-log.cjs",
         "sessions/android/plugin/hooks/hooks.json",
         "sessions/android/plugin/hooks/no-force-push.sh",
         "sessions/android/plugin/hooks/rules-after-compact.sh",
@@ -356,6 +397,7 @@ describe("build", () => {
         "sessions/ios/CLAUDE.md",
         "sessions/ios/plugin/.claude-plugin/plugin.json",
         "sessions/ios/plugin/agents/plan.md",
+        "sessions/ios/plugin/hooks/flowdeck-run-log.cjs",
         "sessions/ios/plugin/hooks/hooks.json",
         "sessions/ios/plugin/hooks/no-force-push.sh",
         "sessions/ios/plugin/hooks/rules-after-compact.sh",
@@ -363,6 +405,7 @@ describe("build", () => {
         "sessions/ios/settings.json",
         "workspace/CLAUDE.md",
         "workspace/plugin/.claude-plugin/plugin.json",
+        "workspace/plugin/hooks/flowdeck-run-log.cjs",
         "workspace/plugin/hooks/hooks.json",
         "workspace/plugin/hooks/no-force-push.sh",
         "workspace/plugin/hooks/rules-after-compact.sh",

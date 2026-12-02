@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { guardHookFiles } from "../../../src/core/compiler/guard-hooks.js";
 import {
   buildHookCommand,
+  claudeCommand,
   containerStartCommand,
   hookCommand,
   hookEnvironment,
@@ -13,12 +14,14 @@ import {
   PARENT_SESSION_VARS,
   permissionHookTimeoutSeconds,
   runChoicesVariable,
+  runLogCommand,
   sessionEnvNames,
   shellQuote,
   workspaceTmuxVariable,
 } from "../../../src/core/compiler/hook-settings.js";
 import type { ManifestContainer } from "../../../src/core/compiler/lower.js";
 import { standardRules } from "../../../src/core/compiler/standard-rules.js";
+import { runsFolder, sessionWorktree } from "../../../src/core/run/workspace.js";
 
 describe("shellQuote", () => {
   it.each([
@@ -41,39 +44,86 @@ const guardOn = (entries: readonly GuardEntry[], matcher: string) => {
 
 describe("hookSettings", () => {
   const command = "'/Users/x/my node/bin/node' '/Users/x/flow deck/bin/flowdeck-hook.ts'";
+  const runLog = runLogCommand("workspace");
   const settings = () =>
     hookSettings(
       hookCommand({
         nodePath: "/Users/x/my node/bin/node",
         hookScriptPath: "/Users/x/flow deck/bin/flowdeck-hook.ts",
       }),
+      runLog,
     );
+  const runLogEntry = { hooks: [{ type: "command", command: runLog }] };
 
   it("waits a day for a permission answer", () => {
     expect(permissionHookTimeoutSeconds).toBe(86_400);
   });
 
-  it("adds one fire-and-forget hook per event kind and a timed permission hook, unchanged", () => {
-    const entry = [{ hooks: [{ type: "command", command }] }];
+  it("keeps one fire-and-forget hook per event kind and a timed permission hook first, unchanged", () => {
+    const entry = { hooks: [{ type: "command", command }] };
     const { hooks } = settings();
 
-    expect(hooks.Stop).toStrictEqual(entry);
-    expect(hooks.PreToolUse[0]).toStrictEqual(entry[0]);
-    expect(hooks.PostToolUse).toStrictEqual(entry);
-    expect(hooks.SubagentStop).toStrictEqual(entry);
-    expect(hooks.StopFailure).toStrictEqual(entry);
-    expect(hooks.PermissionRequest).toStrictEqual([
-      {
-        hooks: [
-          {
-            type: "command",
-            command: `${command} --permission-deadline-ms=86340000`,
-            timeout: 86_400,
-          },
-        ],
-      },
-    ]);
+    expect(hooks.Stop[0]).toStrictEqual(entry);
+    expect(hooks.PreToolUse[0]).toStrictEqual(entry);
+    expect(hooks.PostToolUse[0]).toStrictEqual(entry);
+    expect(hooks.SubagentStop[0]).toStrictEqual(entry);
+    expect(hooks.StopFailure[0]).toStrictEqual(entry);
+    expect(hooks.PermissionRequest[0]).toStrictEqual({
+      hooks: [
+        {
+          type: "command",
+          command: `${command} --permission-deadline-ms=86340000`,
+          timeout: 86_400,
+        },
+      ],
+    });
   });
+
+  it.each([
+    "Stop",
+    "PreToolUse",
+    "PostToolUse",
+    "PostToolUseFailure",
+    "SubagentStop",
+    "StopFailure",
+    "PermissionRequest",
+  ] as const)("runs the run log last on %s", (event) => {
+    const entries = settings().hooks[event];
+
+    expect(entries.length).toBeGreaterThan(1);
+    expect(entries.at(-1)).toStrictEqual(runLogEntry);
+  });
+
+  it("keeps the rules hook after compaction and adds an unmatched run log on SessionStart", () => {
+    const { SessionStart } = settings().hooks;
+
+    expect(SessionStart).toHaveLength(2);
+    expect(SessionStart[0]?.matcher).toBe("compact");
+    expect(SessionStart.at(-1)).toStrictEqual(runLogEntry);
+  });
+
+  it("runs the build's env-gated hook command first on PreToolUse", () => {
+    expect(hookSettings(buildHookCommand, runLog).hooks.PreToolUse[0]?.hooks[0]?.command).toBe(
+      buildHookCommand,
+    );
+  });
+
+  it.each(["workspace", "session"] as const)(
+    "names no machine path in any %s hook command",
+    (kind) => {
+      const { hooks } = hookSettings(buildHookCommand, runLogCommand(kind)) as unknown as {
+        hooks: Record<string, GuardEntry[]>;
+      };
+      const commands = Object.values(hooks).flatMap((entries) =>
+        entries.flatMap((entry) => entry.hooks.map((hook) => hook.command)),
+      );
+
+      expect(commands.length).toBeGreaterThan(0);
+      for (const hookCommandText of commands) {
+        expect(hookCommandText).not.toMatch(/(^|[\s"'=])[/~]/);
+      }
+    },
+  );
 
   it("routes a failed tool call to the hook script exactly as a finished one", () => {
     const { hooks } = settings() as unknown as { hooks: Record<string, GuardEntry[]> };
@@ -94,11 +144,11 @@ describe("hookSettings", () => {
       "StopFailure",
       "SubagentStop",
     ]);
-    expect(hooks.PreToolUse).toHaveLength(2);
+    expect(hooks.PreToolUse).toHaveLength(3);
     expect(guardOn(hooks.PreToolUse ?? [], "Bash")).toContain(
       "${CLAUDE_PLUGIN_ROOT}/hooks/no-force-push.sh",
     );
-    expect(hooks.SessionStart).toHaveLength(1);
+    expect(hooks.SessionStart).toHaveLength(2);
     expect(guardOn(hooks.SessionStart ?? [], "compact")).toContain(
       "${CLAUDE_PLUGIN_ROOT}/hooks/rules-after-compact.sh",
     );
@@ -159,6 +209,18 @@ describe("hookSettings", () => {
         timeout: permissionHookTimeoutSeconds,
       },
     ]);
+  });
+});
+
+describe("runLogCommand", () => {
+  it("runs the workspace plugin's run-log script on the build folder two levels up", () => {
+    expect(runLogCommand("workspace")).toBe(
+      'node "${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs" "${CLAUDE_PLUGIN_ROOT}/../.."',
+    );
+  });
+
+  it("points a session plugin's run log at the build folder three levels up", () => {
+    expect(runLogCommand("session").endsWith('"${CLAUDE_PLUGIN_ROOT}/../../.."')).toBe(true);
   });
 });
 
@@ -261,12 +323,40 @@ describe("sessionEnvNames", () => {
   });
 });
 
+describe("claudeCommand with a rules file", () => {
+  const session = { sessionId: "s1", model: "haiku" };
+  const settings = "/w/sessions/android/settings.json";
+  const plugins = ["/w/sessions/android/plugin"];
+  const addDirs = ["/w/workspace", "/w/runs"];
+  const unset = PARENT_SESSION_VARS.map((name) => `-u ${name}`).join(" ");
+  const withoutRules = `env ${unset} claude --session-id s1 --model 'haiku' --settings '/w/sessions/android/settings.json' --plugin-dir '/w/sessions/android/plugin' --add-dir '/w/workspace' --add-dir '/w/runs'`;
+
+  it("appends the rules file's contents as the system prompt, after the added folders", () => {
+    expect(
+      claudeCommand(
+        session,
+        settings,
+        plugins,
+        undefined,
+        addDirs,
+        "/w/sessions/android/CLAUDE.md",
+      ),
+    ).toBe(`${withoutRules} --append-system-prompt "$(cat '/w/sessions/android/CLAUDE.md')"`);
+  });
+
+  it("starts claude exactly as before without a rules file", () => {
+    expect(claudeCommand(session, settings, plugins, undefined, addDirs)).toBe(withoutRules);
+  });
+});
+
 describe("containerStartCommand", () => {
   const buildDir = "/fd home/workspaces/b-login";
   const workspaceDir = `${buildDir}/workspace`;
-  const worktree = `${buildDir}/sessions/android/android`;
+  const runsDir = `${buildDir}/runs`;
+  const worktree = `${buildDir}/android`;
   const settingsPath = `${buildDir}/sessions/android/settings.json`;
   const pluginPath = `${buildDir}/sessions/android/plugin`;
+  const rulesPath = `${buildDir}/sessions/android/CLAUDE.md`;
   const android: ManifestContainer = {
     ...manifestContainer("session", "android"),
     repo: "/repos/android",
@@ -315,6 +405,24 @@ describe("containerStartCommand", () => {
     ).toBe(true);
   });
 
+  it("starts a container with no recorded worktree in the build's folder named by its slug", () => {
+    expect(
+      containerStartCommand({
+        container: manifestContainer("session", "android"),
+        buildDir,
+        workspaceDir,
+        env: { tmux: "FD_SESSION_ANDROID_TMUX", id: "FD_SESSION_ANDROID_ID" },
+      }),
+    ).toContain(` -c ${shellQuote(sessionWorktree(buildDir, "android"))} `);
+  });
+
+  it("adds the workspace and the build's runs folder, then the session's own rules", () => {
+    expect(runsFolder(buildDir)).toBe(runsDir);
+    expect(command()).toContain(
+      ` --add-dir ${shellQuote(workspaceDir)} --add-dir ${shellQuote(runsDir)} --append-system-prompt "$(cat ${shellQuote(rulesPath)})" `,
+    );
+  });
+
   it.each([
     '-e FLOWDECK_SOCK="$FLOWDECK_SOCK"',
     '-e FLOWDECK_HOOK_NODE="$FLOWDECK_HOOK_NODE"',
@@ -325,13 +433,13 @@ describe("containerStartCommand", () => {
     expect(command()).toContain(` ${flag} `);
   });
 
-  it("clears every parent session variable, then starts Claude on the container's id, model, settings and plugin, with the workspace added, running its orchestrator with the run's choices", () => {
+  it("clears every parent session variable, then starts Claude on the container's id, model, settings, plugin and rules, with the workspace and runs added, running its orchestrator with the run's choices", () => {
     const unset = PARENT_SESSION_VARS.map((name) => `-u ${name}`).join(" ");
 
     expect(PARENT_SESSION_VARS).toContain("CLAUDECODE");
     expect(
       command().endsWith(
-        ` env ${unset} claude --session-id "$FD_SESSION_ANDROID_ID" --name "$FD_SESSION_ANDROID_TMUX" --model ${shellQuote("sonnet")} --settings ${shellQuote(settingsPath)} --plugin-dir ${shellQuote(pluginPath)} --add-dir ${shellQuote(workspaceDir)} '/fix-login-android:run'"\${FD_RUN_CHOICES:+ $FD_RUN_CHOICES}"`,
+        ` env ${unset} claude --session-id "$FD_SESSION_ANDROID_ID" --name "$FD_SESSION_ANDROID_TMUX" --model ${shellQuote("sonnet")} --settings ${shellQuote(settingsPath)} --plugin-dir ${shellQuote(pluginPath)} --add-dir ${shellQuote(workspaceDir)} --add-dir ${shellQuote(runsDir)} --append-system-prompt "$(cat ${shellQuote(rulesPath)})" '/fix-login-android:run'"\${FD_RUN_CHOICES:+ $FD_RUN_CHOICES}"`,
       ),
     ).toBe(true);
   });
@@ -412,6 +520,7 @@ describe("containerStartCommand", () => {
       return execFileSync("/bin/sh", ["-c", command()], {
         env: { PATH: bin, ...env },
         encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
       })
         .split("\n")
         .slice(0, -1);
@@ -470,6 +579,10 @@ describe("containerStartCommand", () => {
       pluginPath,
       "--add-dir",
       workspaceDir,
+      "--add-dir",
+      runsDir,
+      "--append-system-prompt",
+      "",
       "/fix-login-android:run Run choices: auto mode, go=yes",
     ];
     const forwarded = [

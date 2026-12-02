@@ -364,11 +364,14 @@ describe("canvas path", () => {
 
   it("canvasPath adds the same path to an inline workflow", () => {
     const inline = flow(
-      [trigger("w-start"), output("w-stop")],
-      [thenWire("w-start", "w-stop")],
+      [trigger("w-start"), output("w-stop"), trigger("s-start"), output("s-stop")],
+      [thenWire("w-start", "w-stop"), thenWire("s-start", "s-stop")],
       flowSettings,
       {
-        containers: [workspaceContainer(["w-start", "w-stop"])],
+        containers: [
+          workspaceContainer(["w-start", "w-stop"]),
+          sessionContainer(["s-start", "s-stop"]),
+        ],
       },
     );
 

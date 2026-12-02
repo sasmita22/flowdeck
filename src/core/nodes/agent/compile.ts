@@ -33,7 +33,7 @@ export function compileAgent(
     "## Role",
     draft,
     "## Inputs",
-    handoffFolderLine(scope.repo, scope.kind),
+    handoffFolderLine(scope.kind),
     "## Steps",
     draft,
     "## Output",

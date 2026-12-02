@@ -261,6 +261,7 @@ describe("buildVersion", () => {
         settingsPath,
         guardCommand: "flowdeck-build-guard",
         hookCommand: "flowdeck-hook",
+        runLogScript: "flowdeck-run-log",
       },
     };
   };
@@ -311,7 +312,7 @@ describe("buildVersion", () => {
           base: "main",
           branch: "flowdeck/fix-login-0f3a9c2e",
           create: true,
-          path: `${dir}/sessions/main/carousell-web`,
+          path: `${dir}/main`,
         },
       ]);
       expect(store.builds()).toEqual([
@@ -398,7 +399,7 @@ describe("buildVersion", () => {
           base: "main",
           branch: "flowdeck/fix-login-0f3a9c2e",
           create: true,
-          path: `${dir}/sessions/main/carousell-web`,
+          path: `${dir}/main`,
         },
       ]);
       expect(await base.fs.exists(`${dir}/manifest.json`)).toBe(false);
@@ -416,16 +417,41 @@ describe("buildVersion", () => {
       expect(worktree.calls.map(({ branch, path }) => ({ branch, path }))).toEqual([
         {
           branch: "flowdeck/a-0f3a9c2e",
-          path: `${home}/workspaces/${firstId}/sessions/main/carousell-web`,
+          path: `${home}/workspaces/${firstId}/main`,
         },
         {
           branch: "flowdeck/b-7b1d44aa",
-          path: `${home}/workspaces/${secondId}/sessions/main/carousell-web`,
+          path: `${home}/workspaces/${secondId}/main`,
         },
       ]);
       expect(store.builds().map(({ id, name }) => ({ id, name }))).toEqual([
         { id: firstId, name: "a" },
         { id: secondId, name: "b" },
+      ]);
+    });
+
+    it("makes two builds of one blueprint into two workspaces that name no blueprint, keeping its id on the build rows", async () => {
+      const blueprintName = "Login Fixer";
+      const { store, fs, flows, deps } = setup({ flows: [], flowIds: () => "flow-abc" });
+      const saved = flows.save(ticketFlow(), { name: blueprintName });
+
+      const a = await buildVersion(saved, { name: "a", repo, values: { ticket: "FD-1" } }, deps);
+      const b = await buildVersion(saved, { name: "b", repo, values: { ticket: "FD-1" } }, deps);
+
+      if (!a.ok || !b.ok) throw new Error("build failed");
+      expect(a.dir).not.toBe(b.dir);
+      for (const dir of [a.dir, b.dir]) {
+        const paths = await fs.list(dir);
+        expect(paths).toContain("manifest.json");
+        for (const path of paths) {
+          const content = await fs.readFile(`${dir}/${path}`);
+          expect(content, path).not.toContain("flow-abc");
+          expect(content, path).not.toContain(blueprintName);
+        }
+      }
+      expect(store.builds().map(({ source }) => source)).toEqual([
+        { flowId: "flow-abc", version: saved.version },
+        { flowId: "flow-abc", version: saved.version },
       ]);
     });
 
@@ -886,6 +912,40 @@ describe("buildVersion", () => {
       expect(base.store.listPendingBuilds()).toEqual([]);
     });
 
+    describe("a Start → one Agent → Stop flow", () => {
+      const minimal = () =>
+        sessionsWorkflow([{ name: "main", repo, branch: "main", members: ["Plan"] }]);
+
+      const builtMinimal = async () => {
+        const base = setup({ flows: [minimal()] });
+        const pending = await started(base);
+        const result = await runBuild(pending, minimal(), request, base.deps);
+        if (!("ok" in result) || !result.ok) {
+          throw new Error(`build failed: ${JSON.stringify(result)}`);
+        }
+        return { base, result, dir: `${home}/workspaces/${firstId}` };
+      };
+
+      it("builds flow data that names its Agent, and cuts one worktree at the workspace root", async () => {
+        const { base, dir } = await builtMinimal();
+
+        expect(await base.fs.exists(`${dir}/flow.json`)).toBe(true);
+        const data = JSON.parse(await base.fs.readFile(`${dir}/flow.json`)) as {
+          steps: { node: string }[];
+        };
+        expect(data.steps.map((entry) => entry.node)).toContain("session-1-plan");
+        expect(base.worktree.calls.map((call) => call.path)).toEqual([`${dir}/main`]);
+      });
+
+      it("leaves an empty runs/ folder that the build's check does not verify", async () => {
+        const { base, result, dir } = await builtMinimal();
+
+        expect(await base.fs.exists(`${dir}/runs`)).toBe(true);
+        expect(await base.fs.list(`${dir}/runs`)).toEqual([]);
+        expect(await verify(result.dir, result.hash, { fs: base.fs })).toEqual({ ok: true });
+      });
+    });
+
     it("cuts the worktree once step 2 is laid down, before step 3, and ends the build only once it is recorded", async () => {
       const base = setup();
       const pending = await started(base);
@@ -942,7 +1002,7 @@ describe("buildVersion", () => {
     });
 
     const cutAt = () => ({
-      path: `${home}/workspaces/${firstId}/sessions/main/carousell-web`,
+      path: `${home}/workspaces/${firstId}/main`,
       branch: "flowdeck/fix-login-0f3a9c2e",
       base: "main",
       branchCreated: true,
@@ -1084,7 +1144,7 @@ describe("buildVersion", () => {
           base: "main",
           branch: "flowdeck/fix-login-0f3a9c2e",
           create: true,
-          path: `${dir}/sessions/main/carousell-web`,
+          path: `${dir}/main`,
         },
       ]);
       expect(await base.fs.exists(`${dir}/manifest.json`)).toBe(false);
@@ -1141,6 +1201,7 @@ describe("buildVersion", () => {
           base: "main",
           branch: "flowdeck/fix-login-0f3a9c2e",
           branchCreated: true,
+          runLogScript: "flowdeck-run-log",
           values: request.values,
         },
       });
@@ -1272,7 +1333,7 @@ describe("buildVersion", () => {
       base: "main",
       branch: "flowdeck/fix-login-0f3a9c2e",
       create: true,
-      path: `${dir()}/sessions/main/carousell-web`,
+      path: `${dir()}/main`,
     });
 
     const expectTornDown = async (t: ReturnType<typeof traced>) => {
@@ -1320,7 +1381,7 @@ describe("buildVersion", () => {
 
     it("leaves a seeded repository's files in the worktree untouched and out of the build", async () => {
       const t = traced();
-      const worktreeDir = `${dir()}/sessions/main/carousell-web`;
+      const worktreeDir = `${dir()}/main`;
       const seeded = {
         [`${worktreeDir}/README.md`]: "@unfilled: the repo's own placeholder\n\nRepo notes.\n",
         [`${worktreeDir}/assets/logo.png`]: String.fromCharCode(0x89, 0x50, 0xff, 0xfe, 0x00, 0xc3),
@@ -1353,11 +1414,7 @@ describe("buildVersion", () => {
       const manifest = JSON.parse(await t.fs.readFile(`${dir()}/manifest.json`)) as Manifest & {
         files: Record<string, string>;
       };
-      expect(
-        Object.keys(manifest.files).filter((path) =>
-          path.startsWith("sessions/main/carousell-web/"),
-        ),
-      ).toEqual([]);
+      expect(Object.keys(manifest.files).filter((path) => path.startsWith("main/"))).toEqual([]);
       for (const [path, content] of Object.entries(seeded)) {
         expect(await t.fs.readFile(path)).toBe(content);
       }
@@ -1382,6 +1439,7 @@ describe("buildVersion", () => {
           base: "main",
           branch: "flowdeck/fix-login-0f3a9c2e",
           branchCreated: true,
+          runLogScript: "flowdeck-run-log",
           ...sessionBranch,
           values: request.values,
         },
@@ -1871,6 +1929,7 @@ describe("buildVersion", () => {
             base: "main",
             branch: "flowdeck/fix-login-0f3a9c2e",
             branchCreated: true,
+            runLogScript: "flowdeck-run-log",
             values: request.values,
           },
         });
@@ -2281,7 +2340,7 @@ describe("buildVersion", () => {
         expect.objectContaining({
           repo,
           base: "main",
-          path: `${result.dir}/sessions/main/carousell-web`,
+          path: `${result.dir}/main`,
         }),
       ]);
       expect(store.builds()[0]).toEqual(expect.objectContaining({ repo, base: "main" }));
@@ -2363,7 +2422,7 @@ describe("buildVersion", () => {
         ...t,
         result,
         events,
-        path: `${home}/workspaces/${firstId}/sessions/main/carousell-web`,
+        path: `${home}/workspaces/${firstId}/main`,
       };
     };
 
@@ -2665,7 +2724,7 @@ describe("buildVersion", () => {
       if (!result.ok) throw new Error("build failed");
       expect(result.record.source).toEqual({ flowId: "flow-1", version: 2 });
       const manifest = JSON.parse(await fs.readFile(`${result.dir}/manifest.json`));
-      expect(manifest.source).toEqual({ flowId: "flow-1", version: 2 });
+      expect(manifest).not.toHaveProperty("source");
     });
 
     it("gives each version its own build", async () => {
@@ -3036,6 +3095,7 @@ describe("buildVersion", () => {
           base: "main",
           branch: "flowdeck/fix-login-0f3a9c2e",
           branchCreated: true,
+          runLogScript: "flowdeck-run-log",
           values: request.values,
         },
       });
@@ -3181,7 +3241,7 @@ describe("buildVersion", () => {
       ]);
 
     it("cuts one worktree per session container, from its own base in its own repo, on the dialog branch suffixed with its slug", async () => {
-      const { worktree, dir } = await built(twoSessionWorkflow());
+      const { worktree, fs, dir } = await built(twoSessionWorkflow());
 
       expect(worktree.calls).toEqual([
         {
@@ -3189,15 +3249,24 @@ describe("buildVersion", () => {
           base: "main",
           branch: "flowdeck/fix-login-android",
           create: true,
-          path: `${dir}/sessions/android/android`,
+          path: `${dir}/android`,
         },
         {
           repo: ios,
           base: "develop",
           branch: "flowdeck/fix-login-ios",
           create: true,
-          path: `${dir}/sessions/ios/ios`,
+          path: `${dir}/ios`,
         },
+      ]);
+      const manifest = JSON.parse(await fs.readFile(`${dir}/manifest.json`)) as Manifest;
+      expect(
+        manifest.containers
+          .filter((container) => container.kind === "session")
+          .map(({ slug, worktree }) => ({ slug, worktree })),
+      ).toEqual([
+        { slug: "android", worktree: `${dir}/android` },
+        { slug: "ios", worktree: `${dir}/ios` },
       ]);
     });
 
@@ -3207,14 +3276,14 @@ describe("buildVersion", () => {
       expect(events.filter((event) => event.type === "worktree")).toEqual([
         expect.objectContaining({
           status: "done",
-          path: `${dir}/sessions/android/android`,
+          path: `${dir}/android`,
           branch: "flowdeck/fix-login-android",
           base: "main",
           branchCreated: true,
         }),
         expect.objectContaining({
           status: "done",
-          path: `${dir}/sessions/ios/ios`,
+          path: `${dir}/ios`,
           branch: "flowdeck/fix-login-ios",
           base: "develop",
           branchCreated: true,
@@ -3227,7 +3296,7 @@ describe("buildVersion", () => {
           base: "main",
           branch: "flowdeck/fix-login-android",
           branchCreated: true,
-          path: `${dir}/sessions/android/android`,
+          path: `${dir}/android`,
         },
         {
           container: "ios",
@@ -3235,7 +3304,7 @@ describe("buildVersion", () => {
           base: "develop",
           branch: "flowdeck/fix-login-ios",
           branchCreated: true,
-          path: `${dir}/sessions/ios/ios`,
+          path: `${dir}/ios`,
         },
       ]);
     });
@@ -3269,13 +3338,13 @@ describe("buildVersion", () => {
           repo: web,
           base: "main",
           branch: "flowdeck/fix-login-web-a",
-          path: `${dir}/sessions/web-a/web`,
+          path: `${dir}/web-a`,
         },
         {
           repo: web,
           base: "main",
           branch: "flowdeck/fix-login-web-b",
-          path: `${dir}/sessions/web-b/web`,
+          path: `${dir}/web-b`,
         },
       ]);
     });
@@ -3345,7 +3414,7 @@ describe("buildVersion", () => {
           await runBuild(started, oneSession, given, t.deps).catch(() => undefined);
 
         expect(t.worktree.calls).toEqual([
-          { repo, ...cut, path: `${home}/workspaces/${firstId}/sessions/web/carousell-web` },
+          { repo, ...cut, path: `${home}/workspaces/${firstId}/web` },
         ]);
       },
     );
@@ -3407,20 +3476,22 @@ describe("buildVersion", () => {
       expect(JSON.parse(await read("manifest.json")).connections).toEqual([["android", "ios"]]);
     });
 
-    it("builds a workspace with no session container, cutting no worktree", async () => {
-      const { worktree, result } = await built(sessionsWorkflow([]), everyRepo, {
+    it("refuses a workspace with no session container", async () => {
+      const { worktree, store, result } = await built(sessionsWorkflow([]), everyRepo, {
         name: "fix-login",
         values: {},
       });
 
-      expect(errorMessages(result as BuildResult)).toEqual([]);
-      expect(result).toEqual(expect.objectContaining({ ok: true }));
+      expect(result).toEqual(expect.objectContaining({ ok: false }));
+      expect(errorMessages(result as BuildResult)).toContain(
+        "A workflow needs at least one session container to build.",
+      );
       expect(worktree.calls).toEqual([]);
+      expect(store.builds()).toEqual([]);
     });
 
     it.each<[string, () => Flow, BuildRequest]>([
       ["two session containers", twoSessionWorkflow, request],
-      ["no session container", () => sessionsWorkflow([]), { name: "fix-login", values: {} }],
     ])("records no repo, base or branch for a build with %s", async (_label, saved, given) => {
       const { store, result } = await built(saved(), everyRepo, given);
 

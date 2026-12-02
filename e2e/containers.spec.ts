@@ -342,8 +342,8 @@ test("Two session containers build a worktree each from their own repo and base,
 
   const buildId = await buildOnCanvas(window, home, "two-apps");
   const dir = join(home, "workspaces", buildId);
-  const android = sessionWorktree(dir, "android", repo.path);
-  const ios = sessionWorktree(dir, "ios", otherRepo.path);
+  const android = sessionWorktree(dir, "android");
+  const ios = sessionWorktree(dir, "ios");
   expect(buildWorktreePaths(home, buildId)).toEqual([android, ios]);
   expect(await gitOut(android, "rev-parse", "--abbrev-ref", "HEAD")).toBe(
     "flowdeck/two-apps-android",

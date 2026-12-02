@@ -104,7 +104,15 @@ beforeAll(async () => {
 
   const laidDown = await layDown(onMainFlow([agent("p"), agent("a")], [thenWire("p", "a")]), {
     home,
-    workspace: { ...build, repo: repo.path, base: "main", branch, branchCreated: true, values: {} },
+    workspace: {
+      ...build,
+      repo: repo.path,
+      base: "main",
+      branch,
+      branchCreated: true,
+      values: {},
+      runLogScript: "flowdeck-run-log",
+    },
   });
   if (!laidDown.ok) throw new Error(JSON.stringify(laidDown.errors));
   dir = workspaceDir(home, build.id);
@@ -115,7 +123,7 @@ beforeAll(async () => {
     repo: repo.path,
     branch,
     create: true,
-    path: sessionWorktree(dir, "main", repo.path),
+    path: sessionWorktree(dir, "main"),
   };
   await new GitWorktree().add({ ...worktree, base: "main" });
   worktreePath = worktree.path;
