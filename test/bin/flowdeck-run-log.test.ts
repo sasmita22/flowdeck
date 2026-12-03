@@ -15,6 +15,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NodeFileSystem } from "../../src/adapters/node-fs/node-file-system.js";
 import { canonicalJson } from "../../src/core/compiler/canonical-json.js";
+import { appSessionRunLogFlag } from "../../src/core/compiler/hook-settings.js";
 import {
   activeRunPath,
   eventLine,
@@ -22,7 +23,9 @@ import {
   renderStateMd,
   runFolder,
   runStateSchema,
+  stateLockFile,
   type RunInput,
+  type RunState,
 } from "../../src/core/run/run-folder.js";
 import { runsFolder } from "../../src/core/run/workspace.js";
 
@@ -38,32 +41,72 @@ const postToolUse = payloadOf("post-tool-use.json");
 const appClosedEnv = (): NodeJS.ProcessEnv =>
   Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("FLOWDECK_")));
 
-const hookArgs = (ws: string) => ["--import", tsxLoader, scriptPath, ws];
+const hookArgs = (ws: string, flags: readonly string[] = []) => [
+  "--import",
+  tsxLoader,
+  scriptPath,
+  ws,
+  ...flags,
+];
 
-const runHook = (ws: string, input: string) =>
-  spawnSync(process.execPath, hookArgs(ws), { input, env: appClosedEnv(), encoding: "utf8" });
+const runHook = (ws: string, input: string, flags: readonly string[] = []) =>
+  spawnSync(process.execPath, hookArgs(ws, flags), {
+    input,
+    env: appClosedEnv(),
+    encoding: "utf8",
+  });
 
-const runHookAsync = (ws: string, input: string) =>
-  new Promise<number | null>((resolve, reject) => {
-    const child = spawn(process.execPath, hookArgs(ws), {
-      env: appClosedEnv(),
-      stdio: ["pipe", "ignore", "ignore"],
-    });
+const startHook = (ws: string, input: string) => {
+  const child = spawn(process.execPath, hookArgs(ws), {
+    env: appClosedEnv(),
+    stdio: ["pipe", "ignore", "ignore"],
+  });
+  const closed = new Promise<number | null>((resolve, reject) => {
     child.on("error", reject);
     child.on("close", resolve);
-    child.stdin.end(input);
   });
+  child.stdin.end(input);
+  return { child, closed };
+};
+
+const runHookAsync = (ws: string, input: string) => startHook(ws, input).closed;
+
+const sessionStart = {
+  hook_event_name: "SessionStart",
+  session_id: "a3c1f0de-5b8e-4c2a-9f6d-7e1b2c3d4e5f",
+  source: "startup",
+};
+
+const waitFor = async (check: () => boolean, ms = 5_000) => {
+  const deadline = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error("timed out waiting");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+};
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const ticket = "FD-1";
 
 const input = (ws: string): RunInput => ({
-  ticket,
-  brief: "Log hook events with the app closed",
+  brief: `${ticket} Log hook events with the app closed`,
+  frontier: ["session-1-plan"],
+  branches: { android: "flowdeck/fix-login" },
   repo: "/repos/android",
   branch: "flowdeck/fix-login",
   worktree: `${ws}/android`,
-  step: "session-1-plan",
-  sessionName: "fd-run-0a1b2c3d",
+});
+
+const opened = (ws: string): RunState => ({
+  ...input(ws),
+  ticket,
+  step: null,
+  sessionName: null,
+  sessionId: null,
+  status: "running",
+  retries: {},
+  failed: null,
 });
 
 const filesUnder = (folder: string): string[] =>
@@ -113,7 +156,7 @@ describe("flowdeck-run-log, with the app closed", () => {
       runHook(ws, JSON.stringify(stop));
 
       const state = runStateSchema.parse(JSON.parse(stateJson()));
-      expect(state).toStrictEqual({ ...input(ws), sessionId: stop.session_id });
+      expect(state).toStrictEqual({ ...opened(ws), sessionId: stop.session_id });
       expect(stateJson()).toBe(canonicalJson(state));
       expect(readFileSync(`${folder()}/state.md`, "utf8")).toBe(renderStateMd(state));
       expect(readFileSync(`${folder()}/state.md`, "utf8")).toContain(String(stop.session_id));
@@ -151,6 +194,52 @@ describe("flowdeck-run-log, with the app closed", () => {
       expect(replies.sort()).toEqual(Array.from({ length: 20 }, (_, n) => `reply ${n}`).sort());
     });
 
+    it("waits for a held state lock before it writes the session id", async () => {
+      const lock = `${folder()}/${stateLockFile}`;
+      writeFileSync(lock, "");
+      const before = stateJson();
+
+      const { child, closed } = startHook(ws, JSON.stringify(sessionStart));
+      await waitFor(() => events() !== "");
+      await sleep(200);
+
+      expect(stateJson()).toBe(before);
+      expect(child.exitCode).toBeNull();
+
+      rmSync(lock);
+      expect(await closed).toBe(0);
+      expect(runStateSchema.parse(JSON.parse(stateJson())).sessionId).toBe(sessionStart.session_id);
+    });
+
+    it("keeps the run's status, frontier, branches, retries and failed step when it writes the session id", () => {
+      const state: RunState = {
+        ...opened(ws),
+        status: "failed",
+        frontier: ["session-1-review"],
+        branches: { android: "flowdeck/fix-login", ios: "flowdeck/fix-login-ios" },
+        retries: { "session-1-plan": 2 },
+        failed: "session-1-plan",
+      };
+      writeFileSync(`${folder()}/state.json`, canonicalJson(state));
+
+      runHook(ws, JSON.stringify(sessionStart));
+
+      expect(runStateSchema.parse(JSON.parse(stateJson()))).toStrictEqual({
+        ...state,
+        sessionId: sessionStart.session_id,
+      });
+    });
+
+    it("leaves the terminal run's state and events alone for an app session's hook", () => {
+      const before = stateJson();
+
+      const result = runHook(ws, JSON.stringify(sessionStart), [appSessionRunLogFlag]);
+
+      expect(result.status).toBe(0);
+      expect(events()).toBe("");
+      expect(stateJson()).toBe(before);
+    });
+
     it("appends nothing and keeps state.json for stdin that is not JSON", () => {
       const before = stateJson();
 
@@ -172,7 +261,7 @@ describe("flowdeck-run-log, with the app closed", () => {
 
   it("writes nothing outside runs/ when runs/active climbs out of it", () => {
     const escape = join(ws, "escape");
-    const state = { ...input(ws), ticket: "escape", sessionId: null };
+    const state = { ...opened(ws), ticket: "escape" };
     mkdirSync(escape);
     writeFileSync(join(escape, "state.json"), canonicalJson(state));
     writeFileSync(join(escape, "state.md"), renderStateMd(state));

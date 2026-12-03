@@ -74,4 +74,11 @@ export class FakeWorktree implements Worktree {
     const held = this.worktrees.get(path);
     return held === undefined ? undefined : { path, repo: held.repo, branch: held.branch };
   }
+
+  async switchBranch(path: string, branch: string): Promise<"switched" | "dirty"> {
+    if (await this.isDirty(path)) return "dirty";
+    const held = this.worktrees.get(path);
+    if (held !== undefined) this.worktrees.set(path, { ...held, branch });
+    return "switched";
+  }
 }

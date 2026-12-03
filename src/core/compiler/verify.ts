@@ -43,7 +43,8 @@ const byPath = (a: VerifyProblem, b: VerifyProblem) =>
   a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
 
 const pluginFolder = "plugin";
-export const workspaceRootFiles = [manifestPath, flowDataPath];
+const skillsFolder = ".claude/skills";
+export const workspaceRootFiles = [manifestPath, flowDataPath, ".claude/settings.json"];
 const containerRootFiles = ["CLAUDE.md", "settings.json"];
 
 type Listing = { paths: string[]; read(path: string): Promise<string> };
@@ -89,6 +90,8 @@ export async function workspaceListing(
     }
   }
   if (plugins.length === 0) return undefined;
+  const skills = (await listOrMissing(fs, `${dir}/${skillsFolder}`)) ?? [];
+  plugins.push(...skills.map((path) => `${skillsFolder}/${path}`));
   for (const path of rootFiles) {
     const content = await readOrMissing(fs, `${dir}/${path}`);
     if (content !== undefined) root.set(path, content);

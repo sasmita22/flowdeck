@@ -315,6 +315,26 @@ describe("GitWorktree", () => {
     expect(await worktree.isDirty(path)).toBe(true);
   });
 
+  const currentBranch = async (path: string) =>
+    (await git(path, "branch", "--show-current")).trim();
+
+  it("refuses to switch a worktree holding an uncommitted change, leaving its branch", async () => {
+    const { path, branch } = await addBuildWorktree();
+    await git(repo.path, "branch", "feature/other");
+    await writeFile(join(path, "made.txt"), "work\n");
+
+    expect(await worktree.switchBranch(path, "feature/other")).toBe("dirty");
+    expect(await currentBranch(path)).toBe(branch);
+  });
+
+  it("switches a clean worktree to an existing branch", async () => {
+    const { path } = await addBuildWorktree();
+    await git(repo.path, "branch", "feature/other");
+
+    expect(await worktree.switchBranch(path, "feature/other")).toBe("switched");
+    expect(await currentBranch(path)).toBe("feature/other");
+  });
+
   it("finds nothing unpushed on a branch with no commits of its own, in a repo with no remote", async () => {
     const { branch } = await addBuildWorktree();
 

@@ -265,6 +265,7 @@ export function liveEngine(options: LiveEngineOptions): LiveEngine {
     },
     kit: options.kit ?? fakeBuild.kit,
     runLogScript,
+    workspaceRunScript: "flowdeck-workspace-run",
     connectors: new FakeConnectorSource(),
     isFolder: (folder) => statSync(folder, { throwIfNoEntry: false })?.isDirectory() === true,
     fs,

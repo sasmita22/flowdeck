@@ -372,6 +372,7 @@ describe("build turns per container", () => {
         branch: "flowdeck/ship-it",
         branchCreated: true,
         runLogScript: "flowdeck-run-log",
+        workspaceRunScript: "flowdeck-workspace-run",
       },
     });
     expect(result.ok).toBe(true);

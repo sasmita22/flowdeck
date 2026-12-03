@@ -21,4 +21,5 @@ export interface Worktree {
   branchTip(repo: string, branch: string): Promise<string | undefined>;
   deleteRemoteBranch(repo: string, branch: string, tip: string): Promise<string[]>;
   checkoutAt(path: string): Promise<WorktreeCheckout | undefined>;
+  switchBranch(path: string, branch: string): Promise<"switched" | "dirty">;
 }

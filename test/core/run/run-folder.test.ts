@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
+import { canonicalJson } from "../../../src/core/compiler/canonical-json.js";
 import {
+  closeRun,
+  editRefusal,
   eventLine,
   openRun,
   renderStateMd,
+  runName,
   runStateSchema,
+  statusLines,
+  stopRun,
   ticketSchema,
   withSession,
   type RunState,
@@ -11,92 +17,273 @@ import {
 import { FakeFileSystem } from "../../fakes/fake-file-system.js";
 
 const ws = "/fd/workspaces/b1";
-const run = `${ws}/runs/FD-1`;
+const runsDir = `${ws}/runs`;
 
-const input = {
-  ticket: "FD-1",
-  brief: "Fix the login crash",
+const opening = {
+  brief: "Fix FD-12 login",
+  frontier: ["main-plan"],
+  branches: { main: "flowdeck/fix-login" },
   repo: "/work/carousell-android",
   branch: "flowdeck/fix-login",
-  worktree: `${ws}/android`,
-  step: "session-1-plan",
-  sessionName: "fd-x",
+  worktree: `${ws}/main`,
 };
 
-const state: RunState = { ...input, sessionId: null };
+const state: RunState = {
+  ticket: "FD-12",
+  brief: "Fix FD-12 login",
+  repo: "/work/carousell-android",
+  branch: "flowdeck/fix-login",
+  worktree: `${ws}/main`,
+  step: null,
+  sessionName: null,
+  sessionId: null,
+  status: "running",
+  frontier: ["main-plan"],
+  branches: { main: "flowdeck/fix-login" },
+  retries: {},
+  failed: null,
+};
+
+const seeded = (runs: readonly RunState[], active?: string): FakeFileSystem =>
+  new FakeFileSystem({
+    ...Object.fromEntries(
+      runs.map((run) => [`${runsDir}/${run.ticket}/state.json`, canonicalJson(run)]),
+    ),
+    ...(active === undefined ? {} : { [`${runsDir}/active`]: active }),
+  });
 
 const writes = (fs: FakeFileSystem) =>
   fs.calls.filter((call) =>
-    ["writeFile", "writePrivateFile", "replaceFile", "mkdir"].includes(call.method),
+    ["writeFile", "writePrivateFile", "replaceFile", "mkdir", "remove", "removeTree"].includes(
+      call.method,
+    ),
   );
 
+const stateOf = async (fs: FakeFileSystem, name: string) =>
+  runStateSchema.parse(JSON.parse(await fs.readFile(`${runsDir}/${name}/state.json`)));
+
+describe("runName", () => {
+  it.each([
+    ["Fix FD-12 login", [], "FD-12"],
+    ["Fix FD-12 login", ["FD-12"], "FD-12-2"],
+    ["Fix FD-12 login", ["FD-12", "FD-12-2"], "FD-12-3"],
+    ["see https://x.atlassian.net/browse/ABC-123", [], "ABC-123"],
+    ["Add dark mode to the settings page", [], "add-dark-mode-to-1"],
+    ["Add dark mode to the settings page", ["add-dark-mode-to-1"], "add-dark-mode-to-2"],
+    ["!!!", [], "run-1"],
+  ])("names %j with %j taken as %s", (brief, taken, name) => {
+    const named = runName(brief, taken);
+
+    expect(named).toBe(name);
+    expect(ticketSchema.safeParse(named).success).toBe(true);
+  });
+
+  it("cuts a long brief's words to 40 characters before the number", () => {
+    const named = runName(`${"a".repeat(30)} ${"b".repeat(30)} c d`, []);
+
+    expect(named).toBe(`${`${"a".repeat(30)}-${"b".repeat(30)}`.slice(0, 40)}-1`);
+    expect(ticketSchema.safeParse(named).success).toBe(true);
+  });
+});
+
 describe("openRun", () => {
-  it("writes state.json holding every field, with no session id yet", async () => {
+  it.each(["", "   \n"])("refuses the empty brief %j and writes nothing", async (brief) => {
     const fs = new FakeFileSystem();
 
-    await openRun(fs, ws, input);
+    const result = await openRun(fs, ws, { ...opening, brief });
 
-    const parsed = runStateSchema.parse(JSON.parse(await fs.readFile(`${run}/state.json`)));
-    expect(parsed).toEqual({ ...input, sessionId: null });
+    expect(result).toMatchObject({ kind: "refused", reason: expect.any(String) });
+    expect(writes(fs)).toEqual([]);
+    expect(await fs.exists(runsDir)).toBe(false);
   });
 
-  it("opens a run with no step and no session name yet", async () => {
-    const fs = new FakeFileSystem();
-    const unstarted = { ...input, step: null, sessionName: null };
+  it("refuses while another run is in progress, naming its resume command", async () => {
+    const fs = seeded([{ ...state, ticket: "FD-1", sessionId: "s-1" }], "FD-1");
 
-    await openRun(fs, ws, unstarted);
+    const result = await openRun(fs, ws, opening);
 
-    const parsed = runStateSchema.parse(JSON.parse(await fs.readFile(`${run}/state.json`)));
-    expect(parsed).toEqual({ ...unstarted, sessionId: null });
+    expect(result).toMatchObject({
+      kind: "refused",
+      reason: expect.stringContaining(`cd ${ws} && claude --resume s-1`),
+    });
+    expect(writes(fs)).toEqual([]);
   });
 
-  it("writes state.md as plain text naming every field", async () => {
+  it("refuses while a run in progress has no session yet, saying so", async () => {
+    const fs = seeded([{ ...state, ticket: "FD-1", sessionId: null }], "FD-1");
+
+    const result = await openRun(fs, ws, opening);
+
+    expect(result).toMatchObject({
+      kind: "refused",
+      reason: expect.stringMatching(/FD-1\b.*no session yet|no session yet.*\bFD-1\b/),
+    });
+    expect(writes(fs)).toEqual([]);
+  });
+
+  it.each(["stopped", "failed", "done"] as const)(
+    "opens a new run while the active run is %s",
+    async (status) => {
+      const fs = seeded([{ ...state, ticket: "FD-1", status, sessionId: "s-1" }], "FD-1");
+
+      await openRun(fs, ws, opening);
+
+      expect(await fs.readFile(`${runsDir}/active`)).toBe("FD-12");
+      expect((await stateOf(fs, "FD-12")).status).toBe("running");
+    },
+  );
+
+  it("writes state.json with the run's name, the given frontier, branches and checkout", async () => {
     const fs = new FakeFileSystem();
 
-    await openRun(fs, ws, input);
+    await openRun(fs, ws, opening);
 
-    const md = await fs.readFile(`${run}/state.md`);
+    expect(await stateOf(fs, "FD-12")).toEqual({
+      ticket: "FD-12",
+      brief: opening.brief,
+      repo: opening.repo,
+      branch: opening.branch,
+      worktree: opening.worktree,
+      step: null,
+      sessionName: null,
+      sessionId: null,
+      status: "running",
+      frontier: ["main-plan"],
+      branches: { main: "flowdeck/fix-login" },
+      retries: {},
+      failed: null,
+    });
+  });
+
+  it("writes state.md as plain text naming the run and its checkout", async () => {
+    const fs = new FakeFileSystem();
+
+    await openRun(fs, ws, opening);
+
+    const md = await fs.readFile(`${runsDir}/FD-12/state.md`);
     expect(() => JSON.parse(md)).toThrow();
-    for (const value of Object.values(input)) expect(md).toContain(value);
+    for (const value of ["FD-12", opening.brief, opening.repo, opening.branch, opening.worktree]) {
+      expect(md).toContain(value);
+    }
   });
 
-  it("writes an empty events.jsonl", async () => {
+  it("writes an empty events.jsonl and an empty handoff folder", async () => {
     const fs = new FakeFileSystem();
 
-    await openRun(fs, ws, input);
+    await openRun(fs, ws, opening);
 
-    expect(await fs.readFile(`${run}/events.jsonl`)).toBe("");
+    expect(await fs.readFile(`${runsDir}/FD-12/events.jsonl`)).toBe("");
+    expect(fs.calls).toContainEqual({ method: "mkdir", path: `${runsDir}/FD-12/handoff` });
+    expect(await fs.list(`${runsDir}/FD-12/handoff`)).toEqual([]);
   });
 
-  it("makes an empty handoff folder in the run's folder", async () => {
+  it("points runs/active at the new run", async () => {
     const fs = new FakeFileSystem();
 
-    await openRun(fs, ws, input);
+    await openRun(fs, ws, opening);
 
-    expect(fs.calls).toContainEqual({ method: "mkdir", path: `${run}/handoff` });
-    expect(await fs.exists(`${run}/handoff`)).toBe(true);
-    expect(await fs.list(`${run}/handoff`)).toEqual([]);
+    expect(await fs.readFile(`${runsDir}/active`)).toBe("FD-12");
   });
 
-  it("points runs/active at the ticket", async () => {
-    const fs = new FakeFileSystem();
+  it("numbers a second run of the same ticket and leaves the first untouched", async () => {
+    const earlier: RunState = { ...state, status: "done", sessionId: "s-0" };
+    const fs = seeded([earlier]);
 
-    await openRun(fs, ws, input);
+    await openRun(fs, ws, opening);
 
-    expect(await fs.readFile(`${ws}/runs/active`)).toBe("FD-1");
+    expect(await fs.readFile(`${runsDir}/active`)).toBe("FD-12-2");
+    expect((await stateOf(fs, "FD-12-2")).ticket).toBe("FD-12-2");
+    expect(await stateOf(fs, "FD-12")).toEqual(earlier);
+  });
+});
+
+describe("closeRun", () => {
+  it("marks the active run done and clears runs/active", async () => {
+    const fs = seeded([{ ...state, sessionId: "s-1" }], "FD-12");
+
+    await closeRun(fs, ws);
+
+    expect((await stateOf(fs, "FD-12")).status).toBe("done");
+    expect(await fs.exists(`${runsDir}/active`)).toBe(false);
+  });
+});
+
+describe("stopRun", () => {
+  it("writes the stop file and marks the running run stopped", async () => {
+    const fs = seeded([{ ...state, sessionId: "s-1" }], "FD-12");
+
+    await stopRun(fs, ws);
+
+    expect(await fs.exists(`${runsDir}/FD-12/stop`)).toBe(true);
+    expect((await stateOf(fs, "FD-12")).status).toBe("stopped");
   });
 
-  it("refuses a second run of the same ticket and changes nothing", async () => {
-    const fs = new FakeFileSystem();
-    await openRun(fs, ws, input);
-    const before = writes(fs).length;
-    const stateJson = await fs.readFile(`${run}/state.json`);
+  it.each([
+    ["no run is active", () => seeded([])],
+    ["the active run is done", () => seeded([{ ...state, status: "done" }], "FD-12")],
+  ])("refuses when %s and writes nothing", async (_name, make) => {
+    const fs = make();
 
-    await expect(openRun(fs, ws, { ...input, brief: "Another brief" })).rejects.toThrow();
+    const result = await stopRun(fs, ws);
 
-    expect(writes(fs)).toHaveLength(before);
-    expect(await fs.readFile(`${run}/state.json`)).toBe(stateJson);
-    expect(await fs.readFile(`${ws}/runs/active`)).toBe("FD-1");
+    expect(result).toEqual({ kind: "refused", reason: "No run is in progress" });
+    expect(writes(fs)).toEqual([]);
+  });
+});
+
+describe("statusLines", () => {
+  it("gives each run its name, status and step, and a resume line after each unfinished one", () => {
+    const lines = statusLines(ws, [
+      { ...state, ticket: "FD-1", status: "done", step: "main-review", sessionId: "s-1" },
+      { ...state, ticket: "FD-2", status: "stopped", step: "main-build", sessionId: "s-2" },
+      { ...state, ticket: "FD-3", status: "running", step: null, sessionId: "s-3" },
+    ]);
+
+    expect(lines).toHaveLength(5);
+    for (const part of ["FD-1", "done", "main-review"]) expect(lines[0]).toContain(part);
+    for (const part of ["FD-2", "stopped", "main-build"]) expect(lines[1]).toContain(part);
+    expect(lines[2]).toBe(`cd ${ws} && claude --resume s-2`);
+    for (const part of ["FD-3", "running", "not started"]) expect(lines[3]).toContain(part);
+    expect(lines[4]).toBe(`cd ${ws} && claude --resume s-3`);
+  });
+
+  it("gives no resume line for a finished or failed run", () => {
+    const lines = statusLines(ws, [
+      { ...state, ticket: "FD-1", status: "done", sessionId: "s-1" },
+      { ...state, ticket: "FD-2", status: "failed", sessionId: "s-2" },
+    ]);
+
+    expect(lines).toHaveLength(2);
+    expect(lines.join("\n")).not.toContain("--resume");
+  });
+});
+
+describe("editRefusal", () => {
+  it("refuses an edit while a run is in progress, naming the run", () => {
+    expect(editRefusal({ ...state, status: "running" })).toMatch(/^Run FD-12 is in progress;/);
+  });
+
+  it.each(["stopped", "failed", "done"] as const)("allows an edit when the run is %s", (status) => {
+    expect(editRefusal({ ...state, status })).toBeUndefined();
+  });
+
+  it("allows an edit with no run", () => {
+    expect(editRefusal(undefined)).toBeUndefined();
+  });
+});
+
+describe("runStateSchema", () => {
+  it("keeps the status, frontier, branches, retries and failed step through a parse", () => {
+    const full: RunState = {
+      ...state,
+      status: "failed",
+      frontier: ["main-build", "main-test"],
+      branches: { main: "feature/x", web: "feature/y" },
+      retries: { "main-build": 2 },
+      failed: "main-build",
+    };
+
+    expect(runStateSchema.parse(JSON.parse(canonicalJson(full)))).toEqual(full);
   });
 });
 
@@ -108,17 +295,6 @@ describe("ticketSchema", () => {
   it.each(["../x", "a/b", "", "active", "app-handoff"])("refuses %j", (ticket) => {
     expect(ticketSchema.safeParse(ticket).success).toBe(false);
   });
-
-  it.each(["../x", "a/b", "", "active", "app-handoff"])(
-    "makes openRun throw for %j before writing anything",
-    async (ticket) => {
-      const fs = new FakeFileSystem();
-
-      await expect(openRun(fs, ws, { ...input, ticket })).rejects.toThrow();
-
-      expect(writes(fs)).toEqual([]);
-    },
-  );
 });
 
 describe("eventLine", () => {

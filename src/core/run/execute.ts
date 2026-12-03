@@ -107,6 +107,17 @@ export function runSocketPath(
     : { kind: "ok", path };
 }
 
+async function relockedFrom(dir: string, hash: string, fs: VerifyFileSystem): Promise<boolean> {
+  let manifest: ParsedManifest;
+  try {
+    manifest = parseManifest(await fs.readFile(`${dir}/manifest.json`));
+  } catch {
+    return false;
+  }
+  if (!(manifest.editedFrom ?? []).includes(hash)) return false;
+  return (await verify(dir, manifest.hash, { fs })).ok;
+}
+
 export async function loadBuild(
   buildId: string,
   deps: { fs: VerifyFileSystem; store: Pick<Store, "findBuild"> },
@@ -114,7 +125,7 @@ export async function loadBuild(
   const row = deps.store.findBuild(buildId);
   if (row === undefined) return { kind: "error", message: `No build ${buildId}` };
   const verified = await verify(row.dir, row.hash, { fs: deps.fs });
-  if (!verified.ok) {
+  if (!verified.ok && !(await relockedFrom(row.dir, row.hash, deps.fs))) {
     return {
       kind: "error",
       message: verified.problems.map(({ path, problem }) => `${path}: ${problem}`).join("\n"),

@@ -169,4 +169,10 @@ export class GitWorktree implements Worktree {
       return undefined;
     }
   }
+
+  async switchBranch(path: string, branch: string): Promise<"switched" | "dirty"> {
+    if (await this.isDirty(path)) return "dirty";
+    await run("git", ["-C", path, "switch", branch]);
+    return "switched";
+  }
 }

@@ -4,10 +4,11 @@ import type { NewBuild } from "../run/store.js";
 import { canonicalJson } from "./canonical-json.js";
 import { emit, reportPath, type EmitTarget } from "./emit.js";
 import { flowData, flowDataPath } from "./flow-data.js";
-import { hashBuild } from "./hash.js";
+import { hashBuild, sha256Hex } from "./hash.js";
 import { lower, type BuildFile, type Manifest } from "./lower.js";
 import { validateExpanded, type ValidationError } from "./validate.js";
-import type { VerifyFileSystem } from "./verify.js";
+import { withPluginCopies } from "./plugin-copies.js";
+import { workspaceListing, workspaceRootFiles, type VerifyFileSystem } from "./verify.js";
 
 export type BuildFileSystem = VerifyFileSystem & {
   exists(path: string): Promise<boolean>;
@@ -77,4 +78,34 @@ export async function lockBuild(
   }
   const manifest = files.find((file) => file.path === manifestPath)?.content ?? "";
   return { hash, manifest };
+}
+
+export const lockedFiles = (back: readonly BuildFile[], manifest: Manifest): BuildFile[] => {
+  const content = back.filter((file) => file.path !== manifestPath);
+  const files = Object.fromEntries(
+    content
+      .filter((file) => file.path !== reportPath)
+      .map((file) => [file.path, sha256Hex(file.content)]),
+  );
+  return [...content, { path: manifestPath, content: canonicalJson({ ...manifest, files }) }];
+};
+
+type LockedManifest = Manifest & { hash: string };
+
+export async function relockBuild(fs: BuildFileSystem, dir: string): Promise<{ hash: string }> {
+  const listing = await workspaceListing(fs, dir, workspaceRootFiles);
+  if (listing === undefined) throw new Error(`${dir} holds no build`);
+  const back = await Promise.all(
+    listing.paths.map(async (path) => ({ path, content: await listing.read(path) })),
+  );
+  const { hash: previous, ...manifest } = JSON.parse(
+    await listing.read(manifestPath),
+  ) as LockedManifest;
+  const editedFrom = [...(manifest.editedFrom ?? []), previous];
+  const { hash } = await lockBuild(
+    fs,
+    dir,
+    lockedFiles(withPluginCopies(back, manifest.containers), { ...manifest, editedFrom }),
+  );
+  return { hash };
 }

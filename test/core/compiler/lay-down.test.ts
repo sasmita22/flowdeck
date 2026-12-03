@@ -50,13 +50,18 @@ const depsOf = (named: Named): LayDownDeps => ({
     branch: `flowdeck/${named.name}`,
     branchCreated: true,
     runLogScript: "flowdeck-run-log",
+    workspaceRunScript: "flowdeck-workspace-run",
     values: {},
   },
 });
 
 const root = "sessions/main";
 const prefixOf = (named: Named, path: string) =>
-  path.startsWith("workspace/") ? `${named.name}-workspace` : `${named.name}-main`;
+  path.startsWith(".claude/skills/flowdeck/")
+    ? "flowdeck"
+    : path.startsWith("workspace/")
+      ? `${named.name}-workspace`
+      : `${named.name}-main`;
 
 const laidDown = async (named: Named): Promise<BuildFile[]> => {
   const result = await layDown(withSession(sample(), { repo: named.repo }), depsOf(named));

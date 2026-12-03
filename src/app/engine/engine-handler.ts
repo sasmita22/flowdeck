@@ -191,6 +191,7 @@ export type EngineHandlerOptions = {
   buildAgents: BuildAgents;
   kit: () => Promise<{ dir: string; version: string }>;
   runLogScript: string;
+  workspaceRunScript: string;
   isFolder: (path: string) => boolean;
   fs: FileSystem;
   connectors: ConnectorSource;
@@ -669,6 +670,7 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
     guardCommand: [hooks.nodePath, hooks.guardScriptPath].map(shellQuote).join(" "),
     hookCommand: hookCommand(hooks),
     runLogScript: options.runLogScript,
+    workspaceRunScript: options.workspaceRunScript,
   });
 
   const finishBuild = (

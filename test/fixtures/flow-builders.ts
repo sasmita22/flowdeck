@@ -243,6 +243,37 @@ export const twoSessionWorkflow = (): Flow =>
     { name: "ios", repo: "/repos/ios", branch: "develop", model: "haiku" },
   ]);
 
+export const branchingWorkflow = (): Flow =>
+  flow(
+    [
+      trigger("t"),
+      agent("p"),
+      loop("l", { settings: { condition: "tests pass", cap: 4, onCap: "ask" } }),
+      agent("la", { parent: "l" }),
+      branch("b", "proceed"),
+      fork("f"),
+      agent("x"),
+      agent("y"),
+      join("j"),
+      agent("h"),
+      output("o"),
+    ],
+    [
+      thenWire("t", "p"),
+      thenWire("p", "l"),
+      thenWire("l", "la"),
+      thenWire("l", "b"),
+      wire("b", "yes", "f", "in"),
+      wire("b", "no", "h", "in"),
+      thenWire("f", "x"),
+      thenWire("f", "y"),
+      thenWire("x", "j"),
+      thenWire("y", "j"),
+      thenWire("j", "o"),
+      thenWire("h", "o"),
+    ],
+  );
+
 type Placed = { id: string; type: string; parent?: string };
 type Linked = { kind: string; from: { node: string }; to: { node: string } };
 
