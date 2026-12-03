@@ -72,10 +72,7 @@ const lowered = (build = fixLogin) =>
     workspace: build.workspace,
   });
 
-const loginDeny = [
-  "Edit(//fd-home/workspaces/b-login/workspace/**)",
-  "Write(//fd-home/workspaces/b-login/workspace/**)",
-];
+const loginDeny = ["Edit(//fd-home/workspaces/b-login/workspace/**)"];
 
 const emitted = (build = fixLogin) => {
   const handedABlueprint = { blueprint: build.blueprint };
@@ -401,10 +398,7 @@ describe("emit per container", () => {
   const json = (files: { path: string; content: string }[], path: string) =>
     JSON.parse(fileAt(files, path));
 
-  const workspaceDeny = [
-    "Edit(//fd-home/workspaces/b-login/workspace/**)",
-    "Write(//fd-home/workspaces/b-login/workspace/**)",
-  ];
+  const workspaceDeny = ["Edit(//fd-home/workspaces/b-login/workspace/**)"];
 
   it.each([
     ["workspace", "workspace"],
@@ -446,7 +440,7 @@ describe("emit per container", () => {
   });
 
   it.each(["android", "ios"])(
-    "denies the %s session Edit and Write on the workspace folder by its absolute path",
+    "denies the %s session Edit on the workspace folder by its absolute path",
     async (slug) => {
       const settings = json(await laidDown(), `sessions/${slug}/settings.json`);
 
@@ -454,7 +448,7 @@ describe("emit per container", () => {
     },
   );
 
-  it("denies the workspace session neither Edit nor Write on its own folder", async () => {
+  it("does not deny the workspace session Edit on its own folder", async () => {
     const settings = json(await laidDown(), "workspace/settings.json");
 
     for (const rule of workspaceDeny) expect(settings.permissions.deny ?? []).not.toContain(rule);

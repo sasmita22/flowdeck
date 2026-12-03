@@ -216,7 +216,7 @@ export const reportPath = "build-report.json";
 
 const denyEditing = (dir: string) => {
   const path = `//${workspaceFolder(dir).replace(/^\/+/, "")}/**`;
-  return [`Edit(${path})`, `Write(${path})`];
+  return [`Edit(${path})`];
 };
 
 const workspaceDeny = (dir: string, realDir = dir) =>

@@ -232,7 +232,7 @@ exports[`build > writes the same bytes as the recorded build 1`] = `
     "sessions/main/plugin/hooks/no-force-push.sh": "eb7a0c70479abf06c8ff5ea6966ed3fb3e465a9799d4fcd6dc13b2a34ee44625",
     "sessions/main/plugin/hooks/rules-after-compact.sh": "be6ec85c23c48ecbc8219e52c0fc49b9fbece67d29767c92c2c961e80f6444e1",
     "sessions/main/plugin/skills/run/SKILL.md": "f37f72ac67e38137aa09e3f66f56d25b19deb84178d8e49a56faf3ae46080383",
-    "sessions/main/settings.json": "f02589aad666d56d676f6c45832f3a56efcad63a5a8c18f86dd79e36acc21d61",
+    "sessions/main/settings.json": "e877b79111260ba4b1379e2d68b53f849b510137c5849e4ad2c642b3e501f2e7",
     "workspace/CLAUDE.md": "add68ecf6dc7dc24980dfa13ebc473c27d55b03300b117789284896c3a9bb29a",
     "workspace/plugin/.claude-plugin/plugin.json": "8e0ed1032a519a50555f09a3c50972864cfe372b93977cffffb9b142c2e5baa9",
     "workspace/plugin/hooks/flowdeck-run-log.cjs": "050850cee278af199e84017c4a2e5f726be5aeb73a8a70d9c244dd0f2f1fa6d6",
@@ -242,7 +242,7 @@ exports[`build > writes the same bytes as the recorded build 1`] = `
     "workspace/plugin/skills/run/SKILL.md": "33f10aa84279f507dc6fddf352bb083e12bebfd2951548515cef2e6506c6dc61",
     "workspace/settings.json": "1ecefb7457ec56704f34c6e34f0bca16b14e7d2e94b4b47326595d50743d77fd"
   },
-  "hash": "545327a12655fd4c2de41fad8d9ff32c9fd8b4a2e6a6047dbd699c015181ff29",
+  "hash": "4099c93e21db83118f52f53093c392a377588b0482113e6b97a7936c83cc6356",
   "layout": "workspace",
   "outputs": [
     {
@@ -554,8 +554,7 @@ Hand-off files are read and written in \`../runs/<ticket>/handoff/\`, where \`<t
   "permissions": {
     "defaultMode": "default",
     "deny": [
-      "Edit(//fd-home/workspaces/b1111111-0000-4000-8000-000000000001/workspace/**)",
-      "Write(//fd-home/workspaces/b1111111-0000-4000-8000-000000000001/workspace/**)"
+      "Edit(//fd-home/workspaces/b1111111-0000-4000-8000-000000000001/workspace/**)"
     ]
   }
 }
