@@ -3419,7 +3419,7 @@ describe("buildVersion", () => {
       },
     );
 
-    it("denies each session Edit and Write on the workspace folder by both its given and its real path", async () => {
+    it("denies each session Edit on the workspace folder by both its given and its real path", async () => {
       const saved = twoSessionWorkflow();
       const t = setup({ flows: [saved] });
       t.fs.link(home, "/private/real-home");
@@ -3437,14 +3437,30 @@ describe("buildVersion", () => {
         const settings = JSON.parse(
           await t.fs.readFile(`${home}/workspaces/${firstId}/sessions/${slug}/settings.json`),
         );
-        expect(settings.permissions.deny).toEqual(
-          expect.arrayContaining([
-            `Edit(${given})`,
-            `Write(${given})`,
-            `Edit(${real})`,
-            `Write(${real})`,
-          ]),
+        expect(settings.permissions.deny).toEqual([`Edit(${given})`, `Edit(${real})`]);
+      }
+    });
+
+    it("writes no Write path rules, which Claude Code never matches", async () => {
+      const saved = twoSessionWorkflow();
+      const t = setup({ flows: [saved] });
+      const gitState = new FakeGitState(everyRepo, {
+        branches: { [android]: ["main"], [ios]: ["develop"], [web]: ["main"] },
+      });
+      const deps = { ...t.deps, gitState };
+      const started = await startBuild(saved, request, deps);
+      if (!("kind" in started)) throw new Error("the build did not start");
+      await runBuild(started, saved, request, deps);
+
+      for (const slug of ["android", "ios"]) {
+        const settings = JSON.parse(
+          await t.fs.readFile(`${home}/workspaces/${firstId}/sessions/${slug}/settings.json`),
         );
+        const writeRules = settings.permissions.deny.filter((rule: string) =>
+          rule.startsWith("Write("),
+        );
+
+        expect(writeRules).toEqual([]);
       }
     });
 
