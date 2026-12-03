@@ -10,6 +10,7 @@ import { canonicalJson } from "../src/core/compiler/canonical-json.js";
 import { hashBuild } from "../src/core/compiler/hash.js";
 import type { Manifest } from "../src/core/compiler/lower.js";
 import type { Flow } from "../src/core/flow/schema.js";
+import { runsFolder } from "../src/core/run/workspace.js";
 import { agent, gate, onWorkspaceMainFlow, thenWire } from "../test/fixtures/flow-builders.js";
 import { seedFlow } from "../test/fixtures/seed-flow.js";
 import { createTmpRepo, type TmpRepo } from "../test/fixtures/tmp-repo.js";
@@ -266,8 +267,12 @@ test("A run whose session ended while the app was closed shows interrupted, and 
     const at = firstLaunch?.indexOf(flag) ?? -1;
     return at === -1 ? undefined : firstLaunch?.[at + 1];
   };
+  const [build] = rows<{ dir: string }>(
+    "SELECT builds.dir FROM runs JOIN builds ON builds.id = runs.build_id WHERE runs.id = ?",
+    runId,
+  );
   expect(["--add-dir", "--settings", "--plugin-dir"].map(valueOf)).toEqual([
-    undefined,
+    runsFolder(build?.dir ?? ""),
     "settings.json",
     "plugin",
   ]);

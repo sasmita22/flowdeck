@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { GitWorktree } from "../../../src/adapters/git/worktree.js";
@@ -942,9 +942,8 @@ describe("an app restart", () => {
       const claudeMd = await new NodeFileSystem().readFile(
         join(built?.dir ?? "", "sessions/main/CLAUDE.md"),
       );
-      expect(claudeMd.split("\n").filter((line) => line.startsWith("- Blueprint: "))).toEqual([
-        `- Blueprint: ${snapshot.blueprintName}, version ${snapshot.version}`,
-      ]);
+      expect(claudeMd).not.toContain("Blueprint:");
+      expect(recorded?.source).toEqual({ flowId: pending.flowId, version: pending.version });
     });
 
     it("finishes a build left going from the flow it froze, not from its library's later save", async () => {
@@ -1323,10 +1322,7 @@ describe("an app restart", () => {
       ]);
       const { pendingId, spec } = await leftMidTurn({ worktree }, repo.path, {}, twoSessions);
       const cut = worktree.calls.map((added) => added.path);
-      expect(cut).toEqual([
-        join(spec.workspaceDir, "sessions/android", basename(repo.path)),
-        join(spec.workspaceDir, "sessions/ios", basename(repo.path)),
-      ]);
+      expect(cut).toEqual([join(spec.workspaceDir, "android"), join(spec.workspaceDir, "ios")]);
 
       const second = newHandler({
         buildAgents: new FakeBuildAgents({ fs: new NodeFileSystem() }),

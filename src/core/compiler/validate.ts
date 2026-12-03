@@ -22,6 +22,7 @@ import { rule as references } from "./rules/references.js";
 import { rule as requiredSettings } from "./rules/required-settings.js";
 import { rule as sessionConnections } from "./rules/session-connections.js";
 import { rule as sessionNames } from "./rules/session-names.js";
+import { rule as sessionRequired } from "./rules/session-required.js";
 import { rule as sessionSettings } from "./rules/session-settings.js";
 import { rule as stopRequired } from "./rules/stop-required.js";
 import { rule as variableClash } from "./rules/variable-clash.js";
@@ -71,6 +72,7 @@ export const rules = [
   sessionConnections,
   outsideContainer,
   workflowPath,
+  sessionRequired,
   containerWires,
   libraryUse,
   libraryLabels,

@@ -7,8 +7,10 @@ import {
   flow,
   loop,
   output,
+  sessionsWorkflow,
   thenWire,
   trigger,
+  twoSessionWorkflow,
   wire,
 } from "../../fixtures/flow-builders.js";
 import { knownLibrary } from "../../fixtures/known-library.js";
@@ -84,6 +86,7 @@ describe("validate", () => {
     "session-connections",
     "outside-container",
     "workflow-path",
+    "session-required",
     "container-wires",
     "library-use",
     "library-labels",
@@ -129,6 +132,14 @@ describe("validate", () => {
       { rule: "loop-body", node: "retry" },
       { rule: "loop-body", node: "inner" },
     ]);
+  });
+
+  it("refuses a workflow with no session container and accepts one with sessions", () => {
+    const ruleIds = (input: Parameters<typeof validate>[0]) =>
+      validate(input).map((error) => error.rule);
+
+    expect(ruleIds(sessionsWorkflow([]))).toContain("session-required");
+    expect(ruleIds(twoSessionWorkflow())).not.toContain("session-required");
   });
 
   it("runs gate-condition and no longer runs hardstop-locked", () => {

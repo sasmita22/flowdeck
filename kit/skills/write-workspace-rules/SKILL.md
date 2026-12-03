@@ -5,9 +5,9 @@ description: How to write a build container's CLAUDE.md - what the container's f
 
 # Write the Workspace Rules
 
-Each container has its own `CLAUDE.md`: `workspace/CLAUDE.md` for the workspace container, `sessions/<slug>/CLAUDE.md` for each session container. Every run session of that container reads it. Code wrote two parts: the build summary (`# Build <name>` and its `- …` lines; in the workspace's `CLAUDE.md`, also its `## Session containers` list with each container's start command and its `## Session states` section; in any container's, where sessions are connected, a `## Connected sessions` list at the summary's end) and `## Standard rules`. You add the container's flow part between them.
+Each container has its own `CLAUDE.md`: `workspace/CLAUDE.md` for the workspace container, `sessions/<slug>/CLAUDE.md` for each session container. Every run session of that container reads it: the workspace session starts in `workspace/`, and a session container's start command passes in its `sessions/<slug>/CLAUDE.md`. Code wrote two parts: the build summary (`# Build <name>` and its `- …` lines; in the workspace's `CLAUDE.md`, also its `## Session containers` list with each container's start command and its `## Session states` section; in any container's, where sessions are connected, a `## Connected sessions` list at the summary's end) and `## Standard rules`. You add the container's flow part between them.
 
-A session works in the session's own folder, `sessions/<slug>/`, with its worktree inside it at `sessions/<slug>/<repo folder>/`. It may only read the read-only workspace folder, `workspace/`, and never edits or writes in it. A session's summary carries this as its emitted read-only note, the line `- Workspace folder (read only): …; never edit or write files in it` and the line after it.
+A session works in its repo's worktree, `<slug>/` in the build folder, beside `workspace/` and `sessions/`; its `CLAUDE.md`, plugin and settings stay in `sessions/<slug>/`. Hand-off files live in the run's hand-off folder under `runs/`, never in the worktree. A session may only read the read-only workspace folder, `workspace/`, and never edits or writes in it. A session's summary carries this as its emitted read-only note, the line `- Workspace folder (read only): …; never edit or write files in it` and the line after it.
 
 ## Steps
 
@@ -15,7 +15,7 @@ A session works in the session's own folder, `sessions/<slug>/`, with its worktr
 2. Below the summary, add:
    - `## What this flow does`: two or three sentences, from the container's first node to its outputs.
    - `## Flow rules`: the rules this container's flow needs beyond the standard ones, each with the node or nodes of this container it governs. Take them from the node settings: Gates (in any container an Always Gate is skipped in automatic runs and asks and waits otherwise; a Conditional Gate stops when its condition is met), loop caps, branch variables, what may and may not be skipped.
-   - `## Target repo`: for a session container, the path to the repo's `CLAUDE.md` in its worktree, `<repo folder>/CLAUDE.md` in the session's own folder, saying its rules come first. Leave this out for the workspace container, or if the repo has none.
+   - `## Target repo`: for a session container, the path to the repo's `CLAUDE.md`, `CLAUDE.md` at the root of the worktree the session starts in, saying its rules come first. Leave this out for the workspace container, or if the repo has none.
 3. As the hand-off auditor only: repeat each flow rule in the pieces of the same container that must follow it, in the words of that piece's step.
 
 ## Hard limits

@@ -1,3 +1,4 @@
+import { flowDataPath } from "./flow-data.js";
 import { hashBuild, sha256Hex } from "./hash.js";
 import type { BuildFile } from "./lower.js";
 
@@ -42,7 +43,7 @@ const byPath = (a: VerifyProblem, b: VerifyProblem) =>
   a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
 
 const pluginFolder = "plugin";
-export const workspaceRootFiles = [manifestPath];
+export const workspaceRootFiles = [manifestPath, flowDataPath];
 const containerRootFiles = ["CLAUDE.md", "settings.json"];
 
 type Listing = { paths: string[]; read(path: string): Promise<string> };

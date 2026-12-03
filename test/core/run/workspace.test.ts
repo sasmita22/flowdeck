@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   repoFolder,
+  runsFolder,
   sessionFolder,
+  sessionFolderFor,
   sessionWorktree,
   workspaceFolder,
 } from "../../../src/core/run/workspace.js";
@@ -28,17 +30,17 @@ describe("container folders", () => {
     expect(sessionFolder(dir, "android")).toBe("/fd/builds/fix-login/sessions/android");
   });
 
-  it("puts a session's worktree in its folder under the repo's folder", () => {
-    expect(sessionWorktree(dir, "android", "/work/carousell-android/")).toBe(
-      "/fd/builds/fix-login/sessions/android/carousell-android",
+  it("puts a session's worktree at the build's root under its slug", () => {
+    expect(sessionWorktree("/h/workspaces/b1", "android")).toBe("/h/workspaces/b1/android");
+  });
+
+  it("finds a session's folder from the workspace folder and its worktree", () => {
+    expect(sessionFolderFor(workspaceFolder("/h/workspaces/b1"), "/h/workspaces/b1/android")).toBe(
+      "/h/workspaces/b1/sessions/android",
     );
   });
 
-  it("gives repos with the same folder name in different sessions different worktrees", () => {
-    const first = sessionWorktree(dir, "app", "/work/a/app");
-    const second = sessionWorktree(dir, "app-2", "/work/b/app");
-
-    expect(first).toBe("/fd/builds/fix-login/sessions/app/app");
-    expect(second).toBe("/fd/builds/fix-login/sessions/app-2/app");
+  it("puts the runs folder at the build's root", () => {
+    expect(runsFolder("/h/workspaces/b1")).toBe("/h/workspaces/b1/runs");
   });
 });

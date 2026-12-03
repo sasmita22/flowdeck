@@ -190,6 +190,7 @@ export type EngineHandlerOptions = {
   prepareHooks: () => PreparedHooks;
   buildAgents: BuildAgents;
   kit: () => Promise<{ dir: string; version: string }>;
+  runLogScript: string;
   isFolder: (path: string) => boolean;
   fs: FileSystem;
   connectors: ConnectorSource;
@@ -667,6 +668,7 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
     settingsPath: join(buildSessionFolder(sessionName), "settings.json"),
     guardCommand: [hooks.nodePath, hooks.guardScriptPath].map(shellQuote).join(" "),
     hookCommand: hookCommand(hooks),
+    runLogScript: options.runLogScript,
   });
 
   const finishBuild = (

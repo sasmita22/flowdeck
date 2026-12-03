@@ -166,6 +166,7 @@ const manifestText = (input: Flow, hash: string): string => {
     base: "main",
     branch: "flowdeck/report",
     branchCreated: true,
+    runLogScript: "flowdeck-run-log",
     workspace: "/fd/workspaces/report",
   });
   const manifest = files.find((file) => file.path === "manifest.json");
@@ -1992,7 +1993,7 @@ describe("createEngineHandler", async () => {
       };
 
       it("unregisters the Flowdeck worktrees it deletes and their flowdeck branches, leaving the user's worktree and branch alone", async () => {
-        await addOn("flowdeck/b1", sessionWorktree(workspaceDir(realHome, "b1"), "s", repo));
+        await addOn("flowdeck/b1", sessionWorktree(workspaceDir(realHome, "b1"), "s"));
         await addOn("flowdeck/b2", join(realHome, "workspaces", "b2", basename(repo)));
         await addOn("flowdeck/abcd1234", join(realHome, "worktrees", "abcd1234"));
         await addOn("user/wt", join(outside, "wt"));
@@ -2009,7 +2010,7 @@ describe("createEngineHandler", async () => {
       });
 
       it("keeps a flowdeck branch that holds commits found nowhere else", async () => {
-        const path = sessionWorktree(workspaceDir(realHome, "b1"), "s", repo);
+        const path = sessionWorktree(workspaceDir(realHome, "b1"), "s");
         await addOn("flowdeck/b1", path);
         await writeFile(join(path, "made.txt"), "made\n");
         await gitIn(path, "add", "made.txt");
@@ -2023,11 +2024,7 @@ describe("createEngineHandler", async () => {
 
       it("keeps a branch not named flowdeck/ that a Flowdeck worktree held", async () => {
         await gitIn(repo, "branch", "test/syncer-build");
-        await addOn(
-          "test/syncer-build",
-          sessionWorktree(workspaceDir(realHome, "b1"), "s", repo),
-          false,
-        );
+        await addOn("test/syncer-build", sessionWorktree(workspaceDir(realHome, "b1"), "s"), false);
 
         await startedAtRealHome();
 
@@ -2038,7 +2035,7 @@ describe("createEngineHandler", async () => {
       it("unregisters the Flowdeck worktrees when the home is reached through a symlink", async () => {
         const linkedHome = join(outside, "home");
         await symlink(realHome, linkedHome);
-        await addOn("flowdeck/b1", sessionWorktree(workspaceDir(realHome, "b1"), "s", repo));
+        await addOn("flowdeck/b1", sessionWorktree(workspaceDir(realHome, "b1"), "s"));
         await addOn("flowdeck/abcd1234", join(realHome, "worktrees", "abcd1234"));
 
         await startedAtRealHome(linkedHome);
@@ -2369,8 +2366,7 @@ describe("createEngineHandler", async () => {
       return built.dir;
     };
 
-    const worktreeOf = (buildId: string, from = repo.path) =>
-      sessionWorktree(buildDirOf(buildId), "main", from);
+    const worktreeOf = (buildId: string) => sessionWorktree(buildDirOf(buildId), "main");
 
     const snapshotsOf = (runId: string) =>
       pushes.flatMap((push) =>
@@ -2823,7 +2819,7 @@ describe("createEngineHandler", async () => {
           return outcome;
         };
 
-      const sourceWorktreeOf = (buildId: string) => worktreeOf(buildId, source.path);
+      const sourceWorktreeOf = (buildId: string) => worktreeOf(buildId);
 
       const flowdeckBranches = async () =>
         (await branches(source.path)).split("\n").filter((name) => name.startsWith("flowdeck/"));
@@ -3135,7 +3131,7 @@ describe("createEngineHandler", async () => {
             base: "main",
             branch: `flowdeck/fix-login-${id.slice(0, 8)}`,
             create: true,
-            path: sessionWorktree(dir, "main", repo.path),
+            path: sessionWorktree(dir, "main"),
           },
         ]);
 
@@ -3213,6 +3209,23 @@ describe("createEngineHandler", async () => {
           branch: branch.name,
           branchCreated: created,
         });
+      });
+
+      it("ships the configured run-log script in the workspace plugin", async () => {
+        flows.save(twoAgents());
+
+        const answered = await handler.handle({
+          id: 1,
+          type: "build-version",
+          payload: { flowId: "flow-1", version: 1, name: "fix-login", base: "main", values: {} },
+        });
+
+        const built = await builtFrom((answered as { value: BuildAnswer }).value);
+        if (built.kind !== "built") throw new Error(`did not build: ${JSON.stringify(built)}`);
+        const script = await new NodeFileSystem()
+          .readFile(`${buildDirOf(built.id)}/workspace/plugin/hooks/flowdeck-run-log.cjs`)
+          .catch(() => null);
+        expect(script).toBe("flowdeck-run-log");
       });
 
       it("builds one version twice under two names as two builds", async () => {
@@ -5213,7 +5226,7 @@ describe("createEngineHandler", async () => {
             ok: true,
             value: { dirtyWorktree: false, unpushedBranch: false },
           });
-          await writeFile(join(worktreeOf(buildId, source.path), "work.txt"), "kept\n");
+          await writeFile(join(worktreeOf(buildId), "work.txt"), "kept\n");
           expect(await preview()).toMatchObject({
             ok: true,
             value: { dirtyWorktree: true, unpushedBranch: false },
@@ -5342,7 +5355,7 @@ describe("createEngineHandler", async () => {
           handler = handlerWith({ worktree: new GitWorktree(), gitState: gitAt(source.path) });
           flows.save(inFolder(twoAgents(), { repo: source.path, base: "main" }));
           const buildId = await builtId();
-          const worktree = worktreeOf(buildId, source.path);
+          const worktree = worktreeOf(buildId);
           await writeFile(join(worktree, "work.txt"), "kept\n");
 
           expect(await deleteBuild(buildId)).toEqual({ ok: true });
@@ -5365,7 +5378,7 @@ describe("createEngineHandler", async () => {
 
       const containerWorktrees = (buildId: string) => {
         const dir = buildDirOf(buildId);
-        return [sessionWorktree(dir, "android", repo.path), sessionWorktree(dir, "ios", repo.path)];
+        return [sessionWorktree(dir, "android"), sessionWorktree(dir, "ios")];
       };
 
       const answer = async (type: string, payload: unknown) => {

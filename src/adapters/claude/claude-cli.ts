@@ -48,6 +48,7 @@ export type ClaudeStartOptions = {
   pluginDirs?: readonly string[];
   mcpConfigPath?: string;
   addDir?: readonly string[];
+  rulesFile?: string;
   env?: Record<string, string>;
 };
 
@@ -123,13 +124,13 @@ export class ClaudeCli {
     name: string,
     cwd: string,
     session: ClaudeSession,
-    { settingsPath, pluginDirs, mcpConfigPath, addDir, env }: ClaudeStartOptions = {},
+    { settingsPath, pluginDirs, mcpConfigPath, addDir, rulesFile, env }: ClaudeStartOptions = {},
   ): Promise<void> {
     this.ready.delete(name);
     await this.sessions.start(
       name,
       cwd,
-      claudeCommand(session, settingsPath, pluginDirs, mcpConfigPath, addDir),
+      claudeCommand(session, settingsPath, pluginDirs, mcpConfigPath, addDir, rulesFile),
       env,
     );
   }

@@ -1,4 +1,4 @@
-import type { NewBuild } from "../run/store.js";
+import type { BuildSource, NewBuild } from "../run/store.js";
 import { sha256Hex } from "./hash.js";
 import type { Manifest } from "./lower.js";
 
@@ -16,6 +16,7 @@ export function buildRecord(
   dir: string,
   manifestContent: string,
   { id, name, repo, base, branch, branchCreated, values }: BuildIdentity,
+  source?: BuildSource,
 ): NewBuild {
   const manifest = JSON.parse(manifestContent) as Manifest & { hash: string };
   return {
@@ -29,7 +30,7 @@ export function buildRecord(
     values,
     dir,
     manifest: manifestContent,
-    ...(manifest.source === undefined ? {} : { source: manifest.source }),
+    ...(source === undefined ? {} : { source }),
     files: [
       ...Object.entries(manifest.files).map(([path, sha256]) => ({ path, sha256 })),
       { path: manifestPath, sha256: sha256Hex(manifestContent) },

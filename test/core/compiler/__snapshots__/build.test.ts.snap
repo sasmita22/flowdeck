@@ -13,6 +13,87 @@ exports[`build > writes the same bytes as the recorded build 1`] = `
   "version": 1
 }
 ",
+  "flow.json": "{
+  "containers": [
+    {
+      "kind": "workspace",
+      "next": [
+        "stop"
+      ],
+      "slug": "workspace",
+      "worktree": null
+    },
+    {
+      "kind": "session",
+      "next": [],
+      "slug": "main",
+      "worktree": "main"
+    }
+  ],
+  "loops": [],
+  "start": [
+    "workspace"
+  ],
+  "steps": [
+    {
+      "container": "workspace",
+      "label": "workspace-1-start",
+      "next": [
+        "workspace-1-stop"
+      ],
+      "node": "workspace-1-start",
+      "parent": null,
+      "type": "trigger"
+    },
+    {
+      "container": "workspace",
+      "label": "workspace-1-stop",
+      "next": [],
+      "node": "workspace-1-stop",
+      "parent": null,
+      "type": "output"
+    },
+    {
+      "container": "main",
+      "label": "start",
+      "next": [
+        "p"
+      ],
+      "node": "start",
+      "parent": null,
+      "type": "trigger"
+    },
+    {
+      "container": "main",
+      "label": "p",
+      "next": [
+        "a"
+      ],
+      "node": "p",
+      "parent": null,
+      "type": "agent"
+    },
+    {
+      "container": "main",
+      "label": "a",
+      "next": [
+        "stop"
+      ],
+      "node": "a",
+      "parent": null,
+      "type": "agent"
+    },
+    {
+      "container": "main",
+      "label": "stop",
+      "next": [],
+      "node": "stop",
+      "parent": null,
+      "type": "output"
+    }
+  ]
+}
+",
   "manifest.json": "{
   "containers": [
     {
@@ -137,28 +218,31 @@ exports[`build > writes the same bytes as the recorded build 1`] = `
           }
         }
       ],
-      "worktree": "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/sessions/main/repo"
+      "worktree": "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/main"
     }
   ],
   "files": {
-    "sessions/main/CLAUDE.md": "50dfad688b8c520cc8da1536705e4a38dda3eb0191c29761d130778dfb0be06a",
+    "flow.json": "0fa4cb45982fb0d2849ccbd5a6343a3ecf5b6fdf3dd28622e05054af9e39e753",
+    "sessions/main/CLAUDE.md": "d4be7e967a9bb08e54fb76c16eeadbf506e9a720f2d95c506c6b2174b56efa7f",
     "sessions/main/plugin/.claude-plugin/plugin.json": "889a5055dba69a8ba5e084f8f72077de21b44af9adee44d90d0e68ecb918dc9c",
-    "sessions/main/plugin/agents/a.md": "065945daca573dcffa685b190cb285581e3892cd493eba94e110b5d6ed8be80c",
-    "sessions/main/plugin/agents/p.md": "8be2e1fcd779c3d85a9162fe145604bbd7e6e9b4702c218ebcfb4541b4e324ab",
-    "sessions/main/plugin/hooks/hooks.json": "0b6668db51a29aed2069452af8a4c3ad439201d1eceaa71745f77769f33e3d76",
+    "sessions/main/plugin/agents/a.md": "566e48d39bd34b3b44a0fb4eb19fcc2d4c7f0f525c20561a22e0bfb8875e2efe",
+    "sessions/main/plugin/agents/p.md": "7daf3fdfc83a7d650f00284eea8be2c983ecf013fe089c653a824ccf1e2e66af",
+    "sessions/main/plugin/hooks/flowdeck-run-log.cjs": "050850cee278af199e84017c4a2e5f726be5aeb73a8a70d9c244dd0f2f1fa6d6",
+    "sessions/main/plugin/hooks/hooks.json": "d4d13b967e38b72272998ee104502c769196bcfacaf13f9d2decd1d90f778422",
     "sessions/main/plugin/hooks/no-force-push.sh": "eb7a0c70479abf06c8ff5ea6966ed3fb3e465a9799d4fcd6dc13b2a34ee44625",
     "sessions/main/plugin/hooks/rules-after-compact.sh": "be6ec85c23c48ecbc8219e52c0fc49b9fbece67d29767c92c2c961e80f6444e1",
-    "sessions/main/plugin/skills/run/SKILL.md": "41ce112008a1c5fbff4723662a5d3b8593e2db497a00facbad36d98f3d2b020a",
+    "sessions/main/plugin/skills/run/SKILL.md": "f37f72ac67e38137aa09e3f66f56d25b19deb84178d8e49a56faf3ae46080383",
     "sessions/main/settings.json": "f02589aad666d56d676f6c45832f3a56efcad63a5a8c18f86dd79e36acc21d61",
-    "workspace/CLAUDE.md": "68e840b2b76a16f88708f5adc5bdc3a6acd8873352c267d81f264ceb76905eeb",
+    "workspace/CLAUDE.md": "add68ecf6dc7dc24980dfa13ebc473c27d55b03300b117789284896c3a9bb29a",
     "workspace/plugin/.claude-plugin/plugin.json": "8e0ed1032a519a50555f09a3c50972864cfe372b93977cffffb9b142c2e5baa9",
-    "workspace/plugin/hooks/hooks.json": "0b6668db51a29aed2069452af8a4c3ad439201d1eceaa71745f77769f33e3d76",
+    "workspace/plugin/hooks/flowdeck-run-log.cjs": "050850cee278af199e84017c4a2e5f726be5aeb73a8a70d9c244dd0f2f1fa6d6",
+    "workspace/plugin/hooks/hooks.json": "3afbaa45262b34bb4f28cbd3e3d62bc98df834b30a6090ef65a4d6b902687c57",
     "workspace/plugin/hooks/no-force-push.sh": "eb7a0c70479abf06c8ff5ea6966ed3fb3e465a9799d4fcd6dc13b2a34ee44625",
     "workspace/plugin/hooks/rules-after-compact.sh": "be6ec85c23c48ecbc8219e52c0fc49b9fbece67d29767c92c2c961e80f6444e1",
-    "workspace/plugin/skills/run/SKILL.md": "a3b9c11e20634d8c334689ddf02d39ed7c442864b476f3ae75dc84c8293eee9e",
+    "workspace/plugin/skills/run/SKILL.md": "33f10aa84279f507dc6fddf352bb083e12bebfd2951548515cef2e6506c6dc61",
     "workspace/settings.json": "1ecefb7457ec56704f34c6e34f0bca16b14e7d2e94b4b47326595d50743d77fd"
   },
-  "hash": "e34289f679e53e86392ce9257955b942c7ed69f08ba56b1eb6056d926078c41a",
+  "hash": "545327a12655fd4c2de41fad8d9ff32c9fd8b4a2e6a6047dbd699c015181ff29",
   "layout": "workspace",
   "outputs": [
     {
@@ -182,10 +266,9 @@ exports[`build > writes the same bytes as the recorded build 1`] = `
 ",
   "sessions/main/CLAUDE.md": "# Build fix-login-main
 
-- Blueprint: Bugfix, version 3
-- Repository folder: repo, in this session's own folder; run sessions start inside it
-- Plugin folder: plugin/ in this session's own folder; run sessions reach it as \${CLAUDE_PLUGIN_ROOT}
-- Hand-off files are read and written by bare name (\`<file>\`, not \`repo/<file>\`) in the run's working folder. A run starts there; in this session's own folder that folder is \`repo/\`.
+- Repository: repo, checked out in the folder this session starts in.
+- Plugin folder: ../sessions/main/plugin/ from the folder this session starts in; run sessions reach it as \${CLAUDE_PLUGIN_ROOT}
+- Hand-off files are read and written in \`../runs/<ticket>/handoff/\`, where \`<ticket>\` is the text of \`../runs/active\`; when \`../runs/active\` is missing, they go in \`../runs/app-handoff/\`. These paths are relative to the folder this session starts in, its worktree.
 - Target repo (read only while building): /work/repo
 - Branch: flowdeck/fix-login (new from main)
 - Workspace folder (read only): /fd-home/workspaces/b1111111-0000-4000-8000-000000000001/workspace; never edit or write files in it
@@ -224,7 +307,7 @@ Implement the plan. Read the plan file first, then change only the files it name
 
 ## Inputs
 
-Hand-off files are read and written by bare name (\`<file>\`, not \`repo/<file>\`) in the run's working folder. A run starts there; in this session's own folder that folder is \`repo/\`.
+Hand-off files are read and written in \`../runs/<ticket>/handoff/\`, where \`<ticket>\` is the text of \`../runs/active\`; when \`../runs/active\` is missing, they go in \`../runs/app-handoff/\`. These paths are relative to the folder this session starts in, its worktree.
 
 ## Steps
 
@@ -249,7 +332,7 @@ Do the work. Implement the plan. Read the plan file first, then change only the 
 
 ## Inputs
 
-Hand-off files are read and written by bare name (\`<file>\`, not \`repo/<file>\`) in the run's working folder. A run starts there; in this session's own folder that folder is \`repo/\`.
+Hand-off files are read and written in \`../runs/<ticket>/handoff/\`, where \`<ticket>\` is the text of \`../runs/active\`; when \`../runs/active\` is missing, they go in \`../runs/app-handoff/\`. These paths are relative to the folder this session starts in, its worktree.
 
 ## Steps
 
@@ -261,6 +344,7 @@ Do the work. Implement the plan. Read the plan file first, then change only the 
 
 Stop once the output is written.
 ",
+  "sessions/main/plugin/hooks/flowdeck-run-log.cjs": "flowdeck-run-log",
   "sessions/main/plugin/hooks/hooks.json": "{
   "hooks": {
     "PermissionRequest": [
@@ -269,6 +353,14 @@ Stop once the output is written.
           {
             "command": "[ -z \\"$FLOWDECK_HOOK_NODE\\" ] || [ -z \\"$FLOWDECK_HOOK_SCRIPT\\" ] || \\"$FLOWDECK_HOOK_NODE\\" \\"$FLOWDECK_HOOK_SCRIPT\\" --permission-deadline-ms=86340000",
             "timeout": 86400,
+            "type": "command"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
             "type": "command"
           }
         ]
@@ -282,6 +374,14 @@ Stop once the output is written.
             "type": "command"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "type": "command"
+          }
+        ]
       }
     ],
     "PostToolUseFailure": [
@@ -289,6 +389,14 @@ Stop once the output is written.
         "hooks": [
           {
             "command": "[ -z \\"$FLOWDECK_HOOK_NODE\\" ] || [ -z \\"$FLOWDECK_HOOK_SCRIPT\\" ] || \\"$FLOWDECK_HOOK_NODE\\" \\"$FLOWDECK_HOOK_SCRIPT\\"",
+            "type": "command"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
             "type": "command"
           }
         ]
@@ -311,6 +419,14 @@ Stop once the output is written.
           }
         ],
         "matcher": "Bash"
+      },
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "type": "command"
+          }
+        ]
       }
     ],
     "SessionStart": [
@@ -322,6 +438,14 @@ Stop once the output is written.
           }
         ],
         "matcher": "compact"
+      },
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "type": "command"
+          }
+        ]
       }
     ],
     "Stop": [
@@ -329,6 +453,14 @@ Stop once the output is written.
         "hooks": [
           {
             "command": "[ -z \\"$FLOWDECK_HOOK_NODE\\" ] || [ -z \\"$FLOWDECK_HOOK_SCRIPT\\" ] || \\"$FLOWDECK_HOOK_NODE\\" \\"$FLOWDECK_HOOK_SCRIPT\\"",
+            "type": "command"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
             "type": "command"
           }
         ]
@@ -342,6 +474,14 @@ Stop once the output is written.
             "type": "command"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "type": "command"
+          }
+        ]
       }
     ],
     "SubagentStop": [
@@ -349,6 +489,14 @@ Stop once the output is written.
         "hooks": [
           {
             "command": "[ -z \\"$FLOWDECK_HOOK_NODE\\" ] || [ -z \\"$FLOWDECK_HOOK_SCRIPT\\" ] || \\"$FLOWDECK_HOOK_NODE\\" \\"$FLOWDECK_HOOK_SCRIPT\\"",
+            "type": "command"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
             "type": "command"
           }
         ]
@@ -391,7 +539,7 @@ Run these steps in order. Agent and Fork steps only hand off: each goes to its a
 
 The run's choices, if any, are the \`Run choices:\` text after \`/fix-login-main:run\`, for example \`Run choices: auto mode, go=yes\`. With none, ask at every Always Gate and use the build summary in CLAUDE.md.
 
-Hand-off files are read and written by bare name (\`<file>\`, not \`repo/<file>\`) in the run's working folder. A run starts there; in this session's own folder that folder is \`repo/\`.
+Hand-off files are read and written in \`../runs/<ticket>/handoff/\`, where \`<ticket>\` is the text of \`../runs/active\`; when \`../runs/active\` is missing, they go in \`../runs/app-handoff/\`. These paths are relative to the folder this session starts in, its worktree.
 
 1. NODE start (start): the run starts here. Then go on to NODE p.
 2. NODE p (p): dispatch \`fix-login-main:p\` with the prompt "NODE p\\nGo", and wait for it to return. Then go on to NODE a.
@@ -414,7 +562,6 @@ Hand-off files are read and written by bare name (\`<file>\`, not \`repo/<file>\
 ",
   "workspace/CLAUDE.md": "# Build fix-login-workspace
 
-- Blueprint: Bugfix, version 3
 - This is the workspace session's folder; session containers read it but never write it
 - Plugin folder: plugin/ in this folder; run sessions reach it as \${CLAUDE_PLUGIN_ROOT}
 - Only this session talks to the user: raise every issue the sessions send here, coordinate the user and all sessions, and send each decision back to the session with SendMessage, addressed to the name in its tmux variable below
@@ -430,12 +577,12 @@ Hand-off files are read and written by bare name (\`<file>\`, not \`repo/<file>\
 - Name: main
 - Repository: /work/repo
 - Branch: flowdeck/fix-login
-- Worktree: /fd-home/workspaces/b1111111-0000-4000-8000-000000000001/sessions/main/repo
+- Worktree: /fd-home/workspaces/b1111111-0000-4000-8000-000000000001/main
 - Model: sonnet
 - Variables: FD_SESSION_MAIN_TMUX holds its tmux name, FD_SESSION_MAIN_ID its Claude session id
 
 \`\`\`sh
-tmux -L "$FD_SESSION_MAIN_TMUX" new-session -d -s "$FD_SESSION_MAIN_TMUX" -c '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/sessions/main/repo' -e FLOWDECK_SOCK="$FLOWDECK_SOCK" -e FLOWDECK_HOOK_NODE="$FLOWDECK_HOOK_NODE" -e FLOWDECK_HOOK_SCRIPT="$FLOWDECK_HOOK_SCRIPT" -e FD_WORKSPACE_TMUX="$FD_WORKSPACE_TMUX" -e CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_SESSION -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_EXECPATH -u CLAUDE_CODE_MESSAGING_SOCKET -u CLAUDE_CODE_MESSAGING_TOKEN -u CLAUDE_CODE_SESSION_ATTENDED -u CLAUDE_PID -u CLAUDE_EFFORT claude --session-id "$FD_SESSION_MAIN_ID" --name "$FD_SESSION_MAIN_TMUX" --model 'sonnet' --settings '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/sessions/main/settings.json' --plugin-dir '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/sessions/main/plugin' --add-dir '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/workspace' '/fix-login-main:run'"\${FD_RUN_CHOICES:+ $FD_RUN_CHOICES}"
+tmux -L "$FD_SESSION_MAIN_TMUX" new-session -d -s "$FD_SESSION_MAIN_TMUX" -c '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/main' -e FLOWDECK_SOCK="$FLOWDECK_SOCK" -e FLOWDECK_HOOK_NODE="$FLOWDECK_HOOK_NODE" -e FLOWDECK_HOOK_SCRIPT="$FLOWDECK_HOOK_SCRIPT" -e FD_WORKSPACE_TMUX="$FD_WORKSPACE_TMUX" -e CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_SESSION -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_EXECPATH -u CLAUDE_CODE_MESSAGING_SOCKET -u CLAUDE_CODE_MESSAGING_TOKEN -u CLAUDE_CODE_SESSION_ATTENDED -u CLAUDE_PID -u CLAUDE_EFFORT claude --session-id "$FD_SESSION_MAIN_ID" --name "$FD_SESSION_MAIN_TMUX" --model 'sonnet' --settings '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/sessions/main/settings.json' --plugin-dir '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/sessions/main/plugin' --add-dir '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/workspace' --add-dir '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/runs' --append-system-prompt "$(cat '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/sessions/main/CLAUDE.md')" '/fix-login-main:run'"\${FD_RUN_CHOICES:+ $FD_RUN_CHOICES}"
 \`\`\`
 
 ## Session states
@@ -460,6 +607,7 @@ tmux -L "$FD_SESSION_MAIN_TMUX" new-session -d -s "$FD_SESSION_MAIN_TMUX" -c '/f
   "name": "fix-login-workspace"
 }
 ",
+  "workspace/plugin/hooks/flowdeck-run-log.cjs": "flowdeck-run-log",
   "workspace/plugin/hooks/hooks.json": "{
   "hooks": {
     "PermissionRequest": [
@@ -468,6 +616,14 @@ tmux -L "$FD_SESSION_MAIN_TMUX" new-session -d -s "$FD_SESSION_MAIN_TMUX" -c '/f
           {
             "command": "[ -z \\"$FLOWDECK_HOOK_NODE\\" ] || [ -z \\"$FLOWDECK_HOOK_SCRIPT\\" ] || \\"$FLOWDECK_HOOK_NODE\\" \\"$FLOWDECK_HOOK_SCRIPT\\" --permission-deadline-ms=86340000",
             "timeout": 86400,
+            "type": "command"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../..\\"",
             "type": "command"
           }
         ]
@@ -481,6 +637,14 @@ tmux -L "$FD_SESSION_MAIN_TMUX" new-session -d -s "$FD_SESSION_MAIN_TMUX" -c '/f
             "type": "command"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../..\\"",
+            "type": "command"
+          }
+        ]
       }
     ],
     "PostToolUseFailure": [
@@ -488,6 +652,14 @@ tmux -L "$FD_SESSION_MAIN_TMUX" new-session -d -s "$FD_SESSION_MAIN_TMUX" -c '/f
         "hooks": [
           {
             "command": "[ -z \\"$FLOWDECK_HOOK_NODE\\" ] || [ -z \\"$FLOWDECK_HOOK_SCRIPT\\" ] || \\"$FLOWDECK_HOOK_NODE\\" \\"$FLOWDECK_HOOK_SCRIPT\\"",
+            "type": "command"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../..\\"",
             "type": "command"
           }
         ]
@@ -510,6 +682,14 @@ tmux -L "$FD_SESSION_MAIN_TMUX" new-session -d -s "$FD_SESSION_MAIN_TMUX" -c '/f
           }
         ],
         "matcher": "Bash"
+      },
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../..\\"",
+            "type": "command"
+          }
+        ]
       }
     ],
     "SessionStart": [
@@ -521,6 +701,14 @@ tmux -L "$FD_SESSION_MAIN_TMUX" new-session -d -s "$FD_SESSION_MAIN_TMUX" -c '/f
           }
         ],
         "matcher": "compact"
+      },
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../..\\"",
+            "type": "command"
+          }
+        ]
       }
     ],
     "Stop": [
@@ -528,6 +716,14 @@ tmux -L "$FD_SESSION_MAIN_TMUX" new-session -d -s "$FD_SESSION_MAIN_TMUX" -c '/f
         "hooks": [
           {
             "command": "[ -z \\"$FLOWDECK_HOOK_NODE\\" ] || [ -z \\"$FLOWDECK_HOOK_SCRIPT\\" ] || \\"$FLOWDECK_HOOK_NODE\\" \\"$FLOWDECK_HOOK_SCRIPT\\"",
+            "type": "command"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../..\\"",
             "type": "command"
           }
         ]
@@ -541,6 +737,14 @@ tmux -L "$FD_SESSION_MAIN_TMUX" new-session -d -s "$FD_SESSION_MAIN_TMUX" -c '/f
             "type": "command"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../..\\"",
+            "type": "command"
+          }
+        ]
       }
     ],
     "SubagentStop": [
@@ -548,6 +752,14 @@ tmux -L "$FD_SESSION_MAIN_TMUX" new-session -d -s "$FD_SESSION_MAIN_TMUX" -c '/f
         "hooks": [
           {
             "command": "[ -z \\"$FLOWDECK_HOOK_NODE\\" ] || [ -z \\"$FLOWDECK_HOOK_SCRIPT\\" ] || \\"$FLOWDECK_HOOK_NODE\\" \\"$FLOWDECK_HOOK_SCRIPT\\"",
+            "type": "command"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../..\\"",
             "type": "command"
           }
         ]
@@ -590,7 +802,7 @@ Run these steps in order. Agent and Fork steps only hand off: each goes to its a
 
 The run's choices, if any, are the \`Run choices:\` text after \`/fix-login-workspace:run\`, for example \`Run choices: auto mode, go=yes\`. With none, ask at every Always Gate and use the build summary in CLAUDE.md.
 
-Hand-off files are read and written by bare name (\`<file>\`, not \`workspace/<file>\`) in the run's working folder. A run starts there; for the workspace session that folder is \`workspace/\`.
+Hand-off files are read and written in \`../runs/<ticket>/handoff/\`, where \`<ticket>\` is the text of \`../runs/active\`; when \`../runs/active\` is missing, they go in \`../runs/app-handoff/\`. These paths are relative to the folder this session starts in, the workspace folder.
 
 1. NODE workspace-1-start (workspace-1-start): the run starts here. Then go on to NODE workspace-1-stop.
 2. NODE workspace-1-stop (workspace-1-stop): the run ends here; its result is \`result\` (text), handed back to the user, not a file any step writes.

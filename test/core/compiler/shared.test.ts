@@ -48,6 +48,7 @@ const deps: LayDownDeps = {
     base: "main",
     branch: "flowdeck/alpha",
     branchCreated: true,
+    runLogScript: "flowdeck-run-log",
     values: {},
   },
 };

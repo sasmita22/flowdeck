@@ -32,6 +32,10 @@ export class NodeFileSystem implements FileSystem {
     await writeFile(path, content, "utf8");
   }
 
+  async mkdir(path: string): Promise<void> {
+    await mkdir(path, { recursive: true });
+  }
+
   async writePrivateFile(path: string, content: string): Promise<void> {
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, content, { encoding: "utf8", mode: 0o600 });

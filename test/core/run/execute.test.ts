@@ -141,6 +141,7 @@ describe("the core run path", () => {
         base: "main",
         branch: "flowdeck/fix-login",
         branchCreated: true,
+        runLogScript: "flowdeck-run-log",
         values: {},
       },
     });
@@ -195,10 +196,10 @@ describe("the core run path", () => {
       expect(workspaceOf(build).prefix).toBe("fix-login-workspace");
     });
 
-    it("gives a one-session build the worktree in its session's folder", async () => {
+    it("gives a one-session build the worktree at the build's root under its slug", async () => {
       const [main] = sessionContainersOf(await loaded());
 
-      expect(main?.worktree).toBe(join(dir, "sessions", "main", "repo"));
+      expect(main?.worktree).toBe(join(dir, "main"));
     });
 
     it("keeps each node's piece and the kit version a build was made with", async () => {
@@ -207,6 +208,7 @@ describe("the core run path", () => {
         base: "main",
         branch: "flowdeck/fix-login",
         branchCreated: true,
+        runLogScript: "flowdeck-run-log",
         workspace: dir,
       }).map((file) => {
         if (file.path !== "manifest.json") return file;
@@ -305,6 +307,7 @@ describe("the core run path", () => {
         base: "main",
         branch: "flowdeck/fix-login",
         branchCreated: true,
+        runLogScript: "flowdeck-run-log",
         workspace: dir,
       });
       const hash = hashBuild(files.filter((file) => file.path !== reportPath));
@@ -455,6 +458,7 @@ describe("the core run path", () => {
           base: "main",
           branch: "flowdeck/two-sessions",
           branchCreated: true,
+          runLogScript: "flowdeck-run-log",
           values: {},
         },
       });
@@ -1220,6 +1224,7 @@ describe("AT-19: a build that named no pieces", () => {
       base: "main",
       branch: "flowdeck/fix-login",
       branchCreated: true,
+      runLogScript: "flowdeck-run-log",
       values: {},
     };
     const laid = await layDown(inWorkspace([agent("p1"), agent("a1"), agent("p2")]), {

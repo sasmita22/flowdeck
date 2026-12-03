@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { layDown, type LayDownDeps } from "../../../src/core/compiler/build.js";
 import { canonicalJson } from "../../../src/core/compiler/canonical-json.js";
-import type { BuildFile } from "../../../src/core/compiler/lower.js";
+import { flowData, flowDataSchema } from "../../../src/core/compiler/flow-data.js";
+import type { BuildFile, Manifest } from "../../../src/core/compiler/lower.js";
 import { orchestratorPath } from "../../../src/core/compiler/orchestrator.js";
 import { pieceNames } from "../../../src/core/compiler/pieces.js";
 import { scopeLine } from "../../../src/core/compiler/scope-line.js";
@@ -48,8 +49,8 @@ const depsOf = (named: Named): LayDownDeps => ({
     base: "main",
     branch: `flowdeck/${named.name}`,
     branchCreated: true,
+    runLogScript: "flowdeck-run-log",
     values: {},
-    blueprint: { name: "Bugfix", version: 3 },
   },
 });
 
@@ -190,6 +191,20 @@ describe("layDown", () => {
           expect(left, `${piece} in ${file.path}`).not.toContain(piece);
         }
       }
+    });
+  });
+
+  describe("the flow as data", () => {
+    it("writes flow.json at the workspace root, the flow data of the flow and its manifest", async () => {
+      const source = withSession(sample(), { repo: alpha.repo });
+      const files = await laidDown(alpha);
+      const manifest = JSON.parse(
+        files.find((file) => file.path === "manifest.json")?.content ?? "{}",
+      ) as Manifest;
+      const written = files.find((file) => file.path === "flow.json");
+
+      expect(written?.content).toBe(canonicalJson(flowData(source, manifest)));
+      expect(() => flowDataSchema.parse(JSON.parse(written?.content ?? ""))).not.toThrow();
     });
   });
 

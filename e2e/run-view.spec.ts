@@ -130,8 +130,7 @@ const tmuxAlive = async (name: string) => {
   }
 };
 
-const workFolder = (buildId: string) =>
-  sessionWorktree(join(home, "workspaces", buildId), "main", repo.path);
+const workFolder = (buildId: string) => sessionWorktree(join(home, "workspaces", buildId), "main");
 
 const shownRun = () => {
   const runId = latestRun()?.id;

@@ -29,7 +29,7 @@ import {
 } from "../run/build-progress.js";
 import { teardownWorkspace, type TeardownDeps } from "../run/delete-build.js";
 import type { BuildSource, Store } from "../run/store.js";
-import { sessionWorktree, type RunWorktree } from "../run/workspace.js";
+import { runsFolder, sessionWorktree, type RunWorktree } from "../run/workspace.js";
 import { layDown, lockBuild, workspaceDir, type BuildDeps, type BuildResult } from "./build.js";
 import {
   buildAnswerSchema,
@@ -75,7 +75,7 @@ export type BuildRequest = {
   answers?: readonly BuildAnswer[];
 };
 
-export type BuildFlowDeps = Omit<BuildDeps, "source" | "workspace"> & {
+export type BuildFlowDeps = Omit<BuildDeps, "workspace"> & {
   fs: BuildDeps["fs"] & TeardownDeps["fs"];
   store: Pick<
     Store,
@@ -121,6 +121,7 @@ export type BuildFlowDeps = Omit<BuildDeps, "source" | "workspace"> & {
   settingsPath: string;
   guardCommand: string;
   hookCommand: string;
+  runLogScript: string;
   onEvent?: (pendingId: string, event: BuildEvent) => void;
   signal?: AbortSignal;
   flows: Pick<FlowStore, "loadLatest">;
@@ -586,7 +587,7 @@ export async function runBuild(
         base: bases[index] ?? "",
         branch,
         create: branchCreated,
-        path: sessionWorktree(dir, slug, container.repo),
+        path: sessionWorktree(dir, slug),
       };
       return { slug, worktree };
     });
@@ -624,12 +625,11 @@ export async function runBuild(
       layDown(flow, {
         home: deps.home,
         kitVersion: deps.kit.version,
-        ...(origin === undefined ? {} : { source: origin.source }),
         workspace: {
           ...identity,
           branches,
           realDir,
-          ...(origin === undefined ? {} : { blueprint: origin.blueprint }),
+          runLogScript: deps.runLogScript,
         },
       }),
     );
@@ -651,6 +651,7 @@ export async function runBuild(
       for (const file of laidDown.files) {
         await settled(deps.fs.writeFile(`${dir}/${file.path}`, file.content));
       }
+      await settled(deps.fs.mkdir(runsFolder(dir)));
       append({ type: "step", step: 2, status: "done" });
     }
     let files = laidDown.files;
@@ -878,7 +879,7 @@ export async function runBuild(
         const { hash, manifest: locked } = await settled(
           lockBuild(deps.fs, dir, lockedFiles(back, manifest)),
         );
-        const record = buildRecord(dir, locked, identity);
+        const record = buildRecord(dir, locked, identity, origin?.source);
         checkpoint();
         deps.store.recordBuild(record);
         recorded = true;

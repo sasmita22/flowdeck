@@ -11,9 +11,11 @@ export const fakeBuildDeps = (fs: FileSystem, home: string) => ({
   settingsPath: `${home}/build-sessions/settings.json`,
   guardCommand: "flowdeck-build-guard",
   hookCommand: "flowdeck-hook",
+  runLogScript: "flowdeck-run-log",
 });
 
 export const fakeEngineBuildOptions = (fs: FileSystem) => ({
   buildAgents: new FakeBuildAgents({ fs }),
   kit: async () => kit,
+  runLogScript: "flowdeck-run-log",
 });

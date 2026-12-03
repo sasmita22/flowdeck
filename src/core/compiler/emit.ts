@@ -1,5 +1,5 @@
 import type { VariableValues } from "../flow/variables.js";
-import { repoFolder, sessionWorktree, workspaceFolder } from "../run/workspace.js";
+import { repoFolder, sessionFolder, sessionWorktree, workspaceFolder } from "../run/workspace.js";
 import { handoffFolderLine } from "../flow/handoff.js";
 import { emptyReport } from "./build-report.js";
 import { canonicalJson } from "./canonical-json.js";
@@ -9,6 +9,8 @@ import {
   buildHookCommand,
   containerStartCommand,
   hookSettings,
+  runLogCommand,
+  runLogScriptPath,
   sessionEnvNames,
   type SessionEnvNames,
   sessionStatesVariable,
@@ -22,14 +24,13 @@ import { standardRules } from "./standard-rules.js";
 export type ContainerBranch = { branch: string; branchCreated: boolean };
 
 type SessionTarget = ContainerBranch & {
-  blueprint?: { name: string; version: number };
+  slug: string;
   repo: string;
   base: string;
   workspace?: string;
 };
 
 export type EmitTarget = {
-  blueprint?: { name: string; version: number };
   repo: string | null;
   base: string | null;
   branch: string | null;
@@ -37,6 +38,7 @@ export type EmitTarget = {
   branches?: Readonly<Record<string, ContainerBranch>>;
   workspace?: string;
   realDir?: string;
+  runLogScript: string;
 };
 
 const byPath = (a: BuildFile, b: BuildFile) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
@@ -45,11 +47,6 @@ const sortedValues = (values: VariableValues) =>
   Object.entries(values)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([name, value]) => `- Variable ${name}: ${String(value)}`);
-
-const blueprintLine = (target: Pick<EmitTarget, "blueprint">) =>
-  target.blueprint === undefined
-    ? []
-    : [`- Blueprint: ${target.blueprint.name}, version ${target.blueprint.version}`];
 
 const withRules = (summary: readonly string[]) => `${summary.join("\n")}\n\n${standardRules.text}`;
 
@@ -111,10 +108,9 @@ export function workspaceClaudeMd(
   return withRules([
     `# Build ${build.name}`,
     "",
-    ...blueprintLine(target),
-    `- Repository folder: ${repoFolder(target.repo)}, in this session's own folder; run sessions start inside it`,
-    "- Plugin folder: plugin/ in this session's own folder; run sessions reach it as ${CLAUDE_PLUGIN_ROOT}",
-    `- ${handoffFolderLine(repoFolder(target.repo))}`,
+    `- Repository: ${repoFolder(target.repo)}, checked out in the folder this session starts in.`,
+    `- Plugin folder: ${sessionFolder("..", target.slug)}/plugin/ from the folder this session starts in; run sessions reach it as \${CLAUDE_PLUGIN_ROOT}`,
+    `- ${handoffFolderLine("session")}`,
     `- Target repo (read only while building): ${target.repo}`,
     `- Branch: ${target.branch} (${branchMode})`,
     ...(target.workspace === undefined ? [] : readOnlyWorkspace(target.workspace)),
@@ -199,14 +195,13 @@ const sessionStatesSection = (containers: readonly ManifestContainer[]) =>
 
 const workspaceSessionClaudeMd = (
   build: { name: string; values: VariableValues },
-  target: Pick<ContainerTarget, "blueprint" | "workspace">,
+  target: Pick<ContainerTarget, "workspace">,
   containers: readonly ManifestContainer[],
   connections: Connections,
 ): string =>
   withRules([
     `# Build ${build.name}`,
     "",
-    ...blueprintLine(target),
     "- This is the workspace session's folder; session containers read it but never write it",
     "- Plugin folder: plugin/ in this folder; run sessions reach it as ${CLAUDE_PLUGIN_ROOT}",
     "- Only this session talks to the user: raise every issue the sessions send here, coordinate the user and all sessions, and send each decision back to the session with SendMessage, addressed to the name in its tmux variable below",
@@ -263,6 +258,7 @@ const containerFiles = (
         {
           ...target,
           ...branchOf(container, target),
+          slug: container.slug,
           repo: container.repo ?? "",
           base: container.base ?? target.base ?? "",
         },
@@ -276,8 +272,9 @@ const containerFiles = (
     { path: `${root}/settings.json`, content: canonicalJson(settings) },
     {
       path: `${root}/plugin/hooks/hooks.json`,
-      content: canonicalJson(hookSettings(buildHookCommand)),
+      content: canonicalJson(hookSettings(buildHookCommand, runLogCommand(container.kind))),
     },
+    { path: `${root}/${runLogScriptPath}`, content: target.runLogScript },
     {
       path: `${root}/plugin/.claude-plugin/plugin.json`,
       content: canonicalJson({ name: container.prefix }),
@@ -297,11 +294,15 @@ const withWorktree = (container: ManifestContainer, target: ContainerTarget): Ma
     ? {
         ...container,
         branch: branchOf(container, target).branch,
-        worktree: sessionWorktree(target.workspace, container.slug, container.repo),
+        worktree: sessionWorktree(target.workspace, container.slug),
       }
     : container;
 
-export function emit(lowered: ReturnType<typeof lower>, target: ContainerTarget): BuildFile[] {
+export function emit(
+  lowered: ReturnType<typeof lower>,
+  target: ContainerTarget,
+  rootFiles: readonly BuildFile[] = [],
+): BuildFile[] {
   const { values, settings } = lowered.manifest;
   const containers = lowered.manifest.containers.map((container) =>
     withWorktree(container, target),
@@ -309,6 +310,7 @@ export function emit(lowered: ReturnType<typeof lower>, target: ContainerTarget)
   const build = { values, permissionMode: settings.permissionMode };
   const files: BuildFile[] = [
     ...lowered.nodeFiles,
+    ...rootFiles,
     ...containers.flatMap((container) =>
       containerFiles(container, build, target, containers, lowered.manifest.connections ?? []),
     ),

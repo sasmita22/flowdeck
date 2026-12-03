@@ -1,4 +1,4 @@
-import { mkdirSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -120,6 +120,8 @@ kit.catch((error: unknown) => {
   console.log(`engine: kit error ${error instanceof Error ? error.message : String(error)}`);
 });
 
+const runLogScript = readFileSync(join(__dirname, "flowdeck-run-log.cjs"), "utf8");
+
 const buildAgents = new ClaudeBuildAgents({
   home,
   sessions: (socketName) => new TmuxSessionHost({ socketName }),
@@ -178,6 +180,7 @@ const createHandler = async () =>
       }),
     buildAgents,
     kit: () => kit,
+    runLogScript,
     isFolder: (path) => statSync(path, { throwIfNoEntry: false })?.isDirectory() === true,
     fs,
     connectors: new ClaudeUserConnectors({

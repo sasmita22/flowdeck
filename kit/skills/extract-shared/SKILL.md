@@ -26,7 +26,7 @@ For `KIND shared`, the piece is `plugin/skills/<name>/SKILL.md` (a skill) or `pl
 
 1. Read the `needs` items of those nodes that match the piece's name, and their agents' files.
 2. Write one procedure: imperative, numbered steps that do what every one of those items says, and nothing they do not say. What differs per agent (its files, its report) stays in that agent.
-3. Name every file the body reads or writes by a path from the repo root, the worktree the container's run works in. Never "the current directory": a model running the piece may take that for the piece's own folder.
+3. Name every file the body reads or writes by a path from the repo root, the worktree the container's run starts in: `<slug>/` in the build folder, not `sessions/<slug>/`, which holds the container's own files. A hand-off file is the one exception: name it in the run's hand-off folder, as its agents' hand-off line does. Never "the current directory": a model running the piece may take that for the piece's own folder.
 4. Keep the `## Used by` list. After the scope line, the `description` says what the procedure does and when to run it (`write-skill` covers the description).
 5. Delete the draft marker line.
 

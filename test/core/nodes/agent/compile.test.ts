@@ -3,7 +3,6 @@ import { scopeLine } from "../../../../src/core/compiler/scope-line.js";
 import { compileAgent } from "../../../../src/core/nodes/agent/compile.js";
 import { bodyOf, frontmatter, sectionOf } from "../../../fixtures/frontmatter.js";
 import { handoffFolderLine } from "../../../../src/core/flow/handoff.js";
-import { expectBareHandoffRule } from "../../../fixtures/handoff.js";
 
 const scope = { build: "fix-login", repo: "carousell-web", workspace: "/fd/workspaces/b1" };
 const piece = "review-the-diff";
@@ -114,14 +113,18 @@ describe("compileAgent", () => {
     expect(body).not.toContain("{{");
   });
 
-  it("says under Inputs that hand-off files are named bare in the run's working folder, which sits at the repo folder in this session's own folder", () => {
-    expectBareHandoffRule(sectionOf(compiled().content, /inputs/i), "carousell-web");
+  it("points a session container's agent at the run's hand-off folder, never the repository folder", () => {
+    const content = compiled(agentNode(), { scope: { ...scope, kind: "session" } }).content;
+
+    expect(content).toContain(handoffFolderLine("session"));
+    expect(content).not.toContain("`carousell-web/`");
+    expect(content).not.toContain("this session's own folder");
   });
 
   it("writes no given or written file lines: Inputs holds only the folder line, Output nothing", () => {
     const content = compiled().content;
 
-    expect(sectionOf(content, /inputs/i).trim()).toBe(handoffFolderLine("carousell-web"));
+    expect(sectionOf(content, /inputs/i).trim()).toBe(handoffFolderLine("session"));
     expect(sectionOf(content, /output/i).trim()).toBe("");
     expect(bodyOf(content)).not.toMatch(/You are given|Write:|None\./);
   });
