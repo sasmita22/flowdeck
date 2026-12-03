@@ -121,6 +121,7 @@ kit.catch((error: unknown) => {
 });
 
 const runLogScript = readFileSync(join(__dirname, "flowdeck-run-log.cjs"), "utf8");
+const workspaceRunScript = readFileSync(join(__dirname, "flowdeck-workspace-run.cjs"), "utf8");
 
 const buildAgents = new ClaudeBuildAgents({
   home,
@@ -181,6 +182,7 @@ const createHandler = async () =>
     buildAgents,
     kit: () => kit,
     runLogScript,
+    workspaceRunScript,
     isFolder: (path) => statSync(path, { throwIfNoEntry: false })?.isDirectory() === true,
     fs,
     connectors: new ClaudeUserConnectors({

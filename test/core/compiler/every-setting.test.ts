@@ -127,6 +127,7 @@ const builtFiles = () => {
     branch: "flowdeck/M-build",
     branchCreated: true,
     runLogScript: "flowdeck-run-log",
+    workspaceRunScript: "flowdeck-workspace-run",
     workspace: "/M-build-workspace",
   };
   const files = emit(

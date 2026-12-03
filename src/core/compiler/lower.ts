@@ -46,6 +46,7 @@ export type Manifest = {
   containers: ManifestContainer[];
   connections?: [string, string][];
   files: Record<string, string>;
+  editedFrom?: string[];
 };
 
 type LowerInputs = {

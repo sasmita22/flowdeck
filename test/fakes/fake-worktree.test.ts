@@ -255,6 +255,30 @@ describe("FakeWorktree", () => {
     expect(await worktree.checkoutAt(options.path)).toBeUndefined();
   });
 
+  it("switches a clean worktree to another branch, which checkoutAt then reads", async () => {
+    const worktree = new FakeWorktree();
+    const options = {
+      repo: "/r",
+      base: "main",
+      branch: "flowdeck/a",
+      path: join(root, "a"),
+      create: true,
+    };
+    await worktree.add(options);
+
+    expect(await worktree.switchBranch(options.path, "feature/b")).toBe("switched");
+    expect((await worktree.checkoutAt(options.path))?.branch).toBe("feature/b");
+  });
+
+  it("refuses to switch a dirty worktree and keeps its branch", async () => {
+    const path = join(root, "a");
+    const worktree = new FakeWorktree({ dirty: [path] });
+    await worktree.add({ repo: "/r", base: "main", branch: "flowdeck/a", path, create: true });
+
+    expect(await worktree.switchBranch(path, "feature/b")).toBe("dirty");
+    expect((await worktree.checkoutAt(path))?.branch).toBe("flowdeck/a");
+  });
+
   it("reads nothing at a folder it holds no worktree for", async () => {
     expect(await new FakeWorktree().checkoutAt(join(root, "unknown"))).toBeUndefined();
   });

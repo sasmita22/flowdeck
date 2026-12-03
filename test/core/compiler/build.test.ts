@@ -3,6 +3,11 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { NodeFileSystem } from "../../../src/adapters/node-fs/node-file-system.js";
 import {
+  layDown,
+  lockBuild,
+  lockedFiles,
+  relockBuild,
+  workspaceDir,
   type BuildDeps,
   type BuildFileSystem,
   type BuildResult,
@@ -10,6 +15,9 @@ import {
 import { guardHookFiles } from "../../../src/core/compiler/guard-hooks.js";
 import { hashBuild } from "../../../src/core/compiler/hash.js";
 import { buildHookCommand, runLogCommand } from "../../../src/core/compiler/hook-settings.js";
+import type { Manifest } from "../../../src/core/compiler/lower.js";
+import { withPluginCopies } from "../../../src/core/compiler/plugin-copies.js";
+import { verify } from "../../../src/core/compiler/verify.js";
 import { parseFlow, type Flow } from "../../../src/core/flow/schema.js";
 import { FakeFileSystem } from "../../fakes/fake-file-system.js";
 import { build } from "../../fixtures/build.js";
@@ -24,6 +32,16 @@ import {
 
 const home = "/fd-home";
 const expectedFiles = [
+  ".claude/settings.json",
+  ".claude/skills/flowdeck/.claude-plugin/plugin.json",
+  ".claude/skills/flowdeck/hooks/flowdeck-run-log.cjs",
+  ".claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs",
+  ".claude/skills/flowdeck/hooks/hooks.json",
+  ".claude/skills/flowdeck/skills/edit/SKILL.md",
+  ".claude/skills/flowdeck/skills/help/SKILL.md",
+  ".claude/skills/flowdeck/skills/run/SKILL.md",
+  ".claude/skills/flowdeck/skills/status/SKILL.md",
+  ".claude/skills/flowdeck/skills/stop/SKILL.md",
   "build-report.json",
   "flow.json",
   "manifest.json",
@@ -62,6 +80,7 @@ const workspace = (overrides: Partial<Workspace> = {}): Workspace => ({
   branchCreated: true,
   values: {},
   runLogScript: "flowdeck-run-log",
+  workspaceRunScript: "flowdeck-workspace-run",
   ...handedABlueprint,
   ...overrides,
 });
@@ -382,6 +401,16 @@ describe("build", () => {
 
     expect(await fs.list(dir)).toMatchInlineSnapshot(`
       [
+        ".claude/settings.json",
+        ".claude/skills/flowdeck/.claude-plugin/plugin.json",
+        ".claude/skills/flowdeck/hooks/flowdeck-run-log.cjs",
+        ".claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs",
+        ".claude/skills/flowdeck/hooks/hooks.json",
+        ".claude/skills/flowdeck/skills/edit/SKILL.md",
+        ".claude/skills/flowdeck/skills/help/SKILL.md",
+        ".claude/skills/flowdeck/skills/run/SKILL.md",
+        ".claude/skills/flowdeck/skills/status/SKILL.md",
+        ".claude/skills/flowdeck/skills/stop/SKILL.md",
         "build-report.json",
         "flow.json",
         "manifest.json",
@@ -413,5 +442,118 @@ describe("build", () => {
         "workspace/settings.json",
       ]
     `);
+  });
+});
+
+describe("relockBuild", () => {
+  const edited = "workspace/plugin/skills/run/SKILL.md";
+  const editedCopy = ".claude/skills/fix-login-workspace/skills/run/SKILL.md";
+  const added = "sessions/main/plugin/agents/extra.md";
+  const addedCopy = ".claude/skills/fix-login-main/agents/extra.md";
+
+  const lockedWithCopies = async (fs: FakeFileSystem) => {
+    const laid = await layDown(sample(), { home, workspace: workspace() });
+    if (!laid.ok) throw new Error("lay-down failed");
+    const manifest = JSON.parse(
+      laid.files.find((file) => file.path === "manifest.json")?.content ?? "",
+    ) as Manifest;
+    const dir = workspaceDir(home, workspace().id);
+    const { hash } = await lockBuild(
+      fs,
+      dir,
+      lockedFiles(withPluginCopies(laid.files, manifest.containers), manifest),
+    );
+    return { dir, hash };
+  };
+
+  const manifestOf = async (fs: FakeFileSystem, dir: string) =>
+    JSON.parse(await fs.readFile(`${dir}/manifest.json`)) as {
+      hash: string;
+      editedFrom?: string[];
+      files: Record<string, string>;
+      containers: Manifest["containers"];
+    };
+
+  const contents = async (fs: FakeFileSystem, dir: string) =>
+    new Map((await readBack(fs, dir)).map(({ path, content }) => [path, content]));
+
+  const mutating = new Set([
+    "writeFile",
+    "writePrivateFile",
+    "replaceFile",
+    "mkdir",
+    "remove",
+    "removeTree",
+  ]);
+
+  it("re-locks an edited build under a new hash that verifies, chaining every earlier hash in editedFrom", async () => {
+    const fs = new FakeFileSystem();
+    const { dir, hash: oldHash } = await lockedWithCopies(fs);
+    expect(await verify(dir, oldHash, { fs })).toEqual({ ok: true });
+    await fs.writeFile(`${dir}/${edited}`, "Edited from the terminal.");
+
+    const { hash: secondHash } = await relockBuild(fs, dir);
+
+    expect(secondHash).not.toBe(oldHash);
+    expect(await verify(dir, secondHash, { fs })).toEqual({ ok: true });
+    expect((await verify(dir, oldHash, { fs })).ok).toBe(false);
+    expect((await manifestOf(fs, dir)).editedFrom).toEqual([oldHash]);
+    expect((await manifestOf(fs, dir)).hash).toBe(secondHash);
+
+    await fs.writeFile(`${dir}/${edited}`, "Edited again.");
+    const { hash: thirdHash } = await relockBuild(fs, dir);
+
+    expect(await verify(dir, thirdHash, { fs })).toEqual({ ok: true });
+    expect((await manifestOf(fs, dir)).editedFrom).toEqual([oldHash, secondHash]);
+  });
+
+  it("writes only inside the build folder and changes only the manifest and the edited file's copy", async () => {
+    const fs = new FakeFileSystem();
+    const { dir } = await lockedWithCopies(fs);
+    await fs.writeFile(`${dir}/${edited}`, "Edited from the terminal.");
+    const before = await contents(fs, dir);
+    const callsBefore = fs.calls.length;
+
+    await relockBuild(fs, dir);
+
+    const writesDuring = fs.calls.slice(callsBefore).filter((call) => mutating.has(call.method));
+    expect(writesDuring.length).toBeGreaterThan(0);
+    for (const call of writesDuring) {
+      expect(call.path.startsWith(`${dir}/`), `${call.method} ${call.path}`).toBe(true);
+    }
+    const after = await contents(fs, dir);
+    const changed = [...new Set([...before.keys(), ...after.keys()])].filter(
+      (path) => before.get(path) !== after.get(path),
+    );
+    expect(changed.sort()).toEqual([editedCopy, "manifest.json"]);
+  });
+
+  it("re-makes every container plugin copy byte for byte from its source, a file the edit adds included", async () => {
+    const fs = new FakeFileSystem();
+    const { dir } = await lockedWithCopies(fs);
+    await fs.writeFile(`${dir}/${edited}`, "Edited from the terminal.");
+    await fs.writeFile(`${dir}/${added}`, "---\nname: extra\n---\nA new agent.");
+
+    await relockBuild(fs, dir);
+
+    const files = await contents(fs, dir);
+    const manifest = await manifestOf(fs, dir);
+    const sources = [...files.keys()].filter(
+      (path) =>
+        /^(workspace|sessions\/[^/]+)\/plugin\//.test(path) && !/\/plugin\/hooks\//.test(path),
+    );
+    expect(sources).toContain(added);
+    for (const source of sources) {
+      const root = source.slice(0, source.indexOf("/plugin/"));
+      const container = manifest.containers.find((each) =>
+        each.kind === "workspace" ? root === "workspace" : root === `sessions/${each.slug}`,
+      );
+      const copy = `.claude/skills/${container?.prefix}/${source.slice(root.length + "/plugin/".length)}`;
+      expect(files.get(copy) === files.get(source), copy).toBe(true);
+    }
+    expect(files.get(editedCopy)).toBe("Edited from the terminal.");
+    expect(Object.keys(manifest.files)).toEqual(
+      expect.arrayContaining([added, addedCopy, editedCopy]),
+    );
   });
 });

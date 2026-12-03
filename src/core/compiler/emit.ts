@@ -3,6 +3,7 @@ import { repoFolder, sessionFolder, sessionWorktree, workspaceFolder } from "../
 import { handoffFolderLine } from "../flow/handoff.js";
 import { emptyReport } from "./build-report.js";
 import { canonicalJson } from "./canonical-json.js";
+import { flowdeckPluginFiles } from "./flowdeck-plugin.js";
 import { guardHookFiles } from "./guard-hooks.js";
 import { sha256Hex } from "./hash.js";
 import {
@@ -39,6 +40,7 @@ export type EmitTarget = {
   workspace?: string;
   realDir?: string;
   runLogScript: string;
+  workspaceRunScript: string;
 };
 
 const byPath = (a: BuildFile, b: BuildFile) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
@@ -311,6 +313,7 @@ export function emit(
   const files: BuildFile[] = [
     ...lowered.nodeFiles,
     ...rootFiles,
+    ...flowdeckPluginFiles(target.workspace, target),
     ...containers.flatMap((container) =>
       containerFiles(container, build, target, containers, lowered.manifest.connections ?? []),
     ),

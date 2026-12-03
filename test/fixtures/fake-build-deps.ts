@@ -12,10 +12,12 @@ export const fakeBuildDeps = (fs: FileSystem, home: string) => ({
   guardCommand: "flowdeck-build-guard",
   hookCommand: "flowdeck-hook",
   runLogScript: "flowdeck-run-log",
+  workspaceRunScript: "flowdeck-workspace-run",
 });
 
 export const fakeEngineBuildOptions = (fs: FileSystem) => ({
   buildAgents: new FakeBuildAgents({ fs }),
   kit: async () => kit,
   runLogScript: "flowdeck-run-log",
+  workspaceRunScript: "flowdeck-workspace-run",
 });

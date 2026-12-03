@@ -50,6 +50,8 @@ const guard = (matcher: string, script: string): HookEntry[number] => ({
 
 export const runLogScriptPath = "plugin/hooks/flowdeck-run-log.cjs";
 
+export const appSessionRunLogFlag = "--app-session";
+
 const workspaceUp: Record<ManifestContainer["kind"], string> = {
   workspace: "../..",
   session: "../../..",
@@ -57,7 +59,7 @@ const workspaceUp: Record<ManifestContainer["kind"], string> = {
 
 export function runLogCommand(kind: ManifestContainer["kind"]): string {
   const script = runLogScriptPath.replace(/^plugin\//, "");
-  return `node "\${CLAUDE_PLUGIN_ROOT}/${script}" "\${CLAUDE_PLUGIN_ROOT}/${workspaceUp[kind]}"`;
+  return `node "\${CLAUDE_PLUGIN_ROOT}/${script}" "\${CLAUDE_PLUGIN_ROOT}/${workspaceUp[kind]}" ${appSessionRunLogFlag}`;
 }
 
 export function hookSettings(command: string, runLog?: string): HookSettings {

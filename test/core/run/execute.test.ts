@@ -6,13 +6,14 @@ import { ClaudeCli } from "../../../src/adapters/claude/claude-cli.js";
 import { openClaudeSession } from "../../../src/adapters/claude/claude-session.js";
 import type { WaitReply } from "../../../src/ports/waiter.js";
 import { NodeFileSystem } from "../../../src/adapters/node-fs/node-file-system.js";
-import { layDown, lockBuild } from "../../../src/core/compiler/build.js";
+import { layDown, lockBuild, relockBuild } from "../../../src/core/compiler/build.js";
 import { canonicalJson } from "../../../src/core/compiler/canonical-json.js";
 import { emit, reportPath } from "../../../src/core/compiler/emit.js";
 import { hashBuild } from "../../../src/core/compiler/hash.js";
 import { lower, type Manifest, type ManifestContainer } from "../../../src/core/compiler/lower.js";
 import { pieceOf } from "../../../src/core/compiler/pieces.js";
 import { buildRecord } from "../../../src/core/compiler/record.js";
+import { verify } from "../../../src/core/compiler/verify.js";
 import { parseFlow, type Flow } from "../../../src/core/flow/schema.js";
 import { agentTurnText, agentType } from "../../../src/core/nodes/agent/execute.js";
 import { costOf } from "../../../src/core/run/budget.js";
@@ -142,6 +143,7 @@ describe("the core run path", () => {
         branch: "flowdeck/fix-login",
         branchCreated: true,
         runLogScript: "flowdeck-run-log",
+        workspaceRunScript: "flowdeck-workspace-run",
         values: {},
       },
     });
@@ -209,6 +211,7 @@ describe("the core run path", () => {
         branch: "flowdeck/fix-login",
         branchCreated: true,
         runLogScript: "flowdeck-run-log",
+        workspaceRunScript: "flowdeck-workspace-run",
         workspace: dir,
       }).map((file) => {
         if (file.path !== "manifest.json") return file;
@@ -284,6 +287,63 @@ describe("the core run path", () => {
       });
     });
 
+    const firstPluginFile = async () => {
+      const plugin = "sessions/main/plugin";
+      const files = (await fs.list(join(dir, plugin))).map((path) => `${plugin}/${path}`);
+      const first = files[0];
+      if (first === undefined) throw new Error("the build has no plugin file");
+      return first;
+    };
+
+    it("loads a build edited and re-locked from the terminal", async () => {
+      await writeFile(join(dir, await firstPluginFile()), "Edited from the terminal.\n");
+      await relockBuild(fs, dir);
+
+      expect((await loadBuild(buildId, { fs, store })).kind).toBe("loaded");
+    });
+
+    it("refuses a re-locked build changed again without a re-lock, naming the file", async () => {
+      const edited = await firstPluginFile();
+      await writeFile(join(dir, edited), "Edited from the terminal.\n");
+      await relockBuild(fs, dir);
+      await writeFile(join(dir, edited), "Changed again.\n");
+
+      const result = await loadBuild(buildId, { fs, store });
+
+      expect(result.kind).toBe("error");
+      expect(result.kind === "error" ? result.message.split("\n") : []).toContain(
+        `${edited}: changed`,
+      );
+    });
+
+    it("refuses a self-consistent manifest whose editedFrom does not name the recorded hash", async () => {
+      await writeFile(join(dir, await firstPluginFile()), "Edited from the terminal.\n");
+      await relockBuild(fs, dir);
+      const manifest = JSON.parse(await fs.readFile(join(dir, "manifest.json"))) as {
+        files: Record<string, string>;
+      };
+      const forged = canonicalJson({ ...manifest, editedFrom: ["f".repeat(64)] });
+      const forgedHash = hashBuild([
+        { path: "manifest.json", content: forged },
+        ...(await Promise.all(
+          Object.keys(manifest.files).map(async (path) => ({
+            path,
+            content: await fs.readFile(join(dir, path)),
+          })),
+        )),
+      ]);
+      await writeFile(
+        join(dir, "manifest.json"),
+        canonicalJson({ ...(JSON.parse(forged) as object), hash: forgedHash }),
+      );
+      expect(await verify(dir, forgedHash, { fs })).toEqual({ ok: true });
+
+      expect(await loadBuild(buildId, { fs, store })).toEqual({
+        kind: "error",
+        message: "manifest.json: changed",
+      });
+    });
+
     it("refuses a build whose parallel start has one branch, with the section problem", async () => {
       const stored = parseFlow(
         JSON.parse(
@@ -308,6 +368,7 @@ describe("the core run path", () => {
         branch: "flowdeck/fix-login",
         branchCreated: true,
         runLogScript: "flowdeck-run-log",
+        workspaceRunScript: "flowdeck-workspace-run",
         workspace: dir,
       });
       const hash = hashBuild(files.filter((file) => file.path !== reportPath));
@@ -459,6 +520,7 @@ describe("the core run path", () => {
           branch: "flowdeck/two-sessions",
           branchCreated: true,
           runLogScript: "flowdeck-run-log",
+          workspaceRunScript: "flowdeck-workspace-run",
           values: {},
         },
       });
@@ -1225,6 +1287,7 @@ describe("AT-19: a build that named no pieces", () => {
       branch: "flowdeck/fix-login",
       branchCreated: true,
       runLogScript: "flowdeck-run-log",
+      workspaceRunScript: "flowdeck-workspace-run",
       values: {},
     };
     const laid = await layDown(inWorkspace([agent("p1"), agent("a1"), agent("p2")]), {

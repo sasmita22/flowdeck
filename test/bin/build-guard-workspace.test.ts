@@ -112,6 +112,7 @@ beforeAll(async () => {
       branchCreated: true,
       values: {},
       runLogScript: "flowdeck-run-log",
+      workspaceRunScript: "flowdeck-workspace-run",
     },
   });
   if (!laidDown.ok) throw new Error(JSON.stringify(laidDown.errors));

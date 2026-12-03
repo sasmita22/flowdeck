@@ -13,7 +13,9 @@ export const ticketSchema = z
   .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/)
   .refine((ticket) => !reservedNames.includes(ticket));
 
-const runInputSchema = z.object({
+export const runStatuses = ["running", "stopped", "failed", "done"] as const;
+
+export const runStateSchema = z.object({
   ticket: ticketSchema,
   brief: z.string(),
   repo: z.string(),
@@ -21,17 +23,30 @@ const runInputSchema = z.object({
   worktree: z.string(),
   step: z.string().nullable(),
   sessionName: z.string().nullable(),
+  sessionId: z.string().nullable(),
+  status: z.enum(runStatuses),
+  frontier: z.array(z.string()),
+  branches: z.record(z.string(), z.string()),
+  retries: z.record(z.string(), z.number()),
+  failed: z.string().nullable(),
 });
 
-export const runStateSchema = runInputSchema.extend({ sessionId: z.string().nullable() });
-
-export type RunInput = z.infer<typeof runInputSchema>;
 export type RunState = z.infer<typeof runStateSchema>;
+
+export type RunInput = Pick<
+  RunState,
+  "brief" | "frontier" | "branches" | "repo" | "branch" | "worktree"
+>;
+
+export type Refused = { kind: "refused"; reason: string };
 
 type RunFolderFileSystem = {
   exists(path: string): Promise<boolean>;
   writeFile(path: string, content: string): Promise<void>;
+  readFile(path: string): Promise<string>;
+  remove(path: string): Promise<void>;
   mkdir(path: string): Promise<void>;
+  folders(dir: string): Promise<string[]>;
 };
 
 type HookPayload = Readonly<Record<string, unknown>>;
@@ -39,6 +54,35 @@ type HookPayload = Readonly<Record<string, unknown>>;
 export const runFolder = (ws: string, ticket: string): string => `${runsFolder(ws)}/${ticket}`;
 
 export const activeRunPath = (ws: string): string => `${runsFolder(ws)}/${activeRunFile}`;
+
+export const stopFile = "stop";
+export const stateLockFile = "state.lock";
+
+export const stopFilePath = (ws: string, name: string): string =>
+  `${runFolder(ws, name)}/${stopFile}`;
+
+export const resumeCommand = (ws: string, sessionId: string): string =>
+  `cd ${ws} && claude --resume ${sessionId}`;
+
+const ticketId = /\b[A-Z][A-Z0-9]+-\d+\b/;
+const longestWords = 40;
+
+const numbered = (base: string, taken: readonly string[], first: number): string => {
+  let n = first;
+  while (taken.includes(`${base}-${n}`)) n += 1;
+  return `${base}-${n}`;
+};
+
+export function runName(brief: string, taken: readonly string[]): string {
+  const [id] = brief.match(ticketId) ?? [];
+  if (id !== undefined) return taken.includes(id) ? numbered(id, taken, 2) : id;
+  const words = brief.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 4).join(" ");
+  const base = (words.match(/[a-z0-9]+/g) ?? [])
+    .join("-")
+    .slice(0, longestWords)
+    .replace(/-+$/, "");
+  return numbered(base === "" ? "run" : base, taken, 1);
+}
 
 export const renderStateMd = (state: RunState): string =>
   [
@@ -49,7 +93,9 @@ export const renderStateMd = (state: RunState): string =>
     `- Repository: ${state.repo}`,
     `- Branch: ${state.branch}`,
     `- Worktree: ${state.worktree}`,
+    `- Status: ${state.status}`,
     `- Current step: ${state.step ?? "not started"}`,
+    `- Next steps: ${state.frontier.length === 0 ? "none" : state.frontier.join(", ")}`,
     `- Session name: ${state.sessionName ?? "not started"}`,
     `- Session id: ${state.sessionId ?? "not started"}`,
     "",
@@ -73,19 +119,99 @@ export const withSession = (state: RunState, payload: HookPayload): RunState => 
   sessionId: stringField(payload, "session_id") ?? state.sessionId,
 });
 
+const writeState = async (fs: RunFolderFileSystem, ws: string, state: RunState) => {
+  const folder = runFolder(ws, state.ticket);
+  await fs.writeFile(`${folder}/state.json`, canonicalJson(state));
+  await fs.writeFile(`${folder}/state.md`, renderStateMd(state));
+};
+
+const noRun: Refused = { kind: "refused", reason: "No run is in progress" };
+
+export async function activeRun(
+  fs: RunFolderFileSystem,
+  ws: string,
+): Promise<RunState | undefined> {
+  if (!(await fs.exists(activeRunPath(ws)))) return undefined;
+  const name = ticketSchema.parse((await fs.readFile(activeRunPath(ws))).trim());
+  return runStateSchema.parse(JSON.parse(await fs.readFile(`${runFolder(ws, name)}/state.json`)));
+}
+
+const inProgress = (ws: string, run: RunState): string =>
+  run.sessionId === null
+    ? `Run ${run.ticket} is in progress and has no session yet; stop it with /flowdeck:stop first`
+    : `Run ${run.ticket} is in progress; resume it with: ${resumeCommand(ws, run.sessionId)}`;
+
 export async function openRun(
   fs: RunFolderFileSystem,
   ws: string,
   input: RunInput,
-): Promise<RunState> {
-  const parsed = runInputSchema.parse(input);
-  const folder = runFolder(ws, parsed.ticket);
-  if (await fs.exists(folder)) throw new Error(`Run ${parsed.ticket} already exists`);
-  const state: RunState = { ...parsed, sessionId: null };
-  await fs.writeFile(`${folder}/state.json`, canonicalJson(state));
-  await fs.writeFile(`${folder}/state.md`, renderStateMd(state));
+): Promise<{ kind: "opened"; state: RunState } | Refused> {
+  if (input.brief.trim() === "") {
+    return { kind: "refused", reason: "A run needs a brief: say what the run is for" };
+  }
+  const active = await activeRun(fs, ws);
+  if (active?.status === "running") return { kind: "refused", reason: inProgress(ws, active) };
+  const taken = (await fs.exists(runsFolder(ws))) ? await fs.folders(runsFolder(ws)) : [];
+  const name = runName(input.brief, taken);
+  const folder = runFolder(ws, name);
+  if (await fs.exists(folder)) throw new Error(`Run ${name} already exists`);
+  const state: RunState = {
+    ticket: name,
+    brief: input.brief,
+    repo: input.repo,
+    branch: input.branch,
+    worktree: input.worktree,
+    step: null,
+    sessionName: null,
+    sessionId: null,
+    status: "running",
+    frontier: input.frontier,
+    branches: input.branches,
+    retries: {},
+    failed: null,
+  };
+  await writeState(fs, ws, state);
   await fs.writeFile(`${folder}/events.jsonl`, "");
   await fs.mkdir(`${folder}/${handoffFolderName}`);
-  await fs.writeFile(activeRunPath(ws), parsed.ticket);
-  return state;
+  await fs.writeFile(activeRunPath(ws), name);
+  return { kind: "opened", state };
 }
+
+export async function closeRun(
+  fs: RunFolderFileSystem,
+  ws: string,
+): Promise<{ kind: "closed"; state: RunState } | Refused> {
+  const active = await activeRun(fs, ws);
+  if (active === undefined) return noRun;
+  const state: RunState = { ...active, status: "done" };
+  await writeState(fs, ws, state);
+  await fs.remove(activeRunPath(ws));
+  return { kind: "closed", state };
+}
+
+export async function stopRun(
+  fs: RunFolderFileSystem,
+  ws: string,
+): Promise<{ kind: "stopped"; state: RunState } | Refused> {
+  const active = await activeRun(fs, ws);
+  if (active?.status !== "running") return noRun;
+  const state: RunState = { ...active, status: "stopped" };
+  await fs.writeFile(stopFilePath(ws, state.ticket), "");
+  await writeState(fs, ws, state);
+  return { kind: "stopped", state };
+}
+
+const unfinished: readonly RunState["status"][] = ["running", "stopped"];
+
+export const statusLines = (ws: string, runs: readonly RunState[]): string[] =>
+  runs.flatMap((run) => [
+    `${run.ticket}: ${run.status}, step ${run.step ?? "not started"}`,
+    ...(unfinished.includes(run.status) && run.sessionId !== null
+      ? [resumeCommand(ws, run.sessionId)]
+      : []),
+  ]);
+
+export const editRefusal = (active: RunState | undefined): string | undefined =>
+  active?.status === "running"
+    ? `Run ${active.ticket} is in progress; stop it with /flowdeck:stop before editing the build`
+    : undefined;

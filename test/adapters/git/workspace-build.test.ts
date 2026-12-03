@@ -14,6 +14,7 @@ import {
   startBuild,
   type BuildRequest,
 } from "../../../src/core/compiler/build-version.js";
+import { flowdeckPluginFolder } from "../../../src/core/compiler/flowdeck-plugin.js";
 import type { HookSettings } from "../../../src/core/compiler/hook-settings.js";
 import type { Manifest } from "../../../src/core/compiler/lower.js";
 import { eventLine, openRun, runFolder } from "../../../src/core/run/run-folder.js";
@@ -86,6 +87,7 @@ describe("a build with three session containers", () => {
     const deps = {
       ...fakeBuildDeps(fs, home),
       runLogScript: runLogShim,
+      workspaceRunScript: "flowdeck-workspace-run",
       flows,
       store: new FakeStore(),
       fs,
@@ -131,20 +133,19 @@ describe("a build with three session containers", () => {
     expect(worktrees).toEqual(slugs.map((slug) => `${ws}/${slug}`));
   });
 
-  it("logs a Stop through the session's registered hook with the app closed, and leaves the worktree clean", async () => {
+  it("logs a Stop through the terminal run's registered hook with the app closed, and leaves the worktree clean", async () => {
     const ws = await build();
     const ticket = "FD-1";
     const worktree = `${ws}/android`;
     await openRun(new NodeFileSystem(), ws, {
-      ticket,
-      brief: "Log hook events with the app closed",
+      brief: `${ticket} Log hook events with the app closed`,
+      frontier: ["android-1-plan"],
+      branches: { android: "flowdeck/three-repos" },
       repo: repoPath(0),
       branch: "flowdeck/three-repos",
       worktree,
-      step: "android-1-plan",
-      sessionName: "fd-run-0a1b2c3d",
     });
-    const pluginRoot = `${ws}/sessions/android/plugin`;
+    const pluginRoot = `${ws}/${flowdeckPluginFolder}`;
     const settings = JSON.parse(
       await readFile(`${pluginRoot}/hooks/hooks.json`, "utf8"),
     ) as HookSettings;

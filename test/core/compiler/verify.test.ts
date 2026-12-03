@@ -3,7 +3,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { NodeFileSystem } from "../../../src/adapters/node-fs/node-file-system.js";
-import type { BuildDeps, BuildResult } from "../../../src/core/compiler/build.js";
+import {
+  layDown,
+  lockBuild,
+  lockedFiles,
+  workspaceDir,
+  type BuildDeps,
+  type BuildResult,
+} from "../../../src/core/compiler/build.js";
+import type { Manifest } from "../../../src/core/compiler/lower.js";
+import { withPluginCopies } from "../../../src/core/compiler/plugin-copies.js";
 import {
   verify,
   workspaceListing,
@@ -24,6 +33,7 @@ const workspace: BuildDeps["workspace"] = {
   branch: "flowdeck/fix-login",
   branchCreated: true,
   runLogScript: "flowdeck-run-log",
+  workspaceRunScript: "flowdeck-workspace-run",
   values: {},
 };
 const otherHash = "0".repeat(64);
@@ -73,6 +83,7 @@ describe("workspaceListing", () => {
         (await fs.list(`${dir}/${root}/plugin`)).map((path) => `${root}/plugin/${path}`),
       ),
     );
+    const skills = (await fs.list(`${dir}/.claude/skills`)).map((path) => `.claude/skills/${path}`);
     const roots = ["workspace", "sessions/main"].flatMap((root) => [
       `${root}/CLAUDE.md`,
       `${root}/settings.json`,
@@ -86,7 +97,7 @@ describe("workspaceListing", () => {
 
     expect(plugins.flat().length).toBeGreaterThan(0);
     expect([...(listing?.paths ?? [])].sort()).toStrictEqual(
-      ["manifest.json", "build-report.json", ...roots, ...plugins.flat()].sort(),
+      ["manifest.json", "build-report.json", ...roots, ...plugins.flat(), ...skills].sort(),
     );
   });
 });
@@ -357,6 +368,75 @@ describe("verify", () => {
       await expect(
         verify(`${home}/workspaces/x`, otherHash, { fs: failingList(error) }),
       ).rejects.toBe(error);
+    });
+  });
+
+  describe("a build with the flowdeck plugin and the plugin copies", () => {
+    const runSkill = ".claude/skills/flowdeck/skills/run/SKILL.md";
+    const settings = ".claude/settings.json";
+    const copy = ".claude/skills/fix-login-main/agents/p.md";
+
+    const lockedWithCopies = async () => {
+      const fs = new FakeFileSystem();
+      const laid = await layDown(sample(), { home, workspace });
+      if (!laid.ok) throw new Error("lay-down failed");
+      const manifest = JSON.parse(
+        laid.files.find((file) => file.path === "manifest.json")?.content ?? "",
+      ) as Manifest;
+      const dir = workspaceDir(home, workspace.id);
+      const { hash } = await lockBuild(
+        fs,
+        dir,
+        lockedFiles(withPluginCopies(laid.files, manifest.containers), manifest),
+      );
+      return { fs, dir, hash };
+    };
+
+    it("accepts the fresh build, never listing what a run writes under runs/", async () => {
+      const { fs, dir, hash } = await lockedWithCopies();
+      await fs.writeFile(`${dir}/runs/active`, "FD-1");
+      await fs.writeFile(`${dir}/runs/FD-1/state.json`, "{}");
+      const manifest = JSON.parse(await fs.readFile(`${dir}/manifest.json`)) as {
+        files: Record<string, string>;
+      };
+
+      expect(Object.keys(manifest.files)).toEqual(
+        expect.arrayContaining([runSkill, settings, copy]),
+      );
+      expect(await verify(dir, hash, { fs })).toStrictEqual({ ok: true });
+    });
+
+    it.each([runSkill, settings, copy])("names %s when it was edited", async (path) => {
+      const { fs, dir, hash } = await lockedWithCopies();
+      await fs.writeFile(`${dir}/${path}`, "tampered");
+
+      expect(await verify(dir, hash, { fs })).toStrictEqual({
+        ok: false,
+        problems: [{ path, problem: "changed" }],
+      });
+    });
+
+    it.each([
+      ".claude/skills/flowdeck/skills/extra/SKILL.md",
+      ".claude/skills/other/.claude-plugin/plugin.json",
+    ])("names %s when it was added", async (path) => {
+      const { fs, dir, hash } = await lockedWithCopies();
+      await fs.writeFile(`${dir}/${path}`, "{}");
+
+      expect(await verify(dir, hash, { fs })).toStrictEqual({
+        ok: false,
+        problems: [{ path, problem: "extra" }],
+      });
+    });
+
+    it("names a plugin copy that was deleted", async () => {
+      const { fs, dir, hash } = await lockedWithCopies();
+      const without = await copyWithout(fs, dir, copy);
+
+      expect(await verify(dir, hash, { fs: without })).toStrictEqual({
+        ok: false,
+        problems: [{ path: copy, problem: "missing" }],
+      });
     });
   });
 });

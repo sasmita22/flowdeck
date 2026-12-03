@@ -383,6 +383,7 @@ describe("openClaudeSession", () => {
           branch,
           branchCreated: true,
           runLogScript: "flowdeck-run-log",
+          workspaceRunScript: "flowdeck-workspace-run",
           values: {},
         },
       });

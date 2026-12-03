@@ -2,6 +2,195 @@
 
 exports[`build > writes the same bytes as the recorded build 1`] = `
 {
+  ".claude/settings.json": "{
+  "env": {
+    "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"
+  }
+}
+",
+  ".claude/skills/flowdeck/.claude-plugin/plugin.json": "{
+  "name": "flowdeck"
+}
+",
+  ".claude/skills/flowdeck/hooks/flowdeck-run-log.cjs": "flowdeck-run-log",
+  ".claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs": "flowdeck-workspace-run",
+  ".claude/skills/flowdeck/hooks/hooks.json": "{
+  "hooks": {
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-workspace-run.cjs\\" outcome \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "type": "command"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-workspace-run.cjs\\" outcome \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "type": "command"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-workspace-run.cjs\\" guard \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "type": "command"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-workspace-run.cjs\\" session-start \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "type": "command"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "type": "command"
+          }
+        ]
+      }
+    ]
+  }
+}
+",
+  ".claude/skills/flowdeck/skills/edit/SKILL.md": "---
+name: "edit"
+description: "Changes this build's pieces and re-locks it. Use when /flowdeck:edit is typed with a change."
+---
+# Edit this build
+
+1. Run \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs" edit "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001"\`. If it refuses, show its reason and stop.
+2. Make only the asked change, and only in the container plugin/ folders and CLAUDE.md files under /fd-home/workspaces/b1111111-0000-4000-8000-000000000001. Never change flow.json, manifest.json, .claude/, runs/, a worktree or anything outside /fd-home/workspaces/b1111111-0000-4000-8000-000000000001.
+3. Re-lock the build with \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs" relock "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001"\`.
+",
+  ".claude/skills/flowdeck/skills/help/SKILL.md": "---
+name: "help"
+description: "Lists the five /flowdeck: commands of this build. Use when /flowdeck:help is typed."
+---
+# Flowdeck commands
+
+- \`/flowdeck:run <brief>\`: run this build's flow with the brief
+- \`/flowdeck:status\`: show where the run is
+- \`/flowdeck:stop\`: stop the run
+- \`/flowdeck:help\`: list these commands
+- \`/flowdeck:edit <change>\`: change this build's pieces, then re-lock it
+",
+  ".claude/skills/flowdeck/skills/run/SKILL.md": "---
+name: "run"
+description: "Runs this build's flow from Start to Stop in this terminal, one step at a time. Use when /flowdeck:run is typed with a brief."
+---
+# Run this build
+
+1. Open the run with the brief, given on stdin exactly as below. If the script refuses, show its reason and stop.
+
+\`\`\`sh
+node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs" open "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001" <<'BRIEF'
+$ARGUMENTS
+BRIEF
+\`\`\`
+
+2. Ask for the next steps with \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs" next "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001"\`. It lists each step with its container, worktree and expected branch.
+   - For an Agent step, \`cd\` into its container's worktree (/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/<slug>, or /fd-home/workspaces/b1111111-0000-4000-8000-000000000001/workspace for the workspace container), then dispatch it the way that container's orchestrator skill (plugin/skills/run/SKILL.md in its container folder) does: the Agent tool with \`subagent_type\` \`<prefix>:<piece>\` and a prompt whose first line is \`NODE <id>\`.
+   - Ask each Gate and Loop question in this chat, worded as that orchestrator skill words it.
+   - If a call is blocked, show the reason and do what it says.
+   - Repeat until no step is left.
+3. At the flow's end, or when a Gate ends the run, close it with \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs" close "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001"\`.
+4. Switch a worktree's branch only when the user asks. Confirm first, then run \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs" switch "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001" <slug> <branch>\`.
+",
+  ".claude/skills/flowdeck/skills/status/SKILL.md": "---
+name: "status"
+description: "Shows where this build's run is. Use when /flowdeck:status is typed."
+---
+# Run status
+
+Run \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs" status "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001"\` and show its output as is.
+",
+  ".claude/skills/flowdeck/skills/stop/SKILL.md": "---
+name: "stop"
+description: "Stops this build's run so no further step starts. Use when /flowdeck:stop is typed."
+---
+# Stop the run
+
+Run \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs" stop "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001"\` and show its output as is.
+",
   "build-report.json": "{
   "keptApart": [],
   "merges": [],
@@ -31,6 +220,7 @@ exports[`build > writes the same bytes as the recorded build 1`] = `
     }
   ],
   "loops": [],
+  "retries": 2,
   "start": [
     "workspace"
   ],
@@ -222,13 +412,23 @@ exports[`build > writes the same bytes as the recorded build 1`] = `
     }
   ],
   "files": {
-    "flow.json": "0fa4cb45982fb0d2849ccbd5a6343a3ecf5b6fdf3dd28622e05054af9e39e753",
+    ".claude/settings.json": "97aa8346c3ae848e0fe612d107b921248981eeb3c46b9331a0f8609e303dcd8e",
+    ".claude/skills/flowdeck/.claude-plugin/plugin.json": "9e59b1a3302bebe023be1d32338822d42f183575819e77607e307a2a5975167e",
+    ".claude/skills/flowdeck/hooks/flowdeck-run-log.cjs": "050850cee278af199e84017c4a2e5f726be5aeb73a8a70d9c244dd0f2f1fa6d6",
+    ".claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs": "027afa655c7f792b45a269e1cabf1a78bb6871ad326d0230d0c6c5c7ed66f214",
+    ".claude/skills/flowdeck/hooks/hooks.json": "b8da40aa7f715dfaaaa4c31003129b91b1cb4e0efd2dd02d7d5e36411b45ec25",
+    ".claude/skills/flowdeck/skills/edit/SKILL.md": "d16ad44d47f6933f489c1b829e39cf31de72ad6596e282c4e13df2b57dcdbd38",
+    ".claude/skills/flowdeck/skills/help/SKILL.md": "52f6a7d161cd70e7cbcf1f736540a0f7fd7c3b014945c5d99974c357590d7e97",
+    ".claude/skills/flowdeck/skills/run/SKILL.md": "32fc4e0e0f95172851c6ff95b26c8abc375f2c399dacf709ff9e1cd0dcb52db0",
+    ".claude/skills/flowdeck/skills/status/SKILL.md": "4453549ddbcc39bfbd8f5730245faf5d895f74d450112aa3d5c340c6f6b15649",
+    ".claude/skills/flowdeck/skills/stop/SKILL.md": "77a4164e51d4d58e589b8947d32872cb7184bb29db03f83909f2d5cfb499de3c",
+    "flow.json": "c1aaec3d4110337a1b04611f7cad5ac67ea0a090e93d8919cfeb30eebda842b0",
     "sessions/main/CLAUDE.md": "d4be7e967a9bb08e54fb76c16eeadbf506e9a720f2d95c506c6b2174b56efa7f",
     "sessions/main/plugin/.claude-plugin/plugin.json": "889a5055dba69a8ba5e084f8f72077de21b44af9adee44d90d0e68ecb918dc9c",
     "sessions/main/plugin/agents/a.md": "566e48d39bd34b3b44a0fb4eb19fcc2d4c7f0f525c20561a22e0bfb8875e2efe",
     "sessions/main/plugin/agents/p.md": "7daf3fdfc83a7d650f00284eea8be2c983ecf013fe089c653a824ccf1e2e66af",
     "sessions/main/plugin/hooks/flowdeck-run-log.cjs": "050850cee278af199e84017c4a2e5f726be5aeb73a8a70d9c244dd0f2f1fa6d6",
-    "sessions/main/plugin/hooks/hooks.json": "d4d13b967e38b72272998ee104502c769196bcfacaf13f9d2decd1d90f778422",
+    "sessions/main/plugin/hooks/hooks.json": "af30cbd9e9c49dbd0130dae6900474d180badc4c7233da34426c5b7ce2ef91ef",
     "sessions/main/plugin/hooks/no-force-push.sh": "eb7a0c70479abf06c8ff5ea6966ed3fb3e465a9799d4fcd6dc13b2a34ee44625",
     "sessions/main/plugin/hooks/rules-after-compact.sh": "be6ec85c23c48ecbc8219e52c0fc49b9fbece67d29767c92c2c961e80f6444e1",
     "sessions/main/plugin/skills/run/SKILL.md": "f37f72ac67e38137aa09e3f66f56d25b19deb84178d8e49a56faf3ae46080383",
@@ -236,13 +436,13 @@ exports[`build > writes the same bytes as the recorded build 1`] = `
     "workspace/CLAUDE.md": "add68ecf6dc7dc24980dfa13ebc473c27d55b03300b117789284896c3a9bb29a",
     "workspace/plugin/.claude-plugin/plugin.json": "8e0ed1032a519a50555f09a3c50972864cfe372b93977cffffb9b142c2e5baa9",
     "workspace/plugin/hooks/flowdeck-run-log.cjs": "050850cee278af199e84017c4a2e5f726be5aeb73a8a70d9c244dd0f2f1fa6d6",
-    "workspace/plugin/hooks/hooks.json": "3afbaa45262b34bb4f28cbd3e3d62bc98df834b30a6090ef65a4d6b902687c57",
+    "workspace/plugin/hooks/hooks.json": "917b32b4ab0cc767ef7a77a99f26ead7c77c7eae048762b3caec1b2f2e5096d7",
     "workspace/plugin/hooks/no-force-push.sh": "eb7a0c70479abf06c8ff5ea6966ed3fb3e465a9799d4fcd6dc13b2a34ee44625",
     "workspace/plugin/hooks/rules-after-compact.sh": "be6ec85c23c48ecbc8219e52c0fc49b9fbece67d29767c92c2c961e80f6444e1",
     "workspace/plugin/skills/run/SKILL.md": "33f10aa84279f507dc6fddf352bb083e12bebfd2951548515cef2e6506c6dc61",
     "workspace/settings.json": "1ecefb7457ec56704f34c6e34f0bca16b14e7d2e94b4b47326595d50743d77fd"
   },
-  "hash": "4099c93e21db83118f52f53093c392a377588b0482113e6b97a7936c83cc6356",
+  "hash": "46970e0d50fd7f31d3da35c6af858465be96726198a468997b902ebf61f5db05",
   "layout": "workspace",
   "outputs": [
     {
@@ -360,7 +560,7 @@ Stop once the output is written.
       {
         "hooks": [
           {
-            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\" --app-session",
             "type": "command"
           }
         ]
@@ -378,7 +578,7 @@ Stop once the output is written.
       {
         "hooks": [
           {
-            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\" --app-session",
             "type": "command"
           }
         ]
@@ -396,7 +596,7 @@ Stop once the output is written.
       {
         "hooks": [
           {
-            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\" --app-session",
             "type": "command"
           }
         ]
@@ -423,7 +623,7 @@ Stop once the output is written.
       {
         "hooks": [
           {
-            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\" --app-session",
             "type": "command"
           }
         ]
@@ -442,7 +642,7 @@ Stop once the output is written.
       {
         "hooks": [
           {
-            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\" --app-session",
             "type": "command"
           }
         ]
@@ -460,7 +660,7 @@ Stop once the output is written.
       {
         "hooks": [
           {
-            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\" --app-session",
             "type": "command"
           }
         ]
@@ -478,7 +678,7 @@ Stop once the output is written.
       {
         "hooks": [
           {
-            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\" --app-session",
             "type": "command"
           }
         ]
@@ -496,7 +696,7 @@ Stop once the output is written.
       {
         "hooks": [
           {
-            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\" --app-session",
             "type": "command"
           }
         ]
@@ -622,7 +822,7 @@ tmux -L "$FD_SESSION_MAIN_TMUX" new-session -d -s "$FD_SESSION_MAIN_TMUX" -c '/f
       {
         "hooks": [
           {
-            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../..\\"",
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../..\\" --app-session",
             "type": "command"
           }
         ]
@@ -640,7 +840,7 @@ tmux -L "$FD_SESSION_MAIN_TMUX" new-session -d -s "$FD_SESSION_MAIN_TMUX" -c '/f
       {
         "hooks": [
           {
-            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../..\\"",
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../..\\" --app-session",
             "type": "command"
           }
         ]
@@ -658,7 +858,7 @@ tmux -L "$FD_SESSION_MAIN_TMUX" new-session -d -s "$FD_SESSION_MAIN_TMUX" -c '/f
       {
         "hooks": [
           {
-            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../..\\"",
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../..\\" --app-session",
             "type": "command"
           }
         ]
@@ -685,7 +885,7 @@ tmux -L "$FD_SESSION_MAIN_TMUX" new-session -d -s "$FD_SESSION_MAIN_TMUX" -c '/f
       {
         "hooks": [
           {
-            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../..\\"",
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../..\\" --app-session",
             "type": "command"
           }
         ]
@@ -704,7 +904,7 @@ tmux -L "$FD_SESSION_MAIN_TMUX" new-session -d -s "$FD_SESSION_MAIN_TMUX" -c '/f
       {
         "hooks": [
           {
-            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../..\\"",
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../..\\" --app-session",
             "type": "command"
           }
         ]
@@ -722,7 +922,7 @@ tmux -L "$FD_SESSION_MAIN_TMUX" new-session -d -s "$FD_SESSION_MAIN_TMUX" -c '/f
       {
         "hooks": [
           {
-            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../..\\"",
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../..\\" --app-session",
             "type": "command"
           }
         ]
@@ -740,7 +940,7 @@ tmux -L "$FD_SESSION_MAIN_TMUX" new-session -d -s "$FD_SESSION_MAIN_TMUX" -c '/f
       {
         "hooks": [
           {
-            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../..\\"",
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../..\\" --app-session",
             "type": "command"
           }
         ]
@@ -758,7 +958,7 @@ tmux -L "$FD_SESSION_MAIN_TMUX" new-session -d -s "$FD_SESSION_MAIN_TMUX" -c '/f
       {
         "hooks": [
           {
-            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../..\\"",
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../..\\" --app-session",
             "type": "command"
           }
         ]

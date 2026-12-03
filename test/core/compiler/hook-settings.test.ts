@@ -14,6 +14,7 @@ import {
   PARENT_SESSION_VARS,
   permissionHookTimeoutSeconds,
   runChoicesVariable,
+  appSessionRunLogFlag,
   runLogCommand,
   sessionEnvNames,
   shellQuote,
@@ -213,14 +214,18 @@ describe("hookSettings", () => {
 });
 
 describe("runLogCommand", () => {
-  it("runs the workspace plugin's run-log script on the build folder two levels up", () => {
+  it("runs the workspace plugin's run-log script on the build folder two levels up, as an app session", () => {
     expect(runLogCommand("workspace")).toBe(
-      'node "${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs" "${CLAUDE_PLUGIN_ROOT}/../.."',
+      `node "\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs" "\${CLAUDE_PLUGIN_ROOT}/../.." ${appSessionRunLogFlag}`,
     );
   });
 
-  it("points a session plugin's run log at the build folder three levels up", () => {
-    expect(runLogCommand("session").endsWith('"${CLAUDE_PLUGIN_ROOT}/../../.."')).toBe(true);
+  it("points a session plugin's run log at the build folder three levels up, as an app session", () => {
+    expect(
+      runLogCommand("session").endsWith(
+        `"\${CLAUDE_PLUGIN_ROOT}/../../.." ${appSessionRunLogFlag}`,
+      ),
+    ).toBe(true);
   });
 });
 

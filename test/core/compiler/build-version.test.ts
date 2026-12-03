@@ -21,6 +21,7 @@ import {
   type StartedBuild,
 } from "../../../src/core/compiler/build-version.js";
 import { manifestNodes } from "../../../src/core/compiler/build-turns.js";
+import { containerRoot } from "../../../src/core/compiler/pieces.js";
 import { sha256Hex } from "../../../src/core/compiler/hash.js";
 import { flowSvg } from "../../../src/core/flow/flow-svg.js";
 import { mainFlowOnly } from "../../../src/core/flow/main-flow.js";
@@ -262,6 +263,7 @@ describe("buildVersion", () => {
         guardCommand: "flowdeck-build-guard",
         hookCommand: "flowdeck-hook",
         runLogScript: "flowdeck-run-log",
+        workspaceRunScript: "flowdeck-workspace-run",
       },
     };
   };
@@ -1202,6 +1204,7 @@ describe("buildVersion", () => {
           branch: "flowdeck/fix-login-0f3a9c2e",
           branchCreated: true,
           runLogScript: "flowdeck-run-log",
+          workspaceRunScript: "flowdeck-workspace-run",
           values: request.values,
         },
       });
@@ -1379,6 +1382,55 @@ describe("buildVersion", () => {
       await expectSettingsGone(t);
     });
 
+    it("locks a byte-identical copy of every container plugin, made from the files the build agents left", async () => {
+      const t = traced();
+      const pieceA = await pieceOf("a");
+
+      const { result } = await t.run();
+
+      if (!isBuilt(result)) throw new Error(`build failed: ${JSON.stringify(result)}`);
+      const manifest = JSON.parse(await t.fs.readFile(`${dir()}/manifest.json`)) as Manifest;
+      const files = new Map(
+        await Promise.all(
+          (await t.fs.list(dir())).map(
+            async (path) => [path, await t.fs.readFile(`${dir()}/${path}`)] as const,
+          ),
+        ),
+      );
+      const recorded = t.store.builds()[0]?.files.map((file) => file.path) ?? [];
+      const copyOf = (container: Manifest["containers"][number], source: string) =>
+        `.claude/skills/${container.prefix}/${source.slice(`${containerRoot(container)}/plugin/`.length)}`;
+      expect(manifest.containers.map((container) => container.kind)).toEqual([
+        "workspace",
+        "session",
+      ]);
+      for (const container of manifest.containers) {
+        const sources = [...files.keys()].filter(
+          (path) =>
+            path.startsWith(`${containerRoot(container)}/plugin/`) &&
+            !path.startsWith(`${containerRoot(container)}/plugin/hooks/`),
+        );
+        expect(sources.length).toBeGreaterThan(0);
+        for (const source of sources) {
+          const copy = copyOf(container, source);
+          expect(files.get(copy) === files.get(source), copy).toBe(true);
+          expect(Object.hasOwn(manifest.files, copy), copy).toBe(true);
+          expect(recorded).toContain(copy);
+        }
+      }
+      const session = manifest.containers.find((container) => container.kind === "session");
+      if (session === undefined) throw new Error("no session container");
+      const pieceCopy = copyOf(session, pieceA);
+      expect(files.get(pieceCopy)).toContain("Filled by the fake build agents.");
+
+      expect(await verify(result.dir, result.hash, { fs: t.fs })).toEqual({ ok: true });
+      await t.fs.writeFile(`${dir()}/${pieceCopy}`, "Changed by hand.");
+      expect(await verify(result.dir, result.hash, { fs: t.fs })).toEqual({
+        ok: false,
+        problems: [{ path: pieceCopy, problem: "changed" }],
+      });
+    });
+
     it("leaves a seeded repository's files in the worktree untouched and out of the build", async () => {
       const t = traced();
       const worktreeDir = `${dir()}/main`;
@@ -1440,6 +1492,7 @@ describe("buildVersion", () => {
           branch: "flowdeck/fix-login-0f3a9c2e",
           branchCreated: true,
           runLogScript: "flowdeck-run-log",
+          workspaceRunScript: "flowdeck-workspace-run",
           ...sessionBranch,
           values: request.values,
         },
@@ -1930,6 +1983,7 @@ describe("buildVersion", () => {
             branch: "flowdeck/fix-login-0f3a9c2e",
             branchCreated: true,
             runLogScript: "flowdeck-run-log",
+            workspaceRunScript: "flowdeck-workspace-run",
             values: request.values,
           },
         });
@@ -3096,6 +3150,7 @@ describe("buildVersion", () => {
           branch: "flowdeck/fix-login-0f3a9c2e",
           branchCreated: true,
           runLogScript: "flowdeck-run-log",
+          workspaceRunScript: "flowdeck-workspace-run",
           values: request.values,
         },
       });

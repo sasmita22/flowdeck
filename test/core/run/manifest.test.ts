@@ -20,6 +20,7 @@ const manifestText = (flow: Flow): string => {
     branch: "flowdeck/fix-login",
     branchCreated: true,
     runLogScript: "flowdeck-run-log",
+    workspaceRunScript: "flowdeck-workspace-run",
     workspace: "/fd/workspaces/b-login",
   });
   const manifest = files.find((file) => file.path === "manifest.json");

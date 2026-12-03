@@ -30,7 +30,14 @@ import {
 import { teardownWorkspace, type TeardownDeps } from "../run/delete-build.js";
 import type { BuildSource, Store } from "../run/store.js";
 import { runsFolder, sessionWorktree, type RunWorktree } from "../run/workspace.js";
-import { layDown, lockBuild, workspaceDir, type BuildDeps, type BuildResult } from "./build.js";
+import {
+  layDown,
+  lockBuild,
+  lockedFiles,
+  workspaceDir,
+  type BuildDeps,
+  type BuildResult,
+} from "./build.js";
 import {
   buildAnswerSchema,
   parseBuildReport,
@@ -46,14 +53,13 @@ import {
   pieceKind,
   writeTurn,
 } from "./build-turns.js";
-import { canonicalJson } from "./canonical-json.js";
 import { checkBuild, failureLine, type BuildCheckFailure } from "./check-build.js";
 import { reportPath, type ContainerBranch } from "./emit.js";
-import { sha256Hex } from "./hash.js";
 import { shellQuote } from "./hook-settings.js";
 import type { BuildFile, Manifest } from "./lower.js";
 import { applyMerges } from "./merge.js";
 import { containerRoot, containerSlugs } from "./pieces.js";
+import { withPluginCopies } from "./plugin-copies.js";
 import { applyShared, sharedContainer, sharedPath } from "./shared.js";
 import { buildRecord } from "./record.js";
 import { rule as libraryLabels } from "./rules/library-labels.js";
@@ -122,6 +128,7 @@ export type BuildFlowDeps = Omit<BuildDeps, "workspace"> & {
   guardCommand: string;
   hookCommand: string;
   runLogScript: string;
+  workspaceRunScript: string;
   onEvent?: (pendingId: string, event: BuildEvent) => void;
   signal?: AbortSignal;
   flows: Pick<FlowStore, "loadLatest">;
@@ -441,16 +448,6 @@ const questionErrors = (report: BuildReport): ValidationError[] =>
     message: `${question.nodeId}: ${question.text}`,
   }));
 
-const lockedFiles = (back: readonly BuildFile[], manifest: Manifest): BuildFile[] => {
-  const content = back.filter((file) => file.path !== manifestPath);
-  const files = Object.fromEntries(
-    content
-      .filter((file) => file.path !== reportPath)
-      .map((file) => [file.path, sha256Hex(file.content)]),
-  );
-  return [...content, { path: manifestPath, content: canonicalJson({ ...manifest, files }) }];
-};
-
 export type BuildResume = { session: BuildSessionEvent; round: number; turnsSent: number };
 
 export const buildResumeOf = (events: readonly BuildEvent[]): BuildResume | undefined => {
@@ -630,6 +627,7 @@ export async function runBuild(
           branches,
           realDir,
           runLogScript: deps.runLogScript,
+          workspaceRunScript: deps.workspaceRunScript,
         },
       }),
     );
@@ -877,7 +875,11 @@ export async function runBuild(
       failures = checkBuild({ laidDown: files, readBack: back, manifest, shared });
       if (failures.length === 0) {
         const { hash, manifest: locked } = await settled(
-          lockBuild(deps.fs, dir, lockedFiles(back, manifest)),
+          lockBuild(
+            deps.fs,
+            dir,
+            lockedFiles(withPluginCopies(back, manifest.containers), manifest),
+          ),
         );
         const record = buildRecord(dir, locked, identity, origin?.source);
         checkpoint();

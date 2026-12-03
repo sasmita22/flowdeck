@@ -10,6 +10,8 @@ export const flowDataPath = "flow.json";
 
 const stop = "stop";
 
+export const stepRetries = 2;
+
 export const flowDataSchema = z.object({
   start: z.array(z.string()),
   containers: z.array(
@@ -31,6 +33,7 @@ export const flowDataSchema = z.object({
     }),
   ),
   loops: z.array(z.object({ node: z.string(), cap: z.number() })),
+  retries: z.number(),
 });
 
 export type FlowData = z.infer<typeof flowDataSchema>;
@@ -70,5 +73,6 @@ export function flowData(flow: Flow, manifest: Pick<Manifest, "containers">): Fl
     loops: nodes.flatMap(({ node }) =>
       node.type === "loop" ? [{ node: node.id, cap: (node.settings as { cap: number }).cap }] : [],
     ),
+    retries: stepRetries,
   };
 }

@@ -2,55 +2,12 @@ import { describe, expect, it } from "vitest";
 import { flowData, flowDataSchema } from "../../../src/core/compiler/flow-data.js";
 import { lower } from "../../../src/core/compiler/lower.js";
 import type { Flow } from "../../../src/core/flow/schema.js";
-import {
-  agent,
-  branch,
-  flow,
-  fork,
-  join,
-  loop,
-  output,
-  sessionsWorkflow,
-  thenWire,
-  trigger,
-  wire,
-} from "../../fixtures/flow-builders.js";
+import { branchingWorkflow, sessionsWorkflow } from "../../fixtures/flow-builders.js";
 
 const dataOf = (input: Flow) =>
   flowData(input, lower(input, { name: "fix-login", values: {} }).manifest);
 
 const oneAgent = () => sessionsWorkflow([{ name: "main", repo: "/work/repo", branch: "main" }]);
-
-const branching = (): Flow =>
-  flow(
-    [
-      trigger("t"),
-      agent("p"),
-      loop("l", { settings: { condition: "tests pass", cap: 4, onCap: "ask" } }),
-      agent("la", { parent: "l" }),
-      branch("b", "proceed"),
-      fork("f"),
-      agent("x"),
-      agent("y"),
-      join("j"),
-      agent("h"),
-      output("o"),
-    ],
-    [
-      thenWire("t", "p"),
-      thenWire("p", "l"),
-      thenWire("l", "la"),
-      thenWire("l", "b"),
-      wire("b", "yes", "f", "in"),
-      wire("b", "no", "h", "in"),
-      thenWire("f", "x"),
-      thenWire("f", "y"),
-      thenWire("x", "j"),
-      thenWire("y", "j"),
-      thenWire("j", "o"),
-      thenWire("h", "o"),
-    ],
-  );
 
 const stepOf = (data: ReturnType<typeof dataOf>, node: string) => {
   const found = data.steps.find((step) => step.node === node);
@@ -99,39 +56,60 @@ describe("flowData", () => {
     });
   });
 
+  describe("names a retry limit of 2 for every step", () => {
+    it.each([
+      ["one Agent", oneAgent],
+      ["branches, forks and loops", branchingWorkflow],
+    ])("for %s", (_name, build) => {
+      const data = dataOf(build());
+
+      expect(data.retries).toBe(2);
+      expect(flowDataSchema.parse(data).retries).toBe(2);
+    });
+  });
+
   describe("branches, forks and loops", () => {
     it("hands a Branch over to both of its port targets", () => {
-      expect(sorted(stepOf(dataOf(branching()), "b").next)).toEqual(["f", "h"]);
+      expect(sorted(stepOf(dataOf(branchingWorkflow()), "b").next)).toEqual(["f", "h"]);
     });
 
     it("hands a Fork over to every branch head", () => {
-      expect(sorted(stepOf(dataOf(branching()), "f").next)).toEqual(["x", "y"]);
+      expect(sorted(stepOf(dataOf(branchingWorkflow()), "f").next)).toEqual(["x", "y"]);
     });
 
     it("hands a Loop over to its body entry and its exit, and lists it with its cap", () => {
-      const data = dataOf(branching());
+      const data = dataOf(branchingWorkflow());
 
       expect(sorted(stepOf(data, "l").next)).toEqual(["b", "la"]);
       expect(data.loops).toEqual([{ node: "l", cap: 4 }]);
     });
 
     it("names the Loop as the parent of a step inside it", () => {
-      expect(stepOf(dataOf(branching()), "la")).toMatchObject({ parent: "l", container: "main" });
+      expect(stepOf(dataOf(branchingWorkflow()), "la")).toMatchObject({
+        parent: "l",
+        container: "main",
+      });
     });
 
     it("parses with its own schema", () => {
-      expect(() => flowDataSchema.parse(dataOf(branching()))).not.toThrow();
+      expect(() => flowDataSchema.parse(dataOf(branchingWorkflow()))).not.toThrow();
     });
   });
 
   describe("carries no budget and no retry other than a Loop's cap", () => {
     it.each([
       ["one Agent", oneAgent],
-      ["branches, forks and loops", branching],
+      ["branches, forks and loops", branchingWorkflow],
     ])("for %s", (_name, build) => {
       const data = dataOf(build());
 
-      expect(Object.keys(data).sort()).toEqual(["containers", "loops", "start", "steps"]);
+      expect(Object.keys(data).sort()).toEqual([
+        "containers",
+        "loops",
+        "retries",
+        "start",
+        "steps",
+      ]);
       for (const container of data.containers) {
         expect(Object.keys(container).sort()).toEqual(["kind", "next", "slug", "worktree"]);
       }
@@ -145,7 +123,10 @@ describe("flowData", () => {
       for (const loopEntry of data.loops) {
         expect(Object.keys(loopEntry).sort()).toEqual(["cap", "node"]);
       }
-      expect(JSON.stringify(data)).not.toMatch(/budget|retr/i);
+      const withoutRetries = Object.fromEntries(
+        Object.entries(data).filter(([key]) => key !== "retries"),
+      );
+      expect(JSON.stringify(withoutRetries)).not.toMatch(/budget|retr/i);
     });
   });
 });

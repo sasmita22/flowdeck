@@ -167,6 +167,7 @@ const manifestText = (input: Flow, hash: string): string => {
     branch: "flowdeck/report",
     branchCreated: true,
     runLogScript: "flowdeck-run-log",
+    workspaceRunScript: "flowdeck-workspace-run",
     workspace: "/fd/workspaces/report",
   });
   const manifest = files.find((file) => file.path === "manifest.json");
@@ -3966,6 +3967,7 @@ describe("createEngineHandler", async () => {
             branchTip: (repo, branch) => git.branchTip(repo, branch),
             deleteRemoteBranch: (repo, branch, tip) => git.deleteRemoteBranch(repo, branch, tip),
             checkoutAt: (path) => git.checkoutAt(path),
+            switchBranch: (path, branch) => git.switchBranch(path, branch),
           },
         });
         const saved = flows.save(
@@ -4029,6 +4031,7 @@ describe("createEngineHandler", async () => {
             branchTip: (repo, branch) => git.branchTip(repo, branch),
             deleteRemoteBranch: (repo, branch, tip) => git.deleteRemoteBranch(repo, branch, tip),
             checkoutAt: (path) => git.checkoutAt(path),
+            switchBranch: (path, branch) => git.switchBranch(path, branch),
           },
         });
         const saved = flows.save(
@@ -4099,6 +4102,7 @@ describe("createEngineHandler", async () => {
             branchTip: (repo, branch) => git.branchTip(repo, branch),
             deleteRemoteBranch: (repo, branch, tip) => git.deleteRemoteBranch(repo, branch, tip),
             checkoutAt: (path) => git.checkoutAt(path),
+            switchBranch: (path, branch) => git.switchBranch(path, branch),
           },
         });
         const saved = flows.save(

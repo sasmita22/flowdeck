@@ -4,6 +4,7 @@ import { layDown } from "../../../src/core/compiler/build.js";
 import { emptyReport } from "../../../src/core/compiler/build-report.js";
 import { canonicalJson } from "../../../src/core/compiler/canonical-json.js";
 import { emit, workspaceClaudeMd, type EmitTarget } from "../../../src/core/compiler/emit.js";
+import { flowdeckPluginFiles } from "../../../src/core/compiler/flowdeck-plugin.js";
 import { guardHookFiles } from "../../../src/core/compiler/guard-hooks.js";
 import {
   buildHookCommand,
@@ -64,6 +65,7 @@ const fixSignup = {
 };
 
 const runLogScript = "module.exports = 'run log';\n";
+const workspaceRunScript = "module.exports = 'workspace run';\n";
 
 const lowered = (build = fixLogin) =>
   lower(sample(undefined, { repo: build.repo, branch: build.base }), {
@@ -84,6 +86,7 @@ const emitted = (build = fixLogin) => {
     branchCreated: build.branchCreated,
     workspace: build.workspace,
     runLogScript,
+    workspaceRunScript,
   });
 };
 
@@ -101,6 +104,16 @@ const summaryOf = (claudeMd: string) => {
 describe("emit", () => {
   it("lays down each container's plugin, settings and CLAUDE.md under its folder, and the report and manifest at the root, sorted by path", () => {
     expect(emitted().map((file) => file.path)).toEqual([
+      ".claude/settings.json",
+      ".claude/skills/flowdeck/.claude-plugin/plugin.json",
+      ".claude/skills/flowdeck/hooks/flowdeck-run-log.cjs",
+      ".claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs",
+      ".claude/skills/flowdeck/hooks/hooks.json",
+      ".claude/skills/flowdeck/skills/edit/SKILL.md",
+      ".claude/skills/flowdeck/skills/help/SKILL.md",
+      ".claude/skills/flowdeck/skills/run/SKILL.md",
+      ".claude/skills/flowdeck/skills/status/SKILL.md",
+      ".claude/skills/flowdeck/skills/stop/SKILL.md",
       "build-report.json",
       "manifest.json",
       "sessions/main/CLAUDE.md",
@@ -131,6 +144,24 @@ describe("emit", () => {
         expect(content, path).not.toContain("Blueprint:");
         expect(content, path).not.toContain(build.blueprint.name);
         expect(content, path).not.toMatch(new RegExp(`version ${build.blueprint.version}\\b`));
+      }
+    },
+  );
+
+  it.each([fixLogin, fixSignup])(
+    "writes the flowdeck plugin for $workspace at the build root, each file hashed in the manifest",
+    (build) => {
+      const files = emitted(build);
+      const manifest = JSON.parse(fileAt(files, "manifest.json")) as {
+        files: Record<string, string>;
+      };
+
+      for (const { path, content } of flowdeckPluginFiles(build.workspace, {
+        workspaceRunScript,
+        runLogScript,
+      })) {
+        expect(fileAt(files, path), path).toBe(content);
+        expect(manifest.files[path], path).toBe(createHash("sha256").update(content).digest("hex"));
       }
     },
   );
@@ -217,6 +248,7 @@ describe("emit", () => {
             branch: fixLogin.branch,
             branchCreated: true,
             runLogScript: "flowdeck-run-log",
+            workspaceRunScript: "flowdeck-workspace-run",
             workspace: fixLogin.workspace,
           }),
           inRoot("settings.json"),
@@ -389,6 +421,7 @@ describe("emit per container", () => {
         branch: "flowdeck/fix-login",
         branchCreated: true,
         runLogScript,
+        workspaceRunScript,
       },
     });
     expect(result.ok).toBe(true);
@@ -696,6 +729,7 @@ describe("emit per container", () => {
           branch: "flowdeck/fix-login",
           branchCreated: true,
           runLogScript: "flowdeck-run-log",
+          workspaceRunScript: "flowdeck-workspace-run",
         },
       });
 
