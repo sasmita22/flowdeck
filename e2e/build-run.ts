@@ -1,43 +1,96 @@
 import { expect, type Page } from "@playwright/test";
-import Database from "better-sqlite3";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { workspaceDir } from "../src/core/compiler/build.js";
 import {
-  buildDialogTestIds,
-  controlTestIds,
-  dialogTestIds,
-  pageTestIds,
-} from "../src/app/renderer/test-ids.js";
+  buildIdentityFile,
+  buildIdentitySchema,
+  type BuildIdentity,
+} from "../src/core/compiler/build-identity.js";
+import { flowDataPath, flowDataSchema } from "../src/core/compiler/flow-data.js";
+import { activeRunPath, runFolder, type RunState } from "../src/core/run/run-folder.js";
+import { buildDialogTestIds, controlTestIds, pageTestIds } from "../src/app/renderer/test-ids.js";
 
 export type BuildValues = Record<string, string | boolean>;
 
-const firstRow = <T>(home: string, sql: string, name: string): T | undefined => {
-  const db = new Database(join(home, "flowdeck.db"), { readonly: true });
-  try {
-    return db.prepare(sql).get(name) as T | undefined;
-  } finally {
-    db.close();
-  }
+export const buildIdentityOf = (home: string, id: string): BuildIdentity | undefined => {
+  const path = join(workspaceDir(home, id), buildIdentityFile);
+  return existsSync(path)
+    ? buildIdentitySchema.parse(JSON.parse(readFileSync(path, "utf8")))
+    : undefined;
 };
+
+export const builtIdsNamed = (home: string, name: string): string[] => {
+  const workspaces = join(home, "workspaces");
+  if (!existsSync(workspaces)) return [];
+  return readdirSync(workspaces).filter(
+    (id) =>
+      buildIdentityOf(home, id)?.name === name &&
+      existsSync(join(workspaceDir(home, id), flowDataPath)),
+  );
+};
+
+export const builtIdNamed = (home: string, name: string): string | undefined =>
+  builtIdsNamed(home, name)[0];
 
 export const buildIdNamed = (home: string, name: string): string => {
-  const row = firstRow<{ id: string }>(
-    home,
-    "SELECT id FROM builds WHERE name = ? AND deleted_at IS NULL",
-    name,
-  );
-  if (row === undefined) throw new Error(`no build named ${name} was recorded`);
-  return row.id;
+  const id = builtIdNamed(home, name);
+  if (id === undefined) throw new Error(`no build named ${name} was recorded`);
+  return id;
 };
 
-export async function runIdOf(home: string, buildId: string): Promise<string> {
-  const latestSql =
-    "SELECT id FROM runs WHERE build_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1";
-  await expect
-    .poll(() => firstRow<{ id: string }>(home, latestSql, buildId)?.id, { timeout: 20_000 })
-    .toBeDefined();
-  const row = firstRow<{ id: string }>(home, latestSql, buildId);
-  if (row === undefined) throw new Error(`no run of build ${buildId} was recorded`);
-  return row.id;
+export const workspaceRunId = (workspaceId: string, name: string): string =>
+  `${workspaceId}/${name}`;
+
+export const agentStepsOf = (home: string, workspaceId: string): string[] =>
+  flowDataSchema
+    .parse(JSON.parse(readFileSync(join(workspaceDir(home, workspaceId), flowDataPath), "utf8")))
+    .steps.filter((step) => step.type === "agent")
+    .map((step) => step.node);
+
+export const agentOutcome = (node: string, at: string): Record<string, unknown> => ({
+  at,
+  event: "PostToolUse",
+  sessionId: "s-e2e",
+  payload: {
+    hook_event_name: "PostToolUse",
+    tool_name: "Agent",
+    tool_input: { prompt: `NODE ${node}\nGo` },
+  },
+});
+
+export function writeRunFolder(
+  home: string,
+  workspaceId: string,
+  name: string,
+  { state, events = [] }: { state: Partial<RunState>; events?: readonly object[] },
+): string {
+  const ws = workspaceDir(home, workspaceId);
+  const folder = runFolder(ws, name);
+  mkdirSync(folder, { recursive: true });
+  const full: RunState = {
+    ticket: name,
+    brief: `${name} brief`,
+    repo: "",
+    branch: "",
+    worktree: ws,
+    step: null,
+    sessionName: null,
+    sessionId: null,
+    status: "running",
+    frontier: [],
+    branches: {},
+    retries: {},
+    failed: null,
+    ...state,
+  };
+  writeFileSync(join(folder, "state.json"), `${JSON.stringify(full, null, 2)}\n`);
+  writeFileSync(
+    join(folder, "events.jsonl"),
+    events.map((event) => `${JSON.stringify(event)}\n`).join(""),
+  );
+  if (full.status === "running") writeFileSync(activeRunPath(ws), name);
+  return workspaceRunId(workspaceId, name);
 }
 
 const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -66,53 +119,17 @@ export async function buildOnCanvas(
   return waitForBuilt(window, home, name);
 }
 
-export const buildWorktreePaths = (home: string, buildId: string): string[] => {
-  const db = new Database(join(home, "flowdeck.db"), { readonly: true });
-  try {
-    return (
-      db
-        .prepare("SELECT path FROM build_worktrees WHERE build_id = ? ORDER BY id")
-        .all(buildId) as { path: string }[]
-    ).map(({ path }) => path);
-  } finally {
-    db.close();
-  }
-};
+export const buildWorktreePaths = (home: string, buildId: string): string[] =>
+  (buildIdentityOf(home, buildId)?.containers ?? []).map(({ worktree }) => worktree);
 
 export async function waitForBuilt(window: Page, home: string, name: string): Promise<string> {
-  const builtSql = "SELECT id FROM builds WHERE name = ? AND deleted_at IS NULL";
-  await expect
-    .poll(() => firstRow<{ id: string }>(home, builtSql, name)?.id, { timeout: 20_000 })
-    .toBeDefined();
+  await expect.poll(() => builtIdNamed(home, name), { timeout: 20_000 }).toBeDefined();
   const buildId = buildIdNamed(home, name);
   await window.getByTestId("menu-builds").click();
   await expect(window.getByTestId(pageTestIds.buildCard(buildId))).toBeVisible({
     timeout: 20_000,
   });
   await window.getByTestId(pageTestIds.buildOpen(buildId)).click();
-  await expect(window.getByTestId(pageTestIds.buildDetailRun)).toBeVisible();
-  return buildId;
-}
-
-export async function startInRunDialog(window: Page): Promise<void> {
-  const dialog = window.getByTestId(dialogTestIds.dialog);
-  await expect(dialog).toBeVisible();
-  await window.getByTestId(dialogTestIds.start).click();
-  await expect(dialog).toBeHidden();
-}
-
-export async function runFromDetail(window: Page): Promise<void> {
-  await window.getByTestId(pageTestIds.buildDetailRun).click();
-  await startInRunDialog(window);
-}
-
-export async function buildAndRun(
-  window: Page,
-  home: string,
-  name: string,
-  values: BuildValues = {},
-): Promise<string> {
-  const buildId = await buildOnCanvas(window, home, name, values);
-  await runFromDetail(window);
+  await expect(window.getByTestId(pageTestIds.buildRuns)).toBeVisible();
   return buildId;
 }

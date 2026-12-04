@@ -1,5 +1,4 @@
 import { expect, test } from "@playwright/test";
-import Database from "better-sqlite3";
 import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,9 +7,10 @@ import { agent, flow, output, thenWire, trigger } from "../test/fixtures/flow-bu
 import { seedBlueprint, seedFlow } from "../test/fixtures/seed-flow.js";
 import { createTmpRepo, type TmpRepo } from "../test/fixtures/tmp-repo.js";
 import { launchOnCanvas, type LaunchedApp } from "../scripts/drive.js";
-import { waitForBuilt } from "./build-run.js";
+import { builtIdsNamed, waitForBuilt } from "./build-run.js";
 import { launchWithFakeClaude } from "./fake-claude.js";
 import { endSessionsOfHome } from "./own-sessions.js";
+import { pendingBuildsOnDisk } from "./build-progress-disk.js";
 
 let home: string;
 let launched: LaunchedApp | undefined;
@@ -49,15 +49,6 @@ const ticketFlow = () =>
     ],
     [thenWire("start", "a"), thenWire("a", "stop"), thenWire("c", "d")],
   );
-
-const rowsNamed = (table: "builds" | "pending_builds", name: string) => {
-  const db = new Database(join(home, "flowdeck.db"), { readonly: true });
-  try {
-    return db.prepare(`SELECT 1 FROM ${table} WHERE name = ?`).all(name);
-  } finally {
-    db.close();
-  }
-};
 
 const launchBuilder = async (blueprint: unknown) => {
   repo = await createTmpRepo({ commit: true });
@@ -109,8 +100,8 @@ test("Confirm before ignoring: Cancel builds nothing, Build anyway leaves the lo
   await window.getByTestId(buildDialogTestIds.ignoredCancel).click();
   await expect(window.getByTestId(buildDialogTestIds.dialog)).toBeHidden();
   await window.waitForTimeout(1000);
-  expect(rowsNamed("pending_builds", "loose-cancel")).toEqual([]);
-  expect(rowsNamed("builds", "loose-cancel")).toEqual([]);
+  expect(pendingBuildsOnDisk(home).filter(({ name }) => name === "loose-cancel")).toEqual([]);
+  expect(builtIdsNamed(home, "loose-cancel")).toEqual([]);
 
   await startBuild(window, "loose-anyway");
   await window.getByTestId(buildDialogTestIds.buildAnyway).click();
@@ -146,5 +137,5 @@ test("Nothing to confirm: a fully wired blueprint builds without the confirm ste
   await expect(window.getByTestId(buildDialogTestIds.dialog)).toBeHidden();
   await expect(window.getByTestId(buildDialogTestIds.ignored)).toHaveCount(0);
   await waitForBuilt(window, home, "wired");
-  expect(rowsNamed("builds", "wired")).toHaveLength(1);
+  expect(builtIdsNamed(home, "wired")).toHaveLength(1);
 });

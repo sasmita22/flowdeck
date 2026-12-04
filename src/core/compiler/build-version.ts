@@ -22,14 +22,15 @@ import {
 import {
   sessionBranch,
   type BuildEvent,
+  type BuildProgressStore,
   type BuildSessionEvent,
   type BuildStepNumber,
   type ComponentStatus,
   type SessionBranch,
 } from "../run/build-progress.js";
 import { teardownWorkspace, type TeardownDeps } from "../run/delete-build.js";
-import type { BuildSource, Store } from "../run/store.js";
 import { runsFolder, sessionWorktree, type RunWorktree } from "../run/workspace.js";
+import { listBuildSummaries } from "../run/workspace-reader.js";
 import {
   layDown,
   lockBuild,
@@ -61,7 +62,8 @@ import { applyMerges } from "./merge.js";
 import { containerRoot, containerSlugs } from "./pieces.js";
 import { withPluginCopies } from "./plugin-copies.js";
 import { applyShared, sharedContainer, sharedPath } from "./shared.js";
-import { buildRecord } from "./record.js";
+import { buildRecord, type BuildSource } from "./record.js";
+import { buildIdentity, buildIdentityFile, type BuildWorktree } from "./build-identity.js";
 import { rule as libraryLabels } from "./rules/library-labels.js";
 import { rule as libraryLoops } from "./rules/library-loops.js";
 import { rule as libraryUse } from "./rules/library-use.js";
@@ -83,15 +85,9 @@ export type BuildRequest = {
 
 export type BuildFlowDeps = Omit<BuildDeps, "workspace"> & {
   fs: BuildDeps["fs"] & TeardownDeps["fs"];
-  store: Pick<
-    Store,
-    | "recordBuild"
-    | "findBuildByName"
-    | "startPendingBuild"
-    | "appendBuildEvent"
-    | "endPendingBuild"
-    | "findPendingBuildByName"
-    | "addBuildWorktree"
+  buildProgress: Pick<
+    BuildProgressStore,
+    "startPendingBuild" | "appendBuildEvent" | "endPendingBuild" | "findPendingBuildByName"
   >;
   gitState: {
     read(folder: string): Promise<FolderState>;
@@ -221,10 +217,11 @@ async function requestProblems(
       },
     ];
   }
-  if (deps.store.findBuildByName(request.name) !== undefined) {
+  const built = await listBuildSummaries(deps.fs, deps.home);
+  if (built.some((build) => build.name === request.name)) {
     return [{ rule: "build-name", message: `A build named ${request.name} already exists.` }];
   }
-  if (deps.store.findPendingBuildByName(request.name) !== undefined) {
+  if (deps.buildProgress.findPendingBuildByName(request.name) !== undefined) {
     return [{ rule: "build-name", message: busy.name(request.name) }];
   }
   const sessions = sessionsOf(flow);
@@ -379,7 +376,7 @@ export async function startBuild(
   if (problems === undefined) return stoppedResult;
   if (problems.length > 0) return { ok: false, errors: problems };
   if (deps.signal?.aborted === true) return stoppedResult;
-  const start = deps.store.startPendingBuild({
+  const start = deps.buildProgress.startPendingBuild({
     flowId: origin?.source.flowId ?? `file:${request.name}`,
     version: origin?.source.version ?? 1,
     name: request.name,
@@ -475,6 +472,16 @@ const requestedBranch = (request: BuildRequest, buildId: string): SessionBranch 
     ? { branch: legacyBranchName(request.name, buildId), branchCreated: true }
     : { branch: request.branch.name, branchCreated: request.branch.mode === "new" };
 
+const laidWorktrees = (cuts: readonly { slug: string; worktree: RunWorktree }[]): BuildWorktree[] =>
+  cuts.map(({ slug, worktree }) => ({
+    container: slug,
+    repo: worktree.repo,
+    base: worktree.base,
+    branch: worktree.branch,
+    branchCreated: worktree.create,
+    path: worktree.path,
+  }));
+
 export async function runBuild(
   { pendingId }: StartedBuild,
   saved: Flow,
@@ -504,7 +511,7 @@ export async function runBuild(
   const waited = <T>(work: Promise<T>): Promise<T> => settled(untilStopped(deps.signal, work));
   const append = (event: BuildEvent) => {
     if (stopped()) return;
-    deps.store.appendBuildEvent(pendingId, event);
+    deps.buildProgress.appendBuildEvent(pendingId, event);
     deps.onEvent?.(pendingId, event);
   };
   const stage = async <T>(step: BuildStepNumber, work: () => Promise<T>): Promise<T> => {
@@ -515,7 +522,7 @@ export async function runBuild(
     return value;
   };
   const end = (outcome: "built" | "needs-you" | "failed", buildId?: string) =>
-    deps.store.endPendingBuild(
+    deps.buildProgress.endPendingBuild(
       pendingId,
       stopped()
         ? { outcome: "stopped", endedAt: deps.now() }
@@ -659,9 +666,10 @@ export async function runBuild(
     );
     report = latest;
     if (resume === undefined) {
-      for (const { slug, worktree } of cuts) {
+      for (const { worktree } of cuts) {
         const cut = {
           path: worktree.path,
+          repo: worktree.repo,
           branch: worktree.branch,
           base: worktree.base,
           branchCreated: worktree.create,
@@ -674,14 +682,6 @@ export async function runBuild(
           throw error;
         }
         workspace = { dir, worktrees: [...(workspace?.worktrees ?? []), worktree] };
-        deps.store.addBuildWorktree(id, {
-          container: slug,
-          repo: worktree.repo,
-          base: worktree.base,
-          branch: worktree.branch,
-          branchCreated: worktree.create,
-          path: worktree.path,
-        });
         append({ type: "worktree", status: "done", ...cut });
       }
     }
@@ -882,8 +882,21 @@ export async function runBuild(
           ),
         );
         const record = buildRecord(dir, locked, identity, origin?.source);
+        await settled(
+          deps.fs.writeFile(
+            `${dir}/${buildIdentityFile}`,
+            `${JSON.stringify(
+              buildIdentity({
+                name: record.name,
+                createdAt: deps.now(),
+                worktrees: laidWorktrees(cuts),
+              }),
+              null,
+              2,
+            )}\n`,
+          ),
+        );
         checkpoint();
-        deps.store.recordBuild(record);
         recorded = true;
         append({ type: "step", step: 5, status: "done", round });
         try {

@@ -17,7 +17,7 @@ import { hashBuild } from "../../../src/core/compiler/hash.js";
 import { buildHookCommand, runLogCommand } from "../../../src/core/compiler/hook-settings.js";
 import type { Manifest } from "../../../src/core/compiler/lower.js";
 import { withPluginCopies } from "../../../src/core/compiler/plugin-copies.js";
-import { verify } from "../../../src/core/compiler/verify.js";
+import { verify } from "../../fixtures/verify-build.js";
 import { parseFlow, type Flow } from "../../../src/core/flow/schema.js";
 import { FakeFileSystem } from "../../fakes/fake-file-system.js";
 import { build } from "../../fixtures/build.js";
@@ -526,6 +526,19 @@ describe("relockBuild", () => {
       (path) => before.get(path) !== after.get(path),
     );
     expect(changed.sort()).toEqual([editedCopy, "manifest.json"]);
+  });
+
+  it("keeps build.json byte for byte, and the relocked build verifies with it present", async () => {
+    const fs = new FakeFileSystem();
+    const { dir } = await lockedWithCopies(fs);
+    const identity = `${JSON.stringify({ name: "fix-login", createdAt: 1700, containers: [] })}\n`;
+    await fs.writeFile(`${dir}/build.json`, identity);
+    await fs.writeFile(`${dir}/${edited}`, "Edited from the terminal.");
+
+    const { hash } = await relockBuild(fs, dir);
+
+    expect(await fs.readFile(`${dir}/build.json`)).toBe(identity);
+    expect(await verify(dir, hash, { fs })).toEqual({ ok: true });
   });
 
   it("re-makes every container plugin copy byte for byte from its source, a file the edit adds included", async () => {

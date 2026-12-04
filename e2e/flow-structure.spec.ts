@@ -1,12 +1,10 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import Database from "better-sqlite3";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   containerTestIds,
   controlTestIds,
-  pageTestIds,
   paletteTestId,
   readoutTestIds,
 } from "../src/app/renderer/test-ids.js";
@@ -27,7 +25,7 @@ import { seedFlow } from "../test/fixtures/seed-flow.js";
 import { createTmpRepo, type TmpRepo } from "../test/fixtures/tmp-repo.js";
 import { type LaunchedApp } from "../scripts/drive.js";
 import { launchWithFakeClaude } from "./fake-claude.js";
-import { buildOnCanvas, runFromDetail } from "./build-run.js";
+import { agentStepsOf, buildOnCanvas } from "./build-run.js";
 import { endSessionsOfHome } from "./own-sessions.js";
 
 let home: string;
@@ -169,28 +167,6 @@ const darkShot = async (window: Page, name: string) => {
   await window.emulateMedia({ colorScheme: null });
 };
 
-const rows = <T>(sql: string, ...params: unknown[]): T[] => {
-  const db = new Database(join(home, "flowdeck.db"), { readonly: true });
-  try {
-    return db.prepare(sql).all(...params) as T[];
-  } finally {
-    db.close();
-  }
-};
-
-const latestRunId = () =>
-  rows<{ id: string }>("SELECT id FROM runs ORDER BY created_at DESC, rowid DESC LIMIT 1")[0]?.id;
-
-const kindsOf = (runId: string | undefined, nodeId: string) =>
-  rows<{ kind: string }>(
-    "SELECT kind FROM events WHERE run_id = ? AND node_id = ? ORDER BY seq",
-    runId,
-    nodeId,
-  ).map((row) => row.kind);
-
-const status = (window: Page, nodeId: string, round?: number) =>
-  window.getByTestId(pageTestIds.runStageStatus(latestRunId() ?? "no-run", nodeId, round));
-
 const seed = (input: Flow) => seedFlow(home, input, repo.path);
 
 test.beforeEach(async () => {
@@ -330,7 +306,7 @@ test("A fresh Loop says on the canvas that its body needs an Agent", async () =>
 });
 
 for (const container of ["loop"] as const) {
-  test("A Loop drawn in the app runs to done from its build", async () => {
+  test("A Loop drawn in the app builds with its Agent as a step", async () => {
     const drawn = workspaceFlow([at(trigger("start"), 0, 120), at(output("stop"), 700, 120)], []);
     seed({
       ...drawn,
@@ -379,29 +355,8 @@ for (const container of ["loop"] as const) {
     await expect(window.getByTestId(`node-issue-${id}`)).toHaveCount(0);
     await expect(window.getByTestId("node-issue-agent-1")).toHaveCount(0);
 
-    await buildOnCanvas(window, home, container);
-    await runFromDetail(window);
+    const buildId = await buildOnCanvas(window, home, container);
 
-    await expect(window.getByTestId(pageTestIds.runPageStatus)).toHaveText("done", {
-      timeout: 30_000,
-    });
-    await expect(status(window, id)).toHaveAttribute("data-status", "done");
-    const rounds = kindsOf(latestRunId(), id).filter((kind) => kind === "round");
-    expect(rounds).toHaveLength(1);
-    const runId = latestRunId() ?? "no-run";
-    const shownPerRound: string[][] = [];
-    for (const round of rounds.keys()) {
-      await expect(status(window, "agent-1", round + 1)).toHaveAttribute("data-status", "done");
-      await window.getByTestId(pageTestIds.runStage(runId, "agent-1", round + 1)).click();
-      const entries = window
-        .getByTestId(pageTestIds.runStageDetail(runId, "agent-1", round + 1))
-        .locator('[data-testid^="activity-entry-"]');
-      await expect(entries.first()).toBeVisible();
-      shownPerRound.push(
-        await entries.evaluateAll((found) => found.map((entry) => entry.dataset.testid ?? "")),
-      );
-    }
-    const shown = shownPerRound.flat();
-    expect(new Set(shown).size).toBe(shown.length);
+    expect(agentStepsOf(home, buildId)).toEqual(["agent-1"]);
   });
 }

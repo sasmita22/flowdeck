@@ -23,7 +23,7 @@ import {
 } from "../../src/core/compiler/build.js";
 import type { Manifest } from "../../src/core/compiler/lower.js";
 import { withPluginCopies } from "../../src/core/compiler/plugin-copies.js";
-import { verify } from "../../src/core/compiler/verify.js";
+import { verify } from "../fixtures/verify-build.js";
 import { parseFlow, type Flow } from "../../src/core/flow/schema.js";
 import {
   activeRunPath,

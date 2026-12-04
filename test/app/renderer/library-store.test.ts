@@ -2,17 +2,15 @@ import { describe, expect, it, vi } from "vitest";
 import type { FlowdeckBridge } from "../../../src/app/preload/bridge.js";
 import {
   blueprintKindLabel,
+  buildDeleteRefusal,
   createLibraryStore,
-  filterRunsByBuild,
   pinnedFirst,
   selectBuildCards,
   selectPicture,
-  selectRunBuildOptions,
-  selectRunCards,
   type LibraryBridge,
 } from "../../../src/app/renderer/library-store.js";
-import type { RunSummary } from "../../../src/core/run/store.js";
-import { thenWire } from "../../fixtures/flow-builders.js";
+import { runBuildOptions, runsOfBuild } from "../../../src/app/renderer/run-store.js";
+import type { WorkspaceRunSummary } from "../../../src/core/run/listing.js";
 
 const report = {
   flowId: "flow-a",
@@ -32,117 +30,11 @@ const report = {
 const flows = [report];
 
 const builds = [
-  {
-    id: "b-fix",
-    name: "fix-login",
-    dir: "/fd/workspaces/b-fix",
-    createdAt: 7,
-    source: { flowId: "flow-a", version: 2 },
-    blueprintName: "Old report",
-    blueprintVersion: 2,
-  },
-  {
-    id: "b-idle",
-    name: null,
-    dir: "/fd/workspaces/b-idle",
-    createdAt: 6,
-    source: { flowId: "flow-a", version: 2 },
-    blueprintName: "Old report",
-    blueprintVersion: 2,
-  },
-  {
-    id: "b-gap",
-    name: null,
-    dir: "/fd/workspaces/b-gap",
-    createdAt: 5,
-    source: { flowId: "flow-a", version: 1 },
-    blueprintName: null,
-    blueprintVersion: null,
-  },
-  {
-    id: "0123456789",
-    name: null,
-    dir: "/fd/builds/0123456789",
-    createdAt: 4,
-    blueprintName: null,
-    blueprintVersion: null,
-  },
+  { id: "b-fix", name: "fix-login", createdAt: 7, containers: [] },
+  { id: "b-idle", name: "idle", createdAt: 6, containers: [] },
+  { id: "b-gap", name: "gap", createdAt: 5, containers: [] },
+  { id: "0123456789", name: "old", createdAt: 4, containers: [] },
 ];
-
-const fromFixLogin = {
-  buildId: "b-fix",
-  source: { flowId: "flow-a", version: 2 },
-  buildName: "fix-login",
-  blueprintName: "Old report",
-  blueprintVersion: 2,
-};
-
-const runs = [
-  {
-    id: "run-2",
-    status: "interrupted",
-    createdAt: "2026-01-04T00:00:00.000Z",
-    endedAt: null,
-    totalCost: null,
-    nodeCount: 2,
-    ...fromFixLogin,
-    buildGone: false,
-    number: 2,
-    doneCount: 1,
-  },
-  {
-    id: "run-1",
-    status: "done",
-    createdAt: "2026-01-03T00:00:00.000Z",
-    endedAt: "2026-01-03T00:01:05.000Z",
-    totalCost: 0.25,
-    nodeCount: 2,
-    ...fromFixLogin,
-    buildGone: false,
-    number: 1,
-    doneCount: 2,
-  },
-  {
-    id: "run-idle",
-    status: "done",
-    buildId: "b-idle",
-    createdAt: "2026-01-02T00:00:00.000Z",
-    endedAt: "2026-01-02T00:01:00.000Z",
-    totalCost: null,
-    nodeCount: 1,
-    source: { flowId: "flow-a", version: 2 },
-    buildName: null,
-    blueprintName: "Old report",
-    blueprintVersion: 2,
-    buildGone: false,
-    number: 1,
-    doneCount: 1,
-  },
-  {
-    id: "run-old",
-    status: "done",
-    buildId: "0123456789",
-    createdAt: "2026-01-01T00:00:00.000Z",
-    endedAt: "2026-01-01T00:01:00.000Z",
-    totalCost: null,
-    nodeCount: 1,
-    buildName: null,
-    blueprintName: null,
-    blueprintVersion: null,
-    buildGone: false,
-    number: 1,
-    doneCount: 1,
-  },
-];
-
-const stages = {
-  session: { name: "main" },
-  nodes: [
-    { id: "s1", type: "agent", label: "Write" },
-    { id: "s2", type: "agent", label: "Review" },
-  ],
-  wires: [thenWire("s1", "s2")],
-};
 
 const picture = '<svgxmlns="http://www.w3.org/2000/svg"><rect data-kind="background"/></svg>';
 
@@ -166,7 +58,6 @@ const fakeBridge = () =>
   ({
     listFlows: vi.fn(async () => flows),
     listBuilds: vi.fn(async () => builds),
-    listRuns: vi.fn(async () => runs),
     renameFlow: vi.fn(async () => null),
     pinFlow: vi.fn(async () => null),
     deleteFlow: vi.fn(async () => null),
@@ -196,45 +87,27 @@ const fakeBridge = () =>
       path === "shop" ? shopEntries : [{ name: "x.ts", kind: "file" }],
     ),
     pendingBuildTree: vi.fn(async () => ({ paths: ["CLAUDE.md", "plugin/agents/a.md"] })),
-    loadRun: vi.fn(async () => ({
-      run: runs[1],
-      name: "Report",
-      stages,
-      snapshot: { runId: "run-1", status: "done", nodes: { s1: "done" } },
-      activity: [],
-    })),
   }) satisfies LibraryBridge & Partial<FlowdeckBridge>;
 
 describe("createLibraryStore", () => {
-  it("loads blueprints, builds and runs together", async () => {
+  it("loads blueprints and builds together", async () => {
     const bridge = fakeBridge();
     const library = createLibraryStore({ bridge });
 
     await library.getState().refresh();
 
-    expect(library.getState()).toMatchObject({ flows, builds, runs, loaded: true, error: null });
-  });
-
-  it("drops an old mark a build payload still carries", async () => {
-    const bridge = fakeBridge();
-    bridge.listBuilds.mockResolvedValueOnce(builds.map((build) => ({ ...build, old: true })));
-    const library = createLibraryStore({ bridge });
-
-    await library.getState().refresh();
-
-    expect(library.getState().builds).toHaveLength(builds.length);
-    for (const build of library.getState().builds) expect(build).not.toHaveProperty("old");
+    expect(library.getState()).toMatchObject({ flows, builds, loaded: true, error: null });
   });
 
   it("holds the error and keeps what it had when a list cannot be read", async () => {
     const bridge = fakeBridge();
     const library = createLibraryStore({ bridge });
     await library.getState().refresh();
-    bridge.listRuns.mockRejectedValueOnce(new Error("engine exited"));
+    bridge.listBuilds.mockRejectedValueOnce(new Error("engine exited"));
 
     await library.getState().refresh();
 
-    expect(library.getState()).toMatchObject({ runs, error: "engine exited" });
+    expect(library.getState()).toMatchObject({ builds, error: "engine exited" });
   });
 
   it("renames a blueprint and reloads the lists, or holds the error", async () => {
@@ -338,266 +211,56 @@ describe("createLibraryStore", () => {
   });
 });
 
-describe("openRun", () => {
-  it("loads one run to view, and forgets it on a failed load", async () => {
-    const bridge = fakeBridge();
-    const library = createLibraryStore({ bridge });
-
-    await library.getState().openRun("run-1");
-
-    expect(bridge.loadRun).toHaveBeenCalledWith({ runId: "run-1" });
-    expect(library.getState().viewedRun).toMatchObject({
-      name: "Report",
-      stages,
-      snapshot: { runId: "run-1", status: "done" },
-    });
-
-    bridge.loadRun.mockRejectedValueOnce(new Error("No run nope"));
-    await library.getState().openRun("nope");
-    expect(library.getState()).toMatchObject({ viewedRun: null, error: "No run nope" });
-  });
-});
-
-describe("an interrupted run", () => {
-  it("keeps the note that says why it stopped", async () => {
-    const bridge = fakeBridge();
-    const note = "Flowdeck closed while this run was going.";
-    bridge.loadRun.mockResolvedValueOnce({
-      run: { ...runs[1], status: "interrupted", endedAt: null },
-      name: "Report",
-      stages: { session: { name: "" }, nodes: [], wires: [] },
-      snapshot: { runId: "run-1", status: "interrupted", nodes: {} },
-      activity: [],
-      note,
-    } as never);
-    const library = createLibraryStore({ bridge });
-
-    await library.getState().openRun("run-1");
-
-    expect(library.getState().viewedRun?.note).toBe(note);
-  });
-});
-
 describe("cards", () => {
-  const withBlueprints = async (listed: typeof flows) => {
-    const bridge = fakeBridge();
-    bridge.listFlows.mockResolvedValue(listed);
-    const library = createLibraryStore({ bridge });
-    await library.getState().refresh();
-    return library.getState();
-  };
+  const summary = (
+    buildId: string,
+    ticket: string,
+    status: WorkspaceRunSummary["status"],
+  ): WorkspaceRunSummary => ({
+    id: `${buildId}/${ticket}`,
+    buildName: builds.find((build) => build.id === buildId)?.name ?? buildId,
+    ticket,
+    status,
+    step: null,
+  });
 
-  const buildCards = [
-    {
-      id: "b-fix",
-      name: "fix-login",
-      blueprint: "Old report",
-      version: 2,
-      createdAt: 7,
-      flowId: "flow-a",
-      run: { id: "run-2", status: "interrupted" },
-    },
-    {
-      id: "b-idle",
-      name: "Old report",
-      blueprint: "Old report",
-      version: 2,
-      createdAt: 6,
-      flowId: "flow-a",
-      run: { id: "run-idle", status: "done" },
-    },
-    {
-      id: "b-gap",
-      name: "b-gap",
-      blueprint: "",
-      version: null,
-      createdAt: 5,
-      flowId: "flow-a",
-      run: null,
-    },
-    {
-      id: "0123456789",
-      name: "0123456789",
-      blueprint: "",
-      version: null,
-      createdAt: 4,
-      flowId: null,
-      run: { id: "run-old", status: "done" },
-    },
+  const runs = [
+    summary("b-fix", "FD-1", "done"),
+    summary("b-fix", "FD-2", "running"),
+    summary("b-idle", "FD-3", "stopped"),
   ];
 
-  it("names each build card from the build and its snapshot with no blueprints listed", async () => {
-    expect(selectBuildCards(await withBlueprints([]))).toEqual(buildCards);
-  });
-
-  it("shows the blueprint name the build was made from, not the blueprint's name now", async () => {
-    expect(selectBuildCards(await withBlueprints(flows))).toEqual(buildCards);
-  });
-
-  it("names each run card from its build and snapshot with no blueprints listed", async () => {
-    expect(
-      selectRunCards(await withBlueprints([])).map(({ id, name, version }) => ({
-        id,
-        name,
-        version,
-      })),
-    ).toEqual([
-      { id: "run-2", name: "fix-login", version: 2 },
-      { id: "run-1", name: "fix-login", version: 2 },
-      { id: "run-idle", name: "Old report", version: 2 },
-      { id: "run-old", name: "0123456789", version: null },
+  it("gives each build card the run of that build that is in progress, or none", () => {
+    expect(selectBuildCards({ builds, runs })).toEqual([
+      { ...builds[0], run: { id: "b-fix/FD-2", ticket: "FD-2", status: "running" } },
+      { ...builds[1], run: null },
+      { ...builds[2], run: null },
+      { ...builds[3], run: null },
     ]);
   });
 
-  it("numbers each run card within its build and names it from the build, apart from the number", async () => {
-    const cards = selectRunCards(await withBlueprints([]));
+  it("refuses a build's delete naming its run in progress, and allows it with none", () => {
+    const [busy, idle] = selectBuildCards({ builds, runs });
 
-    expect(
-      cards.map(({ id, number, name, buildGone, doneCount, nodeCount }) => ({
-        id,
-        number,
-        name,
-        buildGone,
-        doneCount,
-        nodeCount,
-      })),
-    ).toEqual([
-      {
-        id: "run-2",
-        number: 2,
-        name: "fix-login",
-        buildGone: false,
-        doneCount: 1,
-        nodeCount: 2,
-      },
-      {
-        id: "run-1",
-        number: 1,
-        name: "fix-login",
-        buildGone: false,
-        doneCount: 2,
-        nodeCount: 2,
-      },
-      {
-        id: "run-idle",
-        number: 1,
-        name: "Old report",
-        buildGone: false,
-        doneCount: 1,
-        nodeCount: 1,
-      },
-      {
-        id: "run-old",
-        number: 1,
-        name: "0123456789",
-        buildGone: false,
-        doneCount: 1,
-        nodeCount: 1,
-      },
-    ]);
-    expect(cards.filter((card) => card.name.includes("#"))).toEqual([]);
+    expect(busy && buildDeleteRefusal(busy)).toBe("Stop run FD-2 first");
+    expect(idle && buildDeleteRefusal(idle)).toBeNull();
   });
 
-  it("never says a card is not from a blueprint", async () => {
-    const state = await withBlueprints([]);
-    const shown = JSON.stringify([selectBuildCards(state), selectRunCards(state)]);
-
-    expect(shown).not.toContain("Not from a blueprint");
-  });
-
-  it("carries a run's story line onto its card, and gives a run without one none", async () => {
-    const bridge = fakeBridge();
-    bridge.listRuns.mockResolvedValue([
-      { ...runs[1], storyLine: "Fix-login ended done after both stages." },
-      runs[2],
-    ] as never);
-    const library = createLibraryStore({ bridge });
-    await library.getState().refresh();
-
-    const [told, untold] = selectRunCards(library.getState());
-
-    expect(told?.storyLine).toBe("Fix-login ended done after both stages.");
-    expect(untold).not.toHaveProperty("storyLine");
-  });
-});
-
-describe("build filter", () => {
-  const goneFixLogin = {
-    id: "run-gone",
-    status: "done",
-    createdAt: "2026-01-05T00:00:00.000Z",
-    endedAt: "2026-01-05T00:01:00.000Z",
-    totalCost: 0.1,
-    nodeCount: 2,
-    ...fromFixLogin,
-    buildId: "b-fix-gone",
-    buildGone: true,
-    number: 1,
-    doneCount: 0,
-  };
-
-  const withGoneBuild = async () => {
-    const bridge = fakeBridge();
-    bridge.listRuns.mockResolvedValue([...runs, goneFixLogin]);
-    const library = createLibraryStore({ bridge });
-    await library.getState().refresh();
-    return library.getState();
-  };
-
-  it("offers each build once, named from the build or its id, and a gone build by its own name alone", async () => {
-    const { runs: listed } = await withGoneBuild();
-
-    expect(selectRunBuildOptions(listed)).toEqual([
+  it("offers each build of a listed run once, named from the build", () => {
+    expect(runBuildOptions(runs)).toEqual([
       { buildId: "b-fix", label: "fix-login" },
-      { buildId: "b-idle", label: "b-idle" },
-      { buildId: "0123456789", label: "0123456789" },
-      { buildId: "b-fix-gone", label: "fix-login" },
+      { buildId: "b-idle", label: "idle" },
     ]);
   });
 
-  it("shows no card for a deleted build, and keeps its runs' cards", async () => {
-    const state = await withGoneBuild();
-
-    expect(selectBuildCards(state).map((card) => card.id)).not.toContain("b-fix-gone");
-    expect(
-      selectRunCards(state)
-        .filter((card) => card.buildId === "b-fix-gone")
-        .map(({ id, name }) => ({ id, name })),
-    ).toEqual([{ id: "run-gone", name: "fix-login" }]);
-  });
-
-  it("keeps every run card with no build chosen, and only the chosen build's cards otherwise", async () => {
-    const cards = selectRunCards(await withGoneBuild());
-
-    expect(filterRunsByBuild(cards, undefined).map((card) => card.id)).toEqual([
-      "run-2",
-      "run-1",
-      "run-idle",
-      "run-old",
-      "run-gone",
+  it("keeps every run with no build chosen, and only the chosen build's runs otherwise", () => {
+    expect(runsOfBuild(runs, undefined).map((run) => run.id)).toEqual([
+      "b-fix/FD-1",
+      "b-fix/FD-2",
+      "b-idle/FD-3",
     ]);
-    expect(filterRunsByBuild(cards, "b-fix").map((card) => card.id)).toEqual(["run-2", "run-1"]);
-    expect(filterRunsByBuild(cards, "b-fix-gone").map((card) => card.id)).toEqual(["run-gone"]);
-  });
-
-  it("offers no build for a run that names none, and leaves it out once a build is chosen", () => {
-    const unbuilt: RunSummary = {
-      id: "run-old",
-      status: "done",
-      createdAt: "2026-01-01T00:00:00.000Z",
-      endedAt: "2026-01-01T00:01:00.000Z",
-      totalCost: null,
-      nodeCount: 1,
-      buildName: null,
-      blueprintName: null,
-      blueprintVersion: null,
-      buildGone: false,
-      number: 1,
-      doneCount: 1,
-    };
-
-    expect(selectRunBuildOptions([unbuilt])).toEqual([]);
-    expect(filterRunsByBuild(selectRunCards({ runs: [unbuilt] }), "0123456789")).toEqual([]);
+    expect(runsOfBuild(runs, "b-fix").map((run) => run.id)).toEqual(["b-fix/FD-1", "b-fix/FD-2"]);
+    expect(runsOfBuild(runs, "b-gap")).toEqual([]);
   });
 });
 
@@ -843,5 +506,72 @@ describe("blueprintKindLabel", () => {
       "session-library": "Session library",
       incomplete: "Incomplete",
     });
+  });
+});
+
+describe("build cards from disk", () => {
+  const diskBuilds = [
+    {
+      id: "ws-fix",
+      name: "fix-login",
+      createdAt: 7,
+      containers: [
+        {
+          container: "app",
+          repo: "/code/shop",
+          base: "main",
+          branch: "flowdeck/fix-login",
+          branchCreated: true,
+          worktree: "/fd/workspaces/ws-fix/sessions/app/repo",
+        },
+      ],
+    },
+    { id: "ws-search", name: "add-search", createdAt: 6, containers: [] },
+  ];
+
+  const loaded = async () => {
+    const bridge = fakeBridge();
+    bridge.listBuilds.mockResolvedValue(diskBuilds as never);
+    const library = createLibraryStore({ bridge });
+    await library.getState().refresh();
+    return library.getState();
+  };
+
+  it("loads the builds as the engine reads them from their workspaces", async () => {
+    const state = await loaded();
+
+    expect(state.error).toBeNull();
+    expect(state.builds).toEqual(diskBuilds);
+  });
+
+  it("gives each build card its name, date and containers, and no blueprint line or link", async () => {
+    const cards = selectBuildCards({ ...(await loaded()), runs: [] });
+
+    expect(cards).toEqual([
+      expect.objectContaining({
+        id: "ws-fix",
+        name: "fix-login",
+        createdAt: 7,
+        containers: diskBuilds[0]?.containers,
+      }),
+      expect.objectContaining({
+        id: "ws-search",
+        name: "add-search",
+        createdAt: 6,
+        containers: [],
+      }),
+    ]);
+    for (const card of cards) {
+      for (const gone of [
+        "blueprint",
+        "blueprintName",
+        "blueprintVersion",
+        "version",
+        "source",
+        "flowId",
+      ]) {
+        expect(card).not.toHaveProperty(gone);
+      }
+    }
   });
 });

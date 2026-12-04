@@ -3,8 +3,8 @@
 A Mac app for building and running multi-step Claude Code work by drawing it.
 
 Every step is a node, a saved group of nodes is a flow, and a session container marks what runs
-inside one Claude Code session. You press Run, and Flowdeck drives each session turn by turn,
-showing every question and approval in the app.
+inside one Claude Code session. You build a blueprint in the app, run the build from its workspace
+terminal with `/flowdeck:run <brief>`, and the app follows each run step by step.
 
 > **Status:** early. v1 (one session, drawn and run from the app) is being built ticket by ticket.
 > Nothing runs yet beyond the toolchain.
@@ -39,8 +39,10 @@ npm run check
 
 ```
 src/
-  core/       pure logic: flow schema, node types, validator, compiler, run state machine
-  ports/      interfaces: SessionHost, EventSource, Waiter, Store, ...
+  core/       pure logic: flow schema, node registry, validator, compiler, workspace and run readers
+  ports/      interfaces: BlueprintSessions, BuildAgents, BuildProgressStore, ConnectorSource,
+              EventSource, FileSystem, FlowStore, GitState, PermissionSource, RunFollower,
+              RunLock, SessionHost, ToolSocket, ToolStartSource, UsageSource, Worktree
   adapters/   real implementations: tmux, Claude Code, hook socket, SQLite, git
   app/        the Electron app: main, engine, preload, renderer
 test/fakes/   a fake for every port

@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -7,8 +7,6 @@ import { ClaudeBlueprintSessions } from "../../adapters/claude/claude-blueprint-
 import { ClaudeBuildAgents } from "../../adapters/claude/claude-build-agents.js";
 import { ClaudeCli } from "../../adapters/claude/claude-cli.js";
 import { ClaudeUserConnectors } from "../../adapters/claude/claude-connectors.js";
-import { ClaudeNarrator } from "../../adapters/claude/claude-narrator.js";
-import { openClaudeSession } from "../../adapters/claude/claude-session.js";
 import { parseTranscriptTurns } from "../../adapters/claude/transcript-turns.js";
 import { TranscriptUsage } from "../../adapters/claude/transcript-usage.js";
 import { GhPullRequests } from "../../adapters/gh/gh-pull-requests.js";
@@ -16,16 +14,17 @@ import { GhTokenSource } from "../../adapters/gh/gh-token-source.js";
 import { GitFolderState } from "../../adapters/git/git-state.js";
 import { GitWorktree } from "../../adapters/git/worktree.js";
 import { HookSocketServer } from "../../adapters/hook-socket/hook-socket-server.js";
+import { createDiskBuildProgressStore } from "../../adapters/node-fs/disk-build-progress-store.js";
+import { createNodeRunLock } from "../../adapters/node-fs/node-run-lock.js";
+import { createPollingRunFollower } from "../../adapters/node-fs/polling-run-follower.js";
 import { prepareKit } from "../../adapters/node-fs/kit-copy.js";
 import { NodeFileSystem } from "../../adapters/node-fs/node-file-system.js";
 import { HomeLock } from "../../adapters/process/home-lock.js";
 import { SqliteFlowStore } from "../../adapters/sqlite/flows.js";
 import { openDatabase, type MigrationReport } from "../../adapters/sqlite/open-database.js";
-import { SqliteStore } from "../../adapters/sqlite/sqlite-store.js";
 import { flowdeckSessionNames, sessionSocketPath } from "../../adapters/tmux/flowdeck-sessions.js";
 import { TmuxSessionHost } from "../../adapters/tmux/tmux-session-host.js";
 import { emptyEnvOf } from "../../core/env/empty-env.js";
-import { createAppWaiter } from "./app-waiter.js";
 import { userClaudeJsonPath } from "./claude-json-path.js";
 import {
   createEngineHandler,
@@ -67,7 +66,6 @@ const openStores = (): EngineStores => {
     });
     const [migrations] = reports;
     const stores = {
-      runs: new SqliteStore({ db }),
       flows: new SqliteFlowStore({ db }),
       ...(migrations === undefined ? {} : { migrations }),
     };
@@ -83,14 +81,11 @@ const post = (message: EngineMessage) => process.parentPort.postMessage(message)
 
 const fs = new NodeFileSystem();
 
-const waits = createAppWaiter({ push: post });
-
 const usage = new TranscriptUsage({
   findTranscript: (id) => transcriptReader().findTranscript(id),
 });
 
 const run: EngineHandlerOptions["run"] = {
-  fs,
   now: Date.now,
   startEvents: async (socketPath) => {
     await mkdir(dirname(socketPath), { recursive: true });
@@ -98,21 +93,10 @@ const run: EngineHandlerOptions["run"] = {
     await server.start();
     return {
       events: server,
-      permissions: server,
-      toolStarts: server,
       stop: () => server.stop(),
     };
   },
   usage,
-  compactions: usage,
-  openSession: async (options) => {
-    const sessions = new TmuxSessionHost({ socketName: options.sessionName });
-    return openClaudeSession(options, {
-      sessions,
-      claude: new ClaudeCli({ sessions }),
-      sessionId: options.claudeSessionId,
-    });
-  },
 };
 
 const kit = prepareKit({ sourceDir: join(__dirname, "kit"), home });
@@ -168,8 +152,10 @@ const createHandler = async () =>
   createEngineHandler({
     version: pkg.version,
     openStores,
+    buildProgress: createDiskBuildProgressStore(home),
+    runLock: createNodeRunLock(),
+    runFollower: createPollingRunFollower(),
     home,
-    userHome: homedir(),
     publish: post,
     prepareHooks: () =>
       prepareHooks({
@@ -183,26 +169,20 @@ const createHandler = async () =>
     kit: () => kit,
     runLogScript,
     workspaceRunScript,
-    isFolder: (path) => statSync(path, { throwIfNoEntry: false })?.isDirectory() === true,
     fs,
     connectors: new ClaudeUserConnectors({
       configPath: userClaudeJsonPath(process.env, homedir()),
     }),
     run,
-    waits,
     worktree: new GitWorktree(),
     gitState: new GitFolderState(),
     pullRequests: new GhPullRequests(),
     claudeConfig: runClaudeConfig,
-    sessionAlive: (name) => new TmuxSessionHost({ socketName: name }).has(name),
     endSession: (name) => new TmuxSessionHost({ socketName: name }).stop(name),
     flowdeckSessions: flowdeckSessionNames,
     sessionSocketPath,
-    answerDialogs: (name) =>
-      new ClaudeCli({ sessions: new TmuxSessionHost({ socketName: name }) }).waitUntilReady(name),
     homeLock: { acquire: lockHome },
     blueprint: await prepareBlueprint(),
-    narrator: new ClaudeNarrator({ home }),
     transcriptTurns: async (claudeSessionId) => {
       const transcript = await transcriptReader().findTranscript(claudeSessionId);
       return transcript === undefined

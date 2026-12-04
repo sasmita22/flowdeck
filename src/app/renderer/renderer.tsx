@@ -8,10 +8,8 @@ import { createBuildProgressStore } from "./build-progress-store.js";
 import { createAppStore } from "./app-store.js";
 import { createCanvasStore } from "./canvas/store.js";
 import { createFullTextStore } from "./inspector/full-text-store.js";
-import { createInspectorStore } from "./inspector/store.js";
 import { createLibraryStore } from "./library-store.js";
 import { createNavStore } from "./nav-store.js";
-import { createWaitStore } from "./inspector/wait-store.js";
 import { createRunStore, needsSessionSetup } from "./run-store.js";
 import { createSaveStore } from "./save-store.js";
 import { createShellStore } from "./shell-store.js";
@@ -44,17 +42,11 @@ function renderApp(root: HTMLElement) {
   void save.getState().open();
   const run = createRunStore({ bridge: window.flowdeck, save, canvas });
   void run.getState().connect();
+  run.getState().watchRuns();
   const terminal = createTerminalStore({ bridge: window.flowdeck });
   void terminal.getState().connect();
   const blueprintTerminal = createTerminalStore({ bridge: window.flowdeck });
   void blueprintTerminal.getState().connect();
-  const inspector = createInspectorStore({ bridge: window.flowdeck });
-  void inspector.getState().connect();
-  const wait = createWaitStore({ bridge: window.flowdeck });
-  void wait.getState().connect();
-  const fullText = createFullTextStore({
-    fetch: (runId, entryId) => window.flowdeck.stepFullText({ runId, entryId }),
-  });
   const buildFullText = createFullTextStore({
     fetch: (pendingId, entryId) => window.flowdeck.buildStepFullText({ pendingId, entryId }),
   });
@@ -75,16 +67,6 @@ function renderApp(root: HTMLElement) {
   });
   save.subscribe((next, previous) => {
     if (next.flowId !== previous.flowId) syncLibraries();
-  });
-  run.subscribe((next, previous) => {
-    const moved = Object.values(next.snapshots).some(
-      (snapshot) => previous.snapshots[snapshot.runId]?.status !== snapshot.status,
-    );
-    if (moved) void library.getState().refresh();
-  });
-  window.flowdeck.onStory((runId) => {
-    void library.getState().refresh();
-    if (library.getState().viewedRun?.run.id === runId) void library.getState().openRun(runId);
   });
   buildProgress.subscribe((next, previous) => {
     const locked = Object.values(next.entries).some(
@@ -120,9 +102,6 @@ function renderApp(root: HTMLElement) {
       save={save}
       run={run}
       terminal={terminal}
-      inspector={inspector}
-      wait={wait}
-      fullText={fullText}
       buildFullText={buildFullText}
       shell={shell}
       workspace={workspace}

@@ -4,7 +4,6 @@ import type { StoreApi } from "zustand/vanilla";
 import { ContainerPreview, NodePreview } from "../nodes/preview.js";
 import { PanelToggle } from "../panel-toggle.js";
 import { ResizeHandle, useShownWidth } from "../resize-handle.js";
-import type { RunView } from "../run-store.js";
 import type { ShellState } from "../shell-store.js";
 import { controlTestIds } from "../test-ids.js";
 import {
@@ -124,14 +123,12 @@ function LibraryEntry({ item, onAdd }: { item: LibraryItem; onAdd: (flowId: stri
 export function Palette({
   canvas,
   shell,
-  run,
 }: {
   canvas: StoreApi<CanvasState>;
   shell: StoreApi<ShellState>;
-  run: StoreApi<RunView>;
 }) {
   const open = useStore(shell, (state) => state.sidebarOpen);
-  const width = useShownWidth(shell, run, "sidebar");
+  const width = useShownWidth(shell, "sidebar");
   const summaries = useStore(canvas, (state) => state.librarySummaries);
   const openFlowId = useStore(canvas, (state) => state.openFlowId);
   const [query, setQuery] = useState("");
@@ -183,7 +180,6 @@ export function Palette({
         label="Drag to resize the node sidebar"
         testId={controlTestIds.sidebarResize}
         shell={shell}
-        run={run}
       />
     </>
   );

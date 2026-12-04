@@ -22,7 +22,7 @@ import { fakeBuildDeps } from "../../fixtures/fake-build-deps.js";
 import { sessionsWorkflow } from "../../fixtures/flow-builders.js";
 import { createTmpRepo, type TmpRepo } from "../../fixtures/tmp-repo.js";
 import { FakeFlowStore } from "../../fakes/fake-flow-store.js";
-import { FakeStore } from "../../fakes/fake-store.js";
+import { FakeBuildProgressStore } from "../../fakes/fake-build-progress-store.js";
 
 const run = promisify(execFile);
 
@@ -89,7 +89,7 @@ describe("a build with three session containers", () => {
       runLogScript: runLogShim,
       workspaceRunScript: "flowdeck-workspace-run",
       flows,
-      store: new FakeStore(),
+      buildProgress: new FakeBuildProgressStore(),
       fs,
       home,
       gitState: new GitFolderState(),

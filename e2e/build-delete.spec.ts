@@ -1,5 +1,4 @@
 import { expect, test, type Page } from "@playwright/test";
-import Database from "better-sqlite3";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -12,9 +11,10 @@ import { seedBlueprint } from "../test/fixtures/seed-flow.js";
 import { createTmpRepo, type TmpRepo } from "../test/fixtures/tmp-repo.js";
 import { type LaunchedApp } from "../scripts/drive.js";
 import { launchWithFakeClaude, type FakeAgentTurn } from "./fake-claude.js";
-import { buildAndRun, buildOnCanvas, runIdOf } from "./build-run.js";
+import { buildIdentityOf, buildOnCanvas, writeRunFolder } from "./build-run.js";
 import { endSessionsOfHome } from "./own-sessions.js";
 import { sessionWorktree } from "../src/core/run/workspace.js";
+import { buildEventsOnDisk, pendingBuildsOnDisk } from "./build-progress-disk.js";
 
 const run = promisify(execFile);
 const watchMs = 30_000;
@@ -22,15 +22,6 @@ const watchMs = 30_000;
 let home: string;
 let repo: TmpRepo;
 let launched: LaunchedApp | undefined;
-
-const rows = <T>(sql: string, ...params: string[]): T[] => {
-  const db = new Database(join(home, "flowdeck.db"), { readonly: true });
-  try {
-    return db.prepare(sql).all(...params) as T[];
-  } finally {
-    db.close();
-  }
-};
 
 const oneAgent = () => {
   const built = onWorkspaceMainFlow([agent("p1")], []);
@@ -90,21 +81,11 @@ const tmuxAlive = async (name: string) => {
 type BuildSession = { name: string; buildId: string };
 
 const buildSessions = (pendingId?: string): BuildSession[] =>
-  rows<{ body_json: string }>(
-    pendingId === undefined
-      ? "SELECT body_json FROM build_events"
-      : "SELECT body_json FROM build_events WHERE pending_id = ?",
-    ...(pendingId === undefined ? [] : [pendingId]),
-  )
-    .map((row) => JSON.parse(row.body_json) as { type: string } & BuildSession)
-    .filter((event) => event.type === "session");
+  buildEventsOnDisk(home, pendingId).flatMap((event) =>
+    event.type === "session" ? [{ name: event.name, buildId: event.buildId }] : [],
+  );
 
-const deletedAt = (buildId: string) =>
-  rows<{ deleted_at: number | null }>("SELECT deleted_at FROM builds WHERE id = ?", buildId)[0]
-    ?.deleted_at;
-
-const buildRows = (buildId: string) =>
-  rows<{ n: number }>("SELECT count(*) AS n FROM builds WHERE id = ?", buildId)[0]?.n;
+const recorded = (buildId: string) => buildIdentityOf(home, buildId) !== undefined;
 
 const toBuilds = async (window: Page) => {
   await window.getByTestId("menu-builds").click();
@@ -118,17 +99,16 @@ const openBlueprint = async (window: Page, flowId: string) => {
 };
 
 const startBuild = async (window: Page, name: string): Promise<string> => {
-  const before = new Set(
-    rows<{ id: string }>("SELECT id FROM pending_builds WHERE name = ?", name).map(({ id }) => id),
-  );
+  const idsNamed = () =>
+    pendingBuildsOnDisk(home)
+      .filter((pending) => pending.name === name)
+      .map(({ id }) => id);
+  const before = new Set(idsNamed());
   await window.getByTestId(controlTestIds.build).click();
   await window.getByTestId(buildDialogTestIds.name).fill(name);
   await window.getByTestId(buildDialogTestIds.confirm).click();
   await expect(window.getByTestId(buildDialogTestIds.dialog)).toBeHidden();
-  const started = () =>
-    rows<{ id: string }>("SELECT id FROM pending_builds WHERE name = ?", name)
-      .map(({ id }) => id)
-      .find((id) => !before.has(id));
+  const started = () => idsNamed().find((id) => !before.has(id));
   await expect.poll(started).toBeDefined();
   return started() ?? "";
 };
@@ -187,44 +167,31 @@ test("A built card has a ⋯ at its top right and no Delete button; the menu clo
   await expect(window.getByTestId(pageTestIds.deletePrompt)).toHaveCount(0);
 
   await expect(card).toBeVisible();
-  expect(deletedAt(buildId)).toBeNull();
+  expect(recorded(buildId)).toBe(true);
   expect(existsSync(worktreeOf(buildId))).toBe(true);
   expect(await flowdeckBranches()).toHaveLength(1);
 });
 
 test("While a build's run is going its ⋯ Delete is disabled; after Stop, Delete removes the card and its worktree and keeps the branch whose pull request it could not check", async () => {
   seedBlueprint(home, "Alpha", oneAgent(), repo.path);
-  const window = await launch({ turns: { p1: "hold" } });
-  const buildId = await buildAndRun(window, home, "busy");
-  const runId = await runIdOf(home, buildId);
-  await expect(window.getByTestId(pageTestIds.runStageStatus(runId, "p1"))).toHaveAttribute(
-    "data-status",
-    "sent",
-    { timeout: watchMs },
-  );
-  const [session] = rows<{ tmux_name: string }>(
-    "SELECT tmux_name FROM run_sessions WHERE run_id = ?",
-    runId,
-  );
-  const tmuxName = session?.tmux_name ?? "";
-  await expect.poll(() => tmuxAlive(tmuxName)).toBe(true);
+  const window = await launch({});
+  const buildId = await buildOnCanvas(window, home, "busy");
+  const runId = writeRunFolder(home, buildId, "FD-1", { state: { status: "running" } });
   const worktree = worktreeOf(buildId);
   await writeFile(join(worktree, "scratch.txt"), "uncommitted\n");
 
-  await window.getByTestId(pageTestIds.runBack).click();
   await toBuilds(window);
   const card = window.getByTestId(pageTestIds.buildCard(buildId));
   const del = window.getByTestId(pageTestIds.buildDelete(buildId));
   await window.getByTestId(pageTestIds.buildMenu(buildId)).click();
   await expect(del).toBeVisible();
-  await expect(del).toBeDisabled();
+  await expect(del).toBeDisabled({ timeout: watchMs });
   await expect(del).toHaveAttribute("aria-disabled", "true");
-  await expect(del).toHaveAttribute("title", "Stop or resume its run first");
+  await expect(del).toHaveAttribute("title", "Stop run FD-1 first");
   await del.click({ force: true });
   await expect(window.getByTestId(pageTestIds.deletePrompt)).toHaveCount(0);
   await expect(card).toBeVisible();
-  expect(await tmuxAlive(tmuxName)).toBe(true);
-  expect(buildRows(buildId)).toBe(1);
+  expect(recorded(buildId)).toBe(true);
 
   await window.keyboard.press("Escape");
   await window.getByTestId("menu-runs").click();
@@ -235,12 +202,11 @@ test("While a build's run is going its ⋯ Delete is disabled; after Stop, Delet
     "stopped",
     { timeout: watchMs },
   );
-  await expect.poll(() => tmuxAlive(tmuxName), { timeout: watchMs }).toBe(false);
 
   await window.getByTestId(pageTestIds.runBack).click();
   await toBuilds(window);
   await window.getByTestId(pageTestIds.buildMenu(buildId)).click();
-  await expect(del).toBeEnabled();
+  await expect(del).toBeEnabled({ timeout: watchMs });
   await del.click();
   await expect(window.getByTestId(pageTestIds.deletePromptWarning)).toBeVisible();
   await window.getByTestId(pageTestIds.deletePromptConfirm).click();
@@ -249,7 +215,7 @@ test("While a build's run is going its ⋯ Delete is disabled; after Stop, Delet
   await expect(window.getByTestId(pageTestIds.buildKept(buildId))).toContainText(
     "its pull request status could not be checked",
   );
-  expect(buildRows(buildId)).toBe(0);
+  expect(recorded(buildId)).toBe(false);
   expect(existsSync(worktree)).toBe(false);
   expect((await worktreePaths()).filter((path) => path.includes(buildId))).toEqual([]);
   expect(await flowdeckBranches()).toHaveLength(1);

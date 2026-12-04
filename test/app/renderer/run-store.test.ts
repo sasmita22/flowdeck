@@ -11,25 +11,15 @@ import {
   selectExistingBranches,
   selectKeptNote,
   selectKeptNotes,
-  selectLiveBadge,
-  selectNodeDisplay,
-  selectRunDisabled,
+  selectLiveRun,
   selectRunningCount,
-  selectRunSnapshot,
-  selectRunSummary,
-  selectSessionFailure,
-  selectStartedSessions,
   variableGroups,
-  type RunView,
 } from "../../../src/app/renderer/run-store.js";
 import { createSaveStore, type SaveBridge } from "../../../src/app/renderer/save-store.js";
-import type { BuildConfig, Flow, NodeType } from "../../../src/core/flow/schema.js";
+import type { BuildConfig, Flow } from "../../../src/core/flow/schema.js";
 import { blueprintVariables, type FoundVariable } from "../../../src/core/flow/variables.js";
 import { unknownLibraries } from "../../../src/core/flow/libraries.js";
 import { recommendedBranch } from "../../../src/core/run/branch-name.js";
-import type { RunEvent } from "../../../src/core/run/run-events.js";
-import { runSnapshot } from "../../../src/core/run/snapshot.js";
-import type { NodeState } from "../../../src/core/run/state.js";
 import {
   agent,
   branch,
@@ -47,30 +37,26 @@ import { flowSummary } from "../../fixtures/flow-summary.js";
 type RunBridge = Pick<
   FlowdeckBridge,
   | "buildVersion"
-  | "runBuild"
-  | "getRunState"
   | "onRunState"
-  | "runOptions"
   | "stopRun"
-  | "retryNode"
-  | "resumeRun"
-  | "runCost"
-  | "runPipeline"
-  | "onRunSessions"
   | "deleteBuild"
   | "deleteRun"
   | "deletePendingBuild"
   | "deletePreview"
   | "deletePendingPreview"
-  | "writeStory"
   | "defaultBranch"
   | "listBranches"
   | "checkedOutBranches"
   | "openFlow"
   | "expandFlow"
+  | "listRuns"
+  | "loadRun"
+  | "followRun"
+  | "unfollowRun"
+  | "followRuns"
+  | "unfollowRuns"
+  | "onRunsChanged"
 >;
-
-type Status = "running" | "done" | "failed" | "stopped" | "interrupted";
 
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
@@ -79,12 +65,6 @@ const deferred = <T>() => {
   });
   return { promise, resolve };
 };
-
-const snapshot = (
-  status: Status,
-  nodes: Record<string, NodeState> = { "agent-1": "waiting" },
-  runId = "run-1",
-) => ({ runId, status, nodes });
 
 const configured = (buildConfig: BuildConfig, buildModel = "sonnet"): Flow => {
   const base = onMainFlow(
@@ -111,30 +91,12 @@ const found: FoundVariable[] = [
 
 const fromCard = { flowId: "flow-b", version: 4, buildConfig: shopRepo, variables: found };
 
-const stage = (nodeId: string) => ({
-  nodeId,
-  type: "agent",
-  label: "Write",
-  status: "done",
-  retries: 0,
-  tokens: 10,
-  cost: 0.5,
-  decisions: [],
-  timeline: [],
-  activity: [],
-});
-
-const group = (name: string, status: string, items: unknown[]) => ({ name, status, items });
-
-const inWorkspace = (...items: unknown[]) => [group("workspace", "running", items)];
-
 const built = { kind: "built", id: "b-0f3a9c2e", hash: "h1", dir: "/fd/workspaces/b-0f3a9c2e" };
 
 const setup = async (
   options: {
     latest?: Flow | null;
     defaultBranch?: string;
-    runState?: Promise<unknown>;
     built?: Flow;
     branches?: string[];
     checkedOut?: Record<string, string>;
@@ -143,7 +105,6 @@ const setup = async (
 ) => {
   const calls: string[] = [];
   let pushListener: (value: unknown) => void = () => undefined;
-  let sessionsListener: (value: unknown) => void = () => undefined;
 
   const saveBridge = {
     saveFlow: vi.fn<(flow: unknown) => Promise<unknown>>(async () => {
@@ -170,40 +131,12 @@ const setup = async (
       calls.push("buildVersion");
       return built;
     }),
-    runBuild: vi.fn<FlowdeckBridge["runBuild"]>(async () => {
-      calls.push("runBuild");
-      return { kind: "started", runId: "run-1" };
-    }),
-    getRunState: vi.fn<FlowdeckBridge["getRunState"]>(
-      () => options.runState ?? Promise.resolve(null),
-    ),
     onRunState: vi.fn((listener: (value: unknown) => void) => {
       calls.push("onRunState");
       pushListener = listener;
       return () => {};
     }),
-    runOptions: vi.fn<FlowdeckBridge["runOptions"]>(async () => ({
-      kind: "choices",
-      variables: [],
-    })),
     stopRun: vi.fn<FlowdeckBridge["stopRun"]>(async () => ({ stopped: true })),
-    retryNode: vi.fn<FlowdeckBridge["retryNode"]>(async ({ runId }) => ({
-      kind: "started",
-      runId,
-    })),
-    resumeRun: vi.fn<FlowdeckBridge["resumeRun"]>(async ({ runId }) => ({
-      kind: "started",
-      runId,
-    })),
-    runCost: vi.fn<FlowdeckBridge["runCost"]>(async () => ({
-      nodes: [{ nodeId: "p1", tokens: 10, cost: 0.5, ms: 1000 }],
-      total: { tokens: 10, cost: 0.5, ms: 1000 },
-    })),
-    runPipeline: vi.fn<FlowdeckBridge["runPipeline"]>(async () => inWorkspace(stage("a1"))),
-    onRunSessions: vi.fn((listener: (value: unknown) => void) => {
-      sessionsListener = listener;
-      return () => {};
-    }),
     deleteBuild: vi.fn<FlowdeckBridge["deleteBuild"]>(async () => ({ ok: true })),
     deleteRun: vi.fn<FlowdeckBridge["deleteRun"]>(async () => undefined),
     deletePendingBuild: vi.fn<FlowdeckBridge["deletePendingBuild"]>(async () => undefined),
@@ -215,7 +148,13 @@ const setup = async (
       dirtyWorktree: false,
       unpushedBranch: false,
     })),
-    writeStory: vi.fn<FlowdeckBridge["writeStory"]>(async () => ({ ok: true })),
+    listRuns: vi.fn<FlowdeckBridge["listRuns"]>(async () => []),
+    loadRun: vi.fn<FlowdeckBridge["loadRun"]>(async () => null),
+    followRun: vi.fn<FlowdeckBridge["followRun"]>(async () => null),
+    unfollowRun: vi.fn<FlowdeckBridge["unfollowRun"]>(async () => null),
+    followRuns: vi.fn<FlowdeckBridge["followRuns"]>(async () => null),
+    unfollowRuns: vi.fn<FlowdeckBridge["unfollowRuns"]>(async () => null),
+    onRunsChanged: vi.fn<FlowdeckBridge["onRunsChanged"]>(() => () => {}),
     defaultBranch: vi.fn<FlowdeckBridge["defaultBranch"]>(async () => {
       calls.push("defaultBranch");
       return options.defaultBranch ?? "main";
@@ -243,114 +182,14 @@ const setup = async (
   const canvas = createCanvasStore({ ready: false });
   const save = createSaveStore({ bridge: saveBridge, canvas });
   await save.getState().open();
-  const timers = new Set<() => void>();
-  const every = vi.fn((_ms: number, fn: () => void) => {
-    timers.add(fn);
-    return () => timers.delete(fn);
-  });
-  const tick = async () => {
-    for (const fn of [...timers]) fn();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  };
-  const run = createRunStore({ bridge, save, canvas, every });
+  const run = createRunStore({ bridge, save, canvas });
   const push = (value: unknown) => pushListener(value);
-  const pushSessions = (value: unknown) => sessionsListener(value);
 
-  return { bridge, saveBridge, canvas, save, run, calls, push, pushSessions, tick };
+  return { bridge, saveBridge, canvas, save, run, calls, push };
 };
 
 const makeDirty = (canvas: ReturnType<typeof createCanvasStore>) =>
   canvas.getState().drop("gate", { x: 200, y: 0 });
-
-const card = (
-  run: { id: string; status: Status } | null = null,
-): { run: { id: string; status: Status } | null } => ({ run });
-
-describe("connect", () => {
-  it("keeps each pushed snapshot under its own run", async () => {
-    const { run, push } = await setup();
-    await run.getState().connect();
-
-    push(snapshot("running", { a: "sent" }, "run-1"));
-    push(snapshot("running", { b: "running" }, "run-2"));
-    push(snapshot("done", { a: "done" }, "run-1"));
-
-    expect(selectRunSnapshot(run.getState(), "run-1")).toEqual(
-      snapshot("done", { a: "done" }, "run-1"),
-    );
-    expect(selectRunSnapshot(run.getState(), "run-2")).toEqual(
-      snapshot("running", { b: "running" }, "run-2"),
-    );
-    expect(selectRunSnapshot(run.getState(), "run-3")).toBeNull();
-  });
-
-  it("ignores payloads that are not run snapshots", async () => {
-    const { run, push } = await setup();
-    await run.getState().connect();
-
-    push(snapshot("running"));
-    push({ runId: "run-1", status: "sideways", nodes: {} });
-    push({ nodes: "none" });
-    push("done");
-
-    expect(selectRunSnapshot(run.getState(), "run-1")).toEqual(snapshot("running"));
-  });
-});
-
-describe("view", () => {
-  it("fetches the run's state once, for a run that pushed before the window subscribed", async () => {
-    const { bridge, run } = await setup({
-      runState: Promise.resolve(snapshot("running", { g1: "needs-you" }, "run-7")),
-    });
-    await run.getState().connect();
-
-    await run.getState().view("run-7");
-
-    expect(bridge.getRunState).toHaveBeenCalledExactlyOnceWith("run-7");
-    expect(selectRunSnapshot(run.getState(), "run-7")).toEqual(
-      snapshot("running", { g1: "needs-you" }, "run-7"),
-    );
-  });
-
-  it("keeps a snapshot pushed while the fetch was out over the fetched one", async () => {
-    const fetched = deferred<unknown>();
-    const { run, push } = await setup({ runState: fetched.promise });
-    await run.getState().connect();
-
-    const viewing = run.getState().view("run-7");
-    push(snapshot("done", { g1: "done" }, "run-7"));
-    fetched.resolve(snapshot("running", { g1: "needs-you" }, "run-7"));
-    await viewing;
-
-    expect(selectRunSnapshot(run.getState(), "run-7")).toEqual(
-      snapshot("done", { g1: "done" }, "run-7"),
-    );
-  });
-
-  it("stores nothing when the run has no state or the answer is not a snapshot", async () => {
-    for (const answer of [null, { runId: "run-7", status: "sideways", nodes: {} }]) {
-      const { run } = await setup({ runState: Promise.resolve(answer) });
-      await run.getState().view("run-7");
-      expect(selectRunSnapshot(run.getState(), "run-7")).toBeNull();
-    }
-  });
-});
-
-describe("selectRunningCount", () => {
-  it("counts every run whose latest snapshot is running", async () => {
-    const { run, push } = await setup();
-    await run.getState().connect();
-    expect(selectRunningCount(run.getState())).toBe(0);
-
-    push(snapshot("running", {}, "run-1"));
-    push(snapshot("running", {}, "run-2"));
-    push(snapshot("done", {}, "run-3"));
-    expect(selectRunningCount(run.getState())).toBe(2);
-
-    push(snapshot("stopped", {}, "run-1"));
-    expect(selectRunningCount(run.getState())).toBe(1);
-  });
-});
 
 describe("the Build dialog", () => {
   it("opens from the canvas on the saved version, prefilled with the blueprint's repo, base and defaults", async () => {
@@ -1198,233 +1037,6 @@ describe("needsSessionSetup", () => {
   });
 });
 
-describe("runBuild", () => {
-  it("opens the run dialog without saving, building or starting a run", async () => {
-    const { bridge, canvas, run, calls } = await setup();
-    makeDirty(canvas);
-
-    await expect(run.getState().runBuild("b-1")).resolves.toBeNull();
-
-    expect(bridge.runOptions).toHaveBeenCalledWith({ buildId: "b-1" });
-    expect(bridge.runBuild).not.toHaveBeenCalled();
-    expect(calls).toEqual([]);
-    expect(run.getState().dialog).toEqual({ buildId: "b-1", variables: [], values: {} });
-  });
-
-  it.each([true, false])(
-    "opens the run dialog for every new run, then starts with auto %s",
-    async (auto) => {
-      const { bridge, run } = await setup();
-      await run.getState().runBuild("b-1");
-
-      await expect(run.getState().start({ auto })).resolves.toBe("run-1");
-
-      expect(bridge.runBuild).toHaveBeenCalledTimes(1);
-      expect(bridge.runBuild).toHaveBeenCalledWith({ buildId: "b-1", auto });
-      expect(run.getState().dialog).toBeNull();
-    },
-  );
-
-  it("pre-fills each yes/no variable the build offers with the build's value", async () => {
-    const { bridge, run } = await setup();
-    const variables = [
-      { name: "approved", value: true },
-      { name: "docs", value: false },
-    ];
-    bridge.runOptions.mockResolvedValueOnce({ kind: "choices", variables });
-
-    await run.getState().runBuild("b-1");
-
-    expect(run.getState().dialog).toEqual({
-      buildId: "b-1",
-      variables,
-      values: { approved: true, docs: false },
-    });
-  });
-
-  it("sends a changed value with the run, beside the values left as built", async () => {
-    const { bridge, run } = await setup();
-    bridge.runOptions.mockResolvedValueOnce({
-      kind: "choices",
-      variables: [
-        { name: "approved", value: true },
-        { name: "docs", value: false },
-      ],
-    });
-    await run.getState().runBuild("b-1");
-
-    run.getState().setRunValue("approved", false);
-    await run.getState().start({ auto: false });
-
-    expect(bridge.runBuild).toHaveBeenCalledWith({
-      buildId: "b-1",
-      auto: false,
-      variables: { approved: false, docs: false },
-    });
-  });
-
-  it("sends no variables for a build that offers none", async () => {
-    const { bridge, run } = await setup();
-    await run.getState().runBuild("b-1");
-    run.getState().setRunValue("approved", true);
-
-    await run.getState().start({ auto: true });
-
-    expect(bridge.runBuild).toHaveBeenCalledWith({ buildId: "b-1", auto: true });
-  });
-
-  it("cancel closes the run dialog without a run", async () => {
-    const { bridge, run } = await setup();
-    await run.getState().runBuild("b-1");
-
-    run.getState().cancelDialog();
-
-    expect(run.getState().dialog).toBeNull();
-    expect(bridge.runBuild).not.toHaveBeenCalled();
-  });
-
-  it("opens the run dialog again after a cancel", async () => {
-    const { run } = await setup();
-    await run.getState().runBuild("b-1");
-    run.getState().cancelDialog();
-
-    await run.getState().runBuild("b-1");
-
-    expect(run.getState().dialog).toEqual({ buildId: "b-1", variables: [], values: {} });
-  });
-
-  it("opens the run dialog again for Run again, and starts nothing until Start", async () => {
-    const { bridge, run } = await setup();
-    await run.getState().runBuild("b-1");
-    await run.getState().start({ auto: false });
-
-    await expect(run.getState().runBuild("b-1")).resolves.toBeNull();
-
-    expect(run.getState().dialog).toEqual({ buildId: "b-1", variables: [], values: {} });
-    expect(bridge.runBuild).toHaveBeenCalledTimes(1);
-
-    await run.getState().start({ auto: true });
-
-    expect(bridge.runBuild).toHaveBeenCalledTimes(2);
-    expect(bridge.runBuild).toHaveBeenLastCalledWith({ buildId: "b-1", auto: true });
-  });
-
-  it("holds the reason the run options refuse a build, without asking for options or starting it", async () => {
-    const { bridge, run } = await setup();
-    bridge.runOptions.mockResolvedValueOnce({
-      kind: "error",
-      message: "Running several sessions is not supported yet.",
-    });
-
-    await expect(run.getState().runBuild("b-1")).resolves.toBeNull();
-
-    expect(run.getState().error).toBe("Running several sessions is not supported yet.");
-    expect(run.getState().dialog).toBeNull();
-    expect(bridge.runBuild).not.toHaveBeenCalled();
-  });
-
-  it("holds the message of a refused run, and clears it once a run starts", async () => {
-    const { bridge, run } = await setup();
-    bridge.runBuild.mockResolvedValueOnce({
-      kind: "error",
-      message: "A run of this build is already in progress",
-    });
-
-    await run.getState().runBuild("b-1");
-    await expect(run.getState().start({ auto: false })).resolves.toBeNull();
-    expect(run.getState().error).toBe("A run of this build is already in progress");
-
-    await run.getState().start({ auto: false });
-    expect(run.getState().error).toBeNull();
-  });
-
-  it("holds an error when runBuild answers with something that is not a start result", async () => {
-    const { bridge, run } = await setup();
-    bridge.runBuild.mockResolvedValueOnce({ kind: "begun" });
-
-    await run.getState().runBuild("b-1");
-    await run.getState().start({ auto: false });
-
-    expect(run.getState().error).toEqual(expect.any(String));
-    expect(run.getState().error).not.toBe("");
-  });
-
-  it("starts another build while one is running", async () => {
-    const { bridge, run, push } = await setup();
-    await run.getState().connect();
-    push(snapshot("running", {}, "run-1"));
-    bridge.runBuild.mockResolvedValueOnce({ kind: "started", runId: "run-2" });
-
-    await run.getState().runBuild("b-2");
-
-    await expect(run.getState().start({ auto: false })).resolves.toBe("run-2");
-  });
-
-  it("does nothing while a run is starting", async () => {
-    const { bridge, run } = await setup();
-    const answer = deferred<unknown>();
-    bridge.runBuild.mockReturnValueOnce(answer.promise);
-
-    await run.getState().runBuild("b-1");
-    const first = run.getState().start({ auto: false });
-    await vi.waitFor(() => expect(bridge.runBuild).toHaveBeenCalledTimes(1));
-
-    expect(run.getState().starting).toBe(true);
-    await expect(run.getState().runBuild("b-2")).resolves.toBeNull();
-    expect(bridge.runBuild).toHaveBeenCalledTimes(1);
-
-    answer.resolve({ kind: "started", runId: "run-1" });
-    await first;
-    expect(run.getState().starting).toBe(false);
-  });
-});
-
-describe("selectRunDisabled", () => {
-  it("is false for a build that has never run, or whose last run ended", async () => {
-    const { run } = await setup();
-
-    expect(selectRunDisabled(run.getState(), card())).toBe(false);
-    expect(selectRunDisabled(run.getState(), card({ id: "run-1", status: "done" }))).toBe(false);
-    expect(selectRunDisabled(run.getState(), card({ id: "run-1", status: "stopped" }))).toBe(false);
-  });
-
-  it("is true while the build's run is running or interrupted", async () => {
-    const { run } = await setup();
-
-    expect(selectRunDisabled(run.getState(), card({ id: "run-1", status: "running" }))).toBe(true);
-    expect(selectRunDisabled(run.getState(), card({ id: "run-1", status: "interrupted" }))).toBe(
-      true,
-    );
-  });
-
-  it("follows the live snapshot of the build's run over its listed status", async () => {
-    const { run, push } = await setup();
-    await run.getState().connect();
-
-    push(snapshot("running", {}, "run-1"));
-    expect(selectRunDisabled(run.getState(), card({ id: "run-1", status: "done" }))).toBe(true);
-    expect(selectRunDisabled(run.getState(), card({ id: "run-2", status: "done" }))).toBe(false);
-
-    push(snapshot("done", {}, "run-1"));
-    expect(selectRunDisabled(run.getState(), card({ id: "run-1", status: "running" }))).toBe(false);
-  });
-
-  it("is true for every build while a run is starting", async () => {
-    const { bridge, run } = await setup();
-    const answer = deferred<unknown>();
-    bridge.runBuild.mockReturnValueOnce(answer.promise);
-    await run.getState().runBuild("b-1");
-    const first = run.getState().start({ auto: false });
-    await vi.waitFor(() => expect(bridge.runBuild).toHaveBeenCalledTimes(1));
-
-    expect(selectRunDisabled(run.getState(), card())).toBe(true);
-
-    answer.resolve({ kind: "started", runId: "run-1" });
-    await first;
-    expect(selectRunDisabled(run.getState(), card())).toBe(false);
-  });
-});
-
 describe("deleteBuild", () => {
   it("deletes the build by its id and shows nothing kept when nothing was", async () => {
     const { bridge, run } = await setup();
@@ -1665,38 +1277,22 @@ describe("confirming a delete", () => {
 });
 
 describe("deleteRun", () => {
-  it("deletes the run by its id and stops pointing the status bar at it", async () => {
-    const { bridge, run, push } = await setup();
-    await run.getState().connect();
-    push(snapshot("running", { a: "running" }, "run-1"));
+  it("deletes the run by its id", async () => {
+    const { bridge, run } = await setup();
 
     await expect(run.getState().deleteRun("run-1")).resolves.toBe(true);
 
     expect(bridge.deleteRun).toHaveBeenCalledExactlyOnceWith({ runId: "run-1" });
-    expect(run.getState().latestRunId).toBeNull();
     expect(run.getState().error).toBeNull();
   });
 
   it("answers that nothing was deleted and holds the engine's refusal as the error", async () => {
-    const { bridge, run, push } = await setup();
-    await run.getState().connect();
-    push(snapshot("running", { a: "running" }, "run-1"));
+    const { bridge, run } = await setup();
     bridge.deleteRun.mockRejectedValueOnce(new Error("Unknown run run-1"));
 
     await expect(run.getState().deleteRun("run-1")).resolves.toBe(false);
 
     expect(run.getState().error).toBe("Unknown run run-1");
-    expect(run.getState().latestRunId).toBe("run-1");
-  });
-
-  it("keeps the latest run when another run is deleted", async () => {
-    const { run, push } = await setup();
-    await run.getState().connect();
-    push(snapshot("running", { a: "running" }, "run-1"));
-
-    await run.getState().deleteRun("run-2");
-
-    expect(run.getState().latestRunId).toBe("run-1");
   });
 });
 
@@ -1720,64 +1316,7 @@ describe("deletePendingBuild", () => {
   });
 });
 
-describe("writeStory", () => {
-  it("marks the run writing while its story is written, sending one request while one is in flight", async () => {
-    const { bridge, run } = await setup();
-    const answer = deferred<unknown>();
-    bridge.writeStory.mockReturnValueOnce(answer.promise);
-
-    const first = run.getState().writeStory("run-1");
-    expect(run.getState().isWritingStory("run-1")).toBe(true);
-    expect(run.getState().isWritingStory("run-2")).toBe(false);
-    await run.getState().writeStory("run-1");
-
-    answer.resolve({ ok: true });
-    await first;
-
-    expect(bridge.writeStory).toHaveBeenCalledExactlyOnceWith({ runId: "run-1" });
-    expect(run.getState().isWritingStory("run-1")).toBe(false);
-    expect(run.getState().storyErrorFor("run-1")).toBeUndefined();
-  });
-
-  it("holds the error the engine answers as the run's write error, and clears it once a story is written", async () => {
-    const { bridge, run } = await setup();
-    bridge.writeStory.mockResolvedValueOnce({ ok: false, error: "narrator down" });
-
-    await run.getState().writeStory("run-1");
-
-    expect(run.getState().isWritingStory("run-1")).toBe(false);
-    expect(run.getState().storyErrorFor("run-1")).toBe("narrator down");
-    expect(run.getState().storyErrorFor("run-2")).toBeUndefined();
-
-    await run.getState().writeStory("run-1");
-
-    expect(run.getState().storyErrorFor("run-1")).toBeUndefined();
-  });
-
-  it("holds a failed request as the run's write error and stops writing", async () => {
-    const { bridge, run } = await setup();
-    bridge.writeStory.mockRejectedValueOnce(new Error("engine gone"));
-
-    await run.getState().writeStory("run-1");
-
-    expect(run.getState().isWritingStory("run-1")).toBe(false);
-    expect(run.getState().storyErrorFor("run-1")).toBe("engine gone");
-  });
-});
-
 describe("controls", () => {
-  it("stops, retries and resumes a run through the bridge", async () => {
-    const { bridge, run } = await setup();
-
-    await run.getState().stop("run-7");
-    await expect(run.getState().retry("run-7", "s1")).resolves.toBe("run-7");
-    await expect(run.getState().resume("run-7")).resolves.toBe("run-7");
-
-    expect(bridge.stopRun).toHaveBeenCalledWith({ runId: "run-7" });
-    expect(bridge.retryNode).toHaveBeenCalledWith({ runId: "run-7", nodeId: "s1" });
-    expect(bridge.resumeRun).toHaveBeenCalledWith({ runId: "run-7" });
-  });
-
   it("stops an interrupted run, with no live snapshot of it", async () => {
     const { bridge, run } = await setup();
 
@@ -1785,474 +1324,6 @@ describe("controls", () => {
 
     expect(bridge.stopRun).toHaveBeenCalledWith({ runId: "run-interrupted" });
     expect(run.getState().error).toBeNull();
-  });
-
-  it("holds the message when a retry or resume is refused", async () => {
-    const { bridge, run } = await setup();
-    bridge.resumeRun.mockResolvedValueOnce({ kind: "error", message: "nope" });
-
-    await expect(run.getState().resume("run-7")).resolves.toBeNull();
-
-    expect(run.getState().error).toBe("nope");
-  });
-
-  it("keeps the cost report of the run it was asked for", async () => {
-    const { run } = await setup();
-
-    await run.getState().loadCost("run-7");
-
-    expect(run.getState().cost).toEqual({
-      runId: "run-7",
-      report: {
-        nodes: [{ nodeId: "p1", tokens: 10, cost: 0.5, ms: 1000 }],
-        total: { tokens: 10, cost: 0.5, ms: 1000 },
-      },
-    });
-  });
-
-  it("refreshes a live run's pipeline and cost together while nothing else changes", async () => {
-    const { bridge, run, tick } = await setup();
-    await run.getState().loadPipeline("run-7");
-    await run.getState().loadCost("run-7");
-    bridge.runPipeline.mockResolvedValue(inWorkspace({ ...stage("p1"), cost: 0.0042 }));
-    bridge.runCost.mockResolvedValue({
-      nodes: [{ nodeId: "p1", tokens: 12, cost: 0.0042, ms: 1000 }],
-      total: { tokens: 12, cost: 0.0042, ms: 1000 },
-    });
-
-    run.getState().watchCost("run-7");
-    await tick();
-
-    expect(run.getState().pipelines["run-7"]?.[0]?.items[0]).toMatchObject({
-      nodeId: "p1",
-      cost: 0.0042,
-    });
-    expect(run.getState().cost?.report.nodes[0]?.cost).toBe(0.0042);
-  });
-
-  it("refreshes a run once per tick however many views watch it, until the last stops", async () => {
-    const { bridge, run, tick } = await setup();
-    const stopPipeline = run.getState().watchCost("run-7");
-    const stopCostTab = run.getState().watchCost("run-7");
-
-    await tick();
-    expect(bridge.runPipeline).toHaveBeenCalledTimes(1);
-
-    stopCostTab();
-    await tick();
-    expect(bridge.runPipeline).toHaveBeenCalledTimes(2);
-
-    stopPipeline();
-    await tick();
-    expect(bridge.runPipeline).toHaveBeenCalledTimes(2);
-  });
-
-  it("stops refreshing once the watch is ended", async () => {
-    const { bridge, run, tick } = await setup();
-    const stop = run.getState().watchCost("run-7");
-    await tick();
-    const pipelineCalls = bridge.runPipeline.mock.calls.length;
-    const costCalls = bridge.runCost.mock.calls.length;
-
-    stop();
-    await tick();
-
-    expect(pipelineCalls).toBeGreaterThan(0);
-    expect(bridge.runPipeline).toHaveBeenCalledTimes(pipelineCalls);
-    expect(bridge.runCost).toHaveBeenCalledTimes(costCalls);
-  });
-
-  it("keeps the round lines of a cost report", async () => {
-    const { bridge, run } = await setup();
-    const report = {
-      nodes: [
-        {
-          nodeId: "body",
-          tokens: 30,
-          cost: 0.9,
-          ms: 2000,
-          rounds: [
-            { round: 1, tokens: 10, cost: 0.2 },
-            { round: 2, tokens: 20, cost: 0.7 },
-          ],
-        },
-      ],
-      total: { tokens: 30, cost: 0.9, ms: 2000 },
-    };
-    bridge.runCost.mockResolvedValueOnce(report);
-
-    await run.getState().loadCost("run-7");
-
-    expect(run.getState().cost).toEqual({ runId: "run-7", report });
-  });
-});
-
-describe("the run pipeline", () => {
-  it("keeps the cost of each round of a loop", async () => {
-    const { bridge, run } = await setup();
-    const loop = {
-      ...stage("rounds"),
-      type: "loop",
-      label: "Until done",
-      rounds: [
-        { round: 1, tokens: 10, cost: 0.2, items: [{ ...stage("body"), cost: 0.2 }] },
-        { round: 2, tokens: 20, cost: 0.7, items: [{ ...stage("body"), tokens: 20, cost: 0.7 }] },
-      ],
-    };
-    bridge.runPipeline.mockResolvedValueOnce(inWorkspace(loop));
-
-    await run.getState().loadPipeline("run-7");
-
-    expect(run.getState().pipelines["run-7"]).toEqual(inWorkspace(loop));
-  });
-
-  it("keeps the pipeline the engine answers under each run it was asked for", async () => {
-    const { bridge, run } = await setup();
-    bridge.runPipeline.mockResolvedValueOnce(inWorkspace(stage("a1")));
-    bridge.runPipeline.mockResolvedValueOnce(inWorkspace(stage("b1")));
-
-    await run.getState().loadPipeline("run-7");
-    await run.getState().loadPipeline("run-8");
-
-    expect(bridge.runPipeline).toHaveBeenNthCalledWith(1, { runId: "run-7" });
-    expect(bridge.runPipeline).toHaveBeenNthCalledWith(2, { runId: "run-8" });
-    expect(run.getState().pipelines).toEqual({
-      "run-7": inWorkspace(stage("a1")),
-      "run-8": inWorkspace(stage("b1")),
-    });
-  });
-
-  it("replaces a run's pipeline with the newer answer", async () => {
-    const { bridge, run } = await setup();
-    bridge.runPipeline.mockResolvedValueOnce(inWorkspace(stage("a1")));
-    bridge.runPipeline.mockResolvedValueOnce(inWorkspace(stage("a1"), stage("a2")));
-
-    await run.getState().loadPipeline("run-7");
-    await run.getState().loadPipeline("run-7");
-
-    expect(run.getState().pipelines["run-7"]).toEqual(inWorkspace(stage("a1"), stage("a2")));
-  });
-
-  it("holds the message and keeps the pipeline it had when the engine refuses", async () => {
-    const { bridge, run } = await setup();
-    await run.getState().loadPipeline("run-7");
-    bridge.runPipeline.mockRejectedValueOnce(new Error("No run run-7"));
-
-    await run.getState().loadPipeline("run-7");
-
-    expect(run.getState().error).toBe("No run run-7");
-    expect(run.getState().pipelines["run-7"]).toEqual(inWorkspace(stage("a1")));
-  });
-});
-
-describe("a run with session containers", () => {
-  const node = (nodeId: string, label: string, status: NodeState) => ({
-    ...stage(nodeId),
-    label,
-    status,
-  });
-
-  const loaded = async (groups: unknown[], runId = "run-7") => {
-    const context = await setup();
-    context.bridge.runPipeline.mockResolvedValueOnce(groups);
-    await context.run.getState().loadPipeline(runId);
-    return context;
-  };
-
-  it("keeps android's stages under android, and shows them with their display", async () => {
-    const groups = [
-      group("workspace", "running", [node("ws-start", "Start", "done")]),
-      group("android", "running", [node("android-a1", "Build", "running")]),
-    ];
-    const { run } = await loaded(groups);
-    const view = {
-      snapshot: snapshot("running", { "ws-start": "done", "android-a1": "running" }, "run-7"),
-      pipeline: run.getState().pipelines["run-7"] ?? null,
-    };
-
-    expect(run.getState().pipelines["run-7"]).toEqual(groups);
-    expect(selectNodeDisplay(view, "android-a1")).toBe("running");
-  });
-
-  it("shows a container with no first event as not started once the run ends", async () => {
-    const groups = [
-      group("workspace", "done", [node("ws-wait", "Wait", "waiting")]),
-      group("android", "not-started", [node("android-a1", "Build", "waiting")]),
-    ];
-    const { run } = await loaded(groups);
-    const view = {
-      snapshot: snapshot("done", { "ws-wait": "waiting", "android-a1": "waiting" }, "run-7"),
-      pipeline: run.getState().pipelines["run-7"] ?? null,
-    };
-
-    expect(run.getState().pipelines["run-7"]?.[1]?.status).toBe("not-started");
-    expect(selectNodeDisplay(view, "android-a1")).toBe("not-started");
-    expect(selectNodeDisplay(view, "ws-wait")).toBe("waiting");
-  });
-
-  it("names the container and node of a failed session", async () => {
-    const { run } = await loaded([
-      group("workspace", "done", [node("ws-start", "Start", "done")]),
-      group("android", "failed", [node("android-a1", "Build", "failed")]),
-    ]);
-
-    expect(selectSessionFailure(run.getState(), "run-7")).toBe("Failed in android: Build");
-  });
-
-  it.each([
-    ["no node failed", "done"],
-    ["only a workspace node failed", "failed"],
-  ] as const)("names no session failure when %s", async (_case, workspaceState) => {
-    const { run } = await loaded([
-      group("workspace", workspaceState, [node("ws-a1", "Plan", workspaceState)]),
-      group("android", "done", [node("android-a1", "Build", "done")]),
-    ]);
-
-    expect(selectSessionFailure(run.getState(), "run-7")).toBeNull();
-  });
-
-  it("keeps the pushed started sessions of each run for the terminal", async () => {
-    const { run, pushSessions } = await setup();
-    await run.getState().connect();
-    const started = [
-      { container: "workspace", tmuxName: "fd-run-aaaa1111" },
-      { container: "android", tmuxName: "fd-run-bbbb2222" },
-    ];
-
-    pushSessions({ runId: "run-7", sessions: started });
-    pushSessions({ runId: "run-8", sessions: [started[0]] });
-    pushSessions({ runId: "run-7", sessions: "fd-run-cccc3333" });
-
-    expect(selectStartedSessions(run.getState(), "run-7")).toEqual(started);
-    expect(selectStartedSessions(run.getState(), "run-8")).toEqual([started[0]]);
-    expect(selectStartedSessions(run.getState(), "run-9")).toEqual([]);
-  });
-});
-
-describe("selectStage", () => {
-  it("selects nothing on a fresh run", async () => {
-    const { run } = await setup();
-
-    expect(run.getState().selectedStage["run-7"]).toBeUndefined();
-  });
-
-  it("keeps the selected stage, and its round, per run", async () => {
-    const { run } = await setup();
-
-    run.getState().selectStage("run-7", { nodeId: "a1" });
-    run.getState().selectStage("run-8", { nodeId: "l1", round: 2 });
-
-    expect(run.getState().selectedStage).toEqual({
-      "run-7": { nodeId: "a1" },
-      "run-8": { nodeId: "l1", round: 2 },
-    });
-
-    run.getState().selectStage("run-7", { nodeId: "a2" });
-
-    expect(run.getState().selectedStage["run-7"]).toEqual({ nodeId: "a2" });
-    expect(run.getState().selectedStage["run-8"]).toEqual({ nodeId: "l1", round: 2 });
-  });
-});
-
-describe("selectNodeDisplay", () => {
-  it("is null before any snapshot", () => {
-    expect(selectNodeDisplay({ snapshot: null }, "agent-1")).toBeNull();
-  });
-
-  it("maps each node's state to its display status, and is null for ids not in the snapshot", () => {
-    const view = { snapshot: snapshot("running", { a: "sent", b: "needs-you", c: "skipped" }) };
-
-    expect(selectNodeDisplay(view, "a")).toBe("sent");
-    expect(selectNodeDisplay(view, "b")).toBe("needs you");
-    expect(selectNodeDisplay(view, "c")).toBe("skipped");
-    expect(selectNodeDisplay(view, "zz")).toBeNull();
-  });
-  it("shows a Gate left waiting as stopped once the run is stopped, and as needs you while running", () => {
-    const nodes = { gate: "needs-you" } as const;
-
-    expect(selectNodeDisplay({ snapshot: snapshot("stopped", nodes) }, "gate")).toBe("stopped");
-    expect(selectNodeDisplay({ snapshot: snapshot("running", nodes) }, "gate")).toBe("needs you");
-  });
-});
-
-describe("selectRunSummary", () => {
-  const summaryOf = (value: ReturnType<typeof snapshot>, waiting = false) =>
-    selectRunSummary({ snapshot: value }, waiting);
-
-  it("is Idle before any snapshot", () => {
-    expect(selectRunSummary({ snapshot: null })).toBe("Idle");
-  });
-
-  it("counts done nodes while running", () => {
-    expect(
-      summaryOf(
-        snapshot("running", { a: "done", b: "done", c: "done", d: "running", e: "waiting" }),
-      ),
-    ).toBe("Running · 3 of 5 nodes done");
-  });
-
-  it("says Needs you when a node waits on the user", () => {
-    expect(summaryOf(snapshot("running", { a: "done", b: "needs-you" }))).toBe(
-      "Needs you · 1 of 2 nodes done",
-    );
-  });
-
-  it("says Failed when a node failed", () => {
-    expect(summaryOf(snapshot("failed", { a: "done", b: "failed" }))).toBe(
-      "Failed · 1 of 2 nodes done",
-    );
-  });
-
-  it("puts Needs you before Failed", () => {
-    expect(summaryOf(snapshot("running", { a: "failed", b: "needs-you" }))).toBe(
-      "Needs you · 0 of 2 nodes done",
-    );
-  });
-
-  it("says Needs you while a wait is open, though no node shows it", () => {
-    expect(summaryOf(snapshot("running", { a: "done", b: "waiting" }), true)).toBe(
-      "Needs you · 1 of 2 nodes done",
-    );
-  });
-
-  it("says Stopped for a stopped run", () => {
-    expect(summaryOf(snapshot("stopped", { a: "done", b: "running" }))).toBe(
-      "Stopped · 1 of 2 nodes done",
-    );
-  });
-
-  it("reads a stopped run as stopped, though its Gate still waits on the user", () => {
-    const nodes = { a: "done", gate: "needs-you" } as const;
-
-    expect(summaryOf(snapshot("stopped", nodes))).toBe("Stopped · 1 of 2 nodes done");
-    expect(summaryOf(snapshot("running", nodes))).toBe("Needs you · 1 of 2 nodes done");
-  });
-
-  it("says Done once every node is done and the run stopped running", () => {
-    expect(
-      summaryOf(snapshot("done", { a: "done", b: "done", c: "done", d: "done", e: "done" })),
-    ).toBe("Done · 5 of 5 nodes done");
-  });
-
-  it("leaves out the nodes of a session container that never started", () => {
-    const nodes = {
-      "ws-start": "done",
-      "ws-agent": "done",
-      "ws-stop": "done",
-      "android-start": "waiting",
-      "android-stop": "waiting",
-    } as const;
-    const pipeline = [
-      group("workspace", "done", [stage("ws-start"), stage("ws-agent"), stage("ws-stop")]),
-      group("android", "not-started", [stage("android-start"), stage("android-stop")]),
-    ];
-
-    expect(selectRunSummary({ snapshot: snapshot("done", nodes), pipeline } as RunView)).toBe(
-      "Done · 3 of 3 nodes done",
-    );
-  });
-
-  it("counts the nodes of a session container that started", () => {
-    const nodes = {
-      "ws-start": "done",
-      "ws-stop": "done",
-      "android-start": "done",
-      "android-stop": "waiting",
-      "ios-start": "waiting",
-      "ios-stop": "waiting",
-    } as const;
-    const pipeline = [
-      group("workspace", "done", [stage("ws-start"), stage("ws-stop")]),
-      group("android", "stopped", [stage("android-start"), stage("android-stop")]),
-      group("ios", "not-started", [stage("ios-start"), stage("ios-stop")]),
-    ];
-
-    expect(selectRunSummary({ snapshot: snapshot("done", nodes), pipeline } as RunView)).toBe(
-      "Done · 3 of 4 nodes done",
-    );
-  });
-});
-
-describe("selectRunSummary of a session run's snapshot", () => {
-  const then = (from: string, to: string, port = "out") => ({
-    kind: "then" as const,
-    from: { node: from, port },
-    to: { node: to, port: "in" },
-  });
-
-  const ran = (...ids: string[]): (RunEvent & { nodeId: string })[] =>
-    ids.flatMap((nodeId) => [
-      { nodeId, kind: "running" as const },
-      { nodeId, kind: "done" as const },
-    ]);
-
-  const summaryOf = (
-    session: { nodes: { id: string; type: NodeType }[]; wires: ReturnType<typeof then>[] },
-    events: (RunEvent & { nodeId: string })[],
-  ) =>
-    selectRunSummary({
-      snapshot: runSnapshot(
-        { runId: "r", status: "done", nodeIds: session.nodes.map((node) => node.id), events },
-        [session],
-      ),
-    });
-
-  it("counts every step of a finished forked session done", () => {
-    const forked = {
-      nodes: [
-        { id: "start", type: "trigger" as const },
-        { id: "f", type: "fork" as const },
-        { id: "a", type: "agent" as const },
-        { id: "b", type: "agent" as const },
-        { id: "j", type: "join" as const },
-        { id: "c", type: "agent" as const },
-        { id: "stop", type: "output" as const },
-      ],
-      wires: [
-        then("start", "f"),
-        then("f", "a"),
-        then("f", "b"),
-        then("a", "j"),
-        then("b", "j"),
-        then("j", "c"),
-        then("c", "stop"),
-      ],
-    };
-
-    expect(summaryOf(forked, ran("start", "a", "b", "c", "stop"))).toBe("Done · 7 of 7 nodes done");
-  });
-
-  it("does not count the skipped side of a finished Branch session", () => {
-    const branched = {
-      nodes: [
-        { id: "start", type: "trigger" as const },
-        { id: "br", type: "branch" as const },
-        { id: "a", type: "agent" as const },
-        { id: "g", type: "gate" as const },
-        { id: "stop", type: "output" as const },
-      ],
-      wires: [
-        then("start", "br"),
-        then("br", "a", "yes"),
-        then("br", "g", "no"),
-        then("a", "stop"),
-        then("g", "stop"),
-      ],
-    };
-
-    expect(summaryOf(branched, ran("start", "a", "stop"))).toBe("Done · 4 of 5 nodes done");
-  });
-});
-
-describe("selectLiveBadge", () => {
-  it("counts done nodes while running, says needs you first, and is null once finished", () => {
-    expect(selectLiveBadge(snapshot("running", { a: "done", b: "running", c: "waiting" }))).toBe(
-      "running · 1 of 3",
-    );
-    expect(selectLiveBadge(snapshot("running", { a: "done", b: "needs-you" }))).toBe("needs you");
-    expect(selectLiveBadge(snapshot("done", { a: "done" }))).toBeNull();
-    expect(selectLiveBadge(snapshot("stopped", { a: "done", gate: "needs-you" }))).toBeNull();
-    expect(selectLiveBadge(null)).toBeNull();
   });
 });
 
@@ -2611,5 +1682,291 @@ describe("variableGroups", () => {
 
   it("has only the host's group when no library is used", () => {
     expect(variableGroups([own])).toEqual([{ path: null, heading: null, variables: [own] }]);
+  });
+});
+
+describe("following runs from disk", () => {
+  const runId = "0f3a9c2e-1111-2222-3333-444455556666/FD-2";
+  const otherRunId = "0f3a9c2e-1111-2222-3333-444455556666/FD-1";
+
+  const detail = (status: "running" | "stopped", done: readonly string[] = []) => ({
+    status,
+    brief: "FD-2 Fix the login",
+    sessionId: "s-2",
+    resumeCommand: "cd /fd/workspaces/0f3a9c2e && claude --resume s-2",
+    events: done.map((node, n) => ({
+      at: `2026-12-03T10:00:0${n}Z`,
+      event: "PostToolUse",
+      sessionId: "s-2",
+      payload: { tool_name: "Agent", tool_input: { prompt: `NODE ${node}\nGo` } },
+    })),
+    steps: [
+      { node: "plan", state: done.includes("plan") ? "done" : "next" },
+      { node: "build", state: done.includes("plan") ? "next" : "waiting" },
+    ],
+  });
+
+  const summary = (ticket: string, status: "running" | "stopped" | "done") => ({
+    id: `0f3a9c2e-1111-2222-3333-444455556666/${ticket}`,
+    buildName: "fix-login",
+    ticket,
+    status,
+    step: null,
+  });
+
+  const following = async (lists: unknown[] = [[summary("FD-2", "running")]]) => {
+    const made = await setup();
+    let runStateListener: (value: unknown) => void = () => undefined;
+    let runsChanged: () => void = () => undefined;
+    const answers = [...lists];
+    const added = {
+      followRun: vi.fn<(payload: { runId: string }) => Promise<unknown>>(async () => null),
+      unfollowRun: vi.fn<(payload: { runId: string }) => Promise<unknown>>(async () => null),
+      followRuns: vi.fn(async () => null),
+      unfollowRuns: vi.fn(async () => null),
+      listRuns: vi.fn(async () => (answers.length > 1 ? answers.shift() : answers[0])),
+      loadRun: vi.fn<(payload: { runId: string }) => Promise<unknown>>(async () =>
+        detail("running"),
+      ),
+      onRunsChanged: vi.fn((listener: () => void) => {
+        runsChanged = listener;
+        return () => {};
+      }),
+      onRunState: vi.fn((listener: (value: unknown) => void) => {
+        runStateListener = listener;
+        return () => {};
+      }),
+    };
+    Object.assign(made.bridge, added);
+    await made.run.getState().connect();
+    return {
+      ...made,
+      added,
+      pushRunState: (value: unknown) => runStateListener(value),
+      changeRuns: () => runsChanged(),
+    };
+  };
+
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("follows a run while it is open: loads it, follows it, and unfollows it on leaving", async () => {
+    const { run, added } = await following();
+
+    const leave = run.getState().watchRun(runId);
+    await settle();
+
+    expect(added.loadRun).toHaveBeenCalledWith({ runId });
+    expect(added.followRun).toHaveBeenCalledWith({ runId });
+    expect(added.unfollowRun).not.toHaveBeenCalled();
+    expect(run.getState().runDetails[runId]).toEqual(detail("running"));
+
+    leave();
+
+    expect(added.unfollowRun).toHaveBeenCalledWith({ runId });
+  });
+
+  it("replaces the open run's steps, events and status with each run-state push for it", async () => {
+    const { run, pushRunState } = await following();
+    run.getState().watchRun(runId);
+    await settle();
+
+    pushRunState({ runId, ...detail("stopped", ["plan"]) });
+
+    expect(run.getState().runDetails[runId]).toMatchObject(detail("stopped", ["plan"]));
+    expect(run.getState().runDetails[otherRunId]).toBeUndefined();
+  });
+
+  it("ignores a run-state push that is not a run detail", async () => {
+    const { run, pushRunState } = await following();
+    run.getState().watchRun(runId);
+    await settle();
+
+    pushRunState({ runId, status: "sideways", steps: "none" });
+
+    expect(run.getState().runDetails[runId]).toEqual(detail("running"));
+  });
+
+  it("follows the runs list while it is open, and unfollows it on leaving", async () => {
+    const { run, added } = await following();
+
+    const leave = run.getState().watchRuns();
+    await settle();
+
+    expect(added.followRuns).toHaveBeenCalledTimes(1);
+    expect(added.listRuns).toHaveBeenCalledTimes(1);
+    expect(run.getState().runs).toEqual([summary("FD-2", "running")]);
+    expect(added.unfollowRuns).not.toHaveBeenCalled();
+
+    leave();
+
+    expect(added.unfollowRuns).toHaveBeenCalledTimes(1);
+  });
+
+  it("reloads the runs list on each runs-changed push", async () => {
+    const { run, added, changeRuns } = await following([
+      [summary("FD-2", "running")],
+      [summary("FD-2", "stopped"), summary("FD-3", "running")],
+    ]);
+    run.getState().watchRuns();
+    await settle();
+
+    changeRuns();
+    await settle();
+
+    expect(added.listRuns).toHaveBeenCalledTimes(2);
+    expect(run.getState().runs).toEqual([summary("FD-2", "stopped"), summary("FD-3", "running")]);
+  });
+
+  it("keeps following the runs list app-wide after a page that watched it leaves", async () => {
+    const { run, added } = await following();
+
+    const leaveApp = run.getState().watchRuns();
+    const leavePage = run.getState().watchRuns();
+    await settle();
+    leavePage();
+
+    expect(added.followRuns).toHaveBeenCalledTimes(1);
+    expect(added.unfollowRuns).not.toHaveBeenCalled();
+
+    leaveApp();
+
+    expect(added.unfollowRuns).toHaveBeenCalledTimes(1);
+  });
+
+  it("counts the running runs and picks the one that started last, from the disk run summaries", async () => {
+    const { run, changeRuns } = await following([
+      [summary("FD-1", "running"), summary("FD-2", "done")],
+      [summary("FD-3", "running"), summary("FD-1", "running"), summary("FD-2", "done")],
+      [summary("FD-3", "stopped"), summary("FD-1", "running")],
+      [summary("FD-1", "done")],
+    ]);
+    const live = () => selectLiveRun(run.getState())?.ticket ?? null;
+    run.getState().watchRuns();
+    await settle();
+
+    expect(selectRunningCount(run.getState())).toBe(1);
+    expect(live()).toBe("FD-1");
+
+    changeRuns();
+    await settle();
+
+    expect(selectRunningCount(run.getState())).toBe(2);
+    expect(live()).toBe("FD-3");
+
+    changeRuns();
+    await settle();
+
+    expect(selectRunningCount(run.getState())).toBe(1);
+    expect(live()).toBe("FD-1");
+
+    changeRuns();
+    await settle();
+
+    expect(selectRunningCount(run.getState())).toBe(0);
+    expect(live()).toBeNull();
+  });
+
+  const refusedDelete = async (lists?: unknown[]) => {
+    const made = await following(lists);
+    made.bridge.deleteRun.mockRejectedValueOnce(
+      new Error("Run FD-2 is in progress; stop it before deleting"),
+    );
+    return made;
+  };
+
+  it("keeps a refused run delete's error while the run stays open and running", async () => {
+    const { run, pushRunState } = await refusedDelete();
+    run.getState().watchRun(runId);
+    await settle();
+
+    await run.getState().deleteRun(runId);
+    pushRunState({ runId, ...detail("running") });
+
+    expect(run.getState().error).toBe("Run FD-2 is in progress; stop it before deleting");
+  });
+
+  it("clears a refused run delete's error on leaving the run page", async () => {
+    const { run } = await refusedDelete();
+    const leave = run.getState().watchRun(runId);
+    await settle();
+
+    await run.getState().deleteRun(runId);
+    leave();
+
+    expect(run.getState().error).toBeNull();
+  });
+
+  it("clears a refused run delete's error on leaving the runs list", async () => {
+    const { run } = await refusedDelete();
+    run.getState().watchRuns();
+    const leavePage = run.getState().watchRuns();
+    await settle();
+
+    await run.getState().deleteRun(runId);
+    leavePage();
+
+    expect(run.getState().error).toBeNull();
+  });
+
+  it("clears a refused run delete's error once the run's push says it is no longer running", async () => {
+    const { run, pushRunState } = await refusedDelete();
+    run.getState().watchRun(runId);
+    await settle();
+
+    await run.getState().deleteRun(runId);
+    pushRunState({ runId, ...detail("stopped") });
+
+    expect(run.getState().error).toBeNull();
+  });
+
+  it("clears a refused run delete's error once the runs list shows it no longer running", async () => {
+    const { run, changeRuns } = await refusedDelete([
+      [summary("FD-2", "running")],
+      [summary("FD-2", "running")],
+      [summary("FD-2", "stopped")],
+    ]);
+    run.getState().watchRuns();
+    await settle();
+    await run.getState().deleteRun(runId);
+
+    changeRuns();
+    await settle();
+
+    expect(run.getState().error).toBe("Run FD-2 is in progress; stop it before deleting");
+
+    changeRuns();
+    await settle();
+
+    expect(run.getState().error).toBeNull();
+  });
+
+  it("leaves an error that replaced the refused run delete's error", async () => {
+    const { run, bridge } = await refusedDelete();
+    const leave = run.getState().watchRun(runId);
+    await settle();
+    await run.getState().deleteRun(runId);
+    bridge.stopRun.mockRejectedValueOnce(new Error("Run FD-2 is not in progress"));
+    await run.getState().stop(runId);
+
+    leave();
+
+    expect(run.getState().error).toBe("Run FD-2 is not in progress");
+  });
+
+  it("follows nothing until a run or the runs list is opened", async () => {
+    const { added } = await following();
+
+    expect(added.followRun).not.toHaveBeenCalled();
+    expect(added.followRuns).not.toHaveBeenCalled();
+  });
+
+  it("stops a run through stop-run and shows the refusal's text", async () => {
+    const { bridge, run } = await following();
+    bridge.stopRun.mockRejectedValueOnce(new Error("Run FD-1 is not in progress"));
+
+    await run.getState().stop(otherRunId);
+
+    expect(bridge.stopRun).toHaveBeenCalledWith({ runId: otherRunId });
+    expect(run.getState().error).toBe("Run FD-1 is not in progress");
   });
 });

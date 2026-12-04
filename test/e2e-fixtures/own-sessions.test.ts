@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { endSessionsOfHome, sessionsOfHome } from "../../e2e/own-sessions.js";
-import { openDatabase } from "../../src/adapters/sqlite/open-database.js";
 import { TmuxSessionHost } from "../../src/adapters/tmux/tmux-session-host.js";
 import { killTmuxServer } from "../fixtures/live-claude.js";
 
@@ -34,17 +33,6 @@ describe("ending the tmux sessions of a test's home", () => {
       () => true,
       () => false,
     );
-
-  const recordRunSessions = (names: string[]) => {
-    const db = openDatabase({ path: join(home, "flowdeck.db") });
-    db.pragma("foreign_keys = OFF");
-    const insert = db.prepare(
-      "INSERT INTO run_sessions (run_id, tmux_name, cwd, claude_session_id, status) VALUES ('run', ?, ?, 'claude', 'open')",
-    );
-    for (const name of names) insert.run(name, tmp);
-    db.close();
-  };
-  const die = (name: string) => run("tmux", ["-L", name, "kill-server"]);
 
   const useTmuxThatHangsOn = async (names: string | string[], command: string) => {
     const tmux = (await run("sh", ["-c", "command -v tmux"])).stdout.trim();
@@ -126,26 +114,6 @@ describe("ending the tmux sessions of a test's home", () => {
 
     expect(await answers(`${prefix}home`)).toBe(false);
     expect(await readdir(socketFolder)).not.toContain(`${prefix}home`);
-    expect(await answers(`${prefix}other`)).toBe(true);
-  });
-
-  it("removes the socket of a home session whose server died, and leaves other dead sockets", async () => {
-    await start(`${prefix}gone`, socketOf(home));
-    await start(`${prefix}stranger`, socketOf(home));
-    await start(`${prefix}other`, socketOf(otherHome));
-    recordRunSessions([`${prefix}gone`, `${prefix}other`]);
-    await die(`${prefix}gone`);
-    await die(`${prefix}stranger`);
-    expect(await readdir(socketFolder)).toEqual(
-      expect.arrayContaining([`${prefix}gone`, `${prefix}stranger`]),
-    );
-
-    await endSessionsOfHome(home);
-
-    const left = await readdir(socketFolder);
-    expect(left).not.toContain(`${prefix}gone`);
-    expect(left).toContain(`${prefix}stranger`);
-    expect(left).toContain(`${prefix}other`);
     expect(await answers(`${prefix}other`)).toBe(true);
   });
 

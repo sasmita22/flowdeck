@@ -8,7 +8,6 @@ import { createSaveStore } from "../../../src/app/renderer/save-store.js";
 const setup = (
   options: {
     flowId?: string | null;
-    runId?: string | null;
     deleted?: boolean;
     pendingDeleted?: boolean;
     runDeleted?: boolean;
@@ -30,17 +29,12 @@ const setup = (
     rename: vi.fn(async () => undefined),
   }));
   const run = createStore(() => ({
-    runBuild: vi.fn<(buildId: string) => Promise<null>>(async () => null),
-    start: vi.fn<(choice: { auto: boolean }) => Promise<string | null>>(
-      async () => options.runId ?? null,
-    ),
     deleteBuild: vi.fn<(buildId: string) => Promise<boolean>>(async () => options.deleted ?? true),
     stop: vi.fn<(runId: string) => Promise<void>>(async () => undefined),
     deleteRun: vi.fn<(runId: string) => Promise<boolean>>(async () => options.runDeleted ?? true),
     deletePendingBuild: vi.fn<(id: string) => Promise<boolean>>(
       async () => options.pendingDeleted ?? true,
     ),
-    writeStory: vi.fn<(runId: string) => Promise<void>>(async () => undefined),
   }));
   const library = createStore(() => ({
     refresh: vi.fn(async () => undefined),
@@ -116,33 +110,8 @@ describe("createActions", () => {
     expect(assistant.getState().end).toHaveBeenCalledTimes(1);
   });
 
-  it("asks the run store to run a build by its id, leaving the page and the lists as they are", async () => {
-    const { actions, nav, library, run } = setup();
-    nav.getState().go({ name: "builds" });
-
-    await actions.runBuild("b-0f3a9c2e");
-
-    expect(run.getState().runBuild).toHaveBeenCalledWith("b-0f3a9c2e");
-    expect(nav.getState().page).toEqual({ name: "builds" });
-    expect(library.getState().refresh).not.toHaveBeenCalled();
-  });
-
-  it("opens the run page once the run dialog starts a run with its auto choice", async () => {
-    const { actions, nav, run } = setup({ runId: "run-8" });
-
-    await actions.startRun({ auto: true });
-
-    expect(run.getState().start).toHaveBeenCalledWith({ auto: true });
-    expect(nav.getState().page).toEqual({ name: "run", runId: "run-8" });
-  });
-
-  it("stays put and still refreshes the lists when Start does not start a run", async () => {
-    const { actions, nav, library } = setup({ runId: null });
-
-    await actions.startRun({ auto: false });
-
-    expect(nav.getState().page).toEqual({ name: "blueprints" });
-    expect(library.getState().refresh).toHaveBeenCalledTimes(1);
+  it.each(["runBuild", "startRun"])("offers no %s action", (name) => {
+    expect(setup().actions).not.toHaveProperty(name);
   });
 
   it("deletes a build by its id and refreshes the lists, staying on the page", async () => {
@@ -202,14 +171,6 @@ describe("createActions", () => {
     expect(run.getState().deletePendingBuild).toHaveBeenCalledExactlyOnceWith("pb-1");
     expect(buildProgress.getState().remove).not.toHaveBeenCalled();
     expect(library.getState().refresh).toHaveBeenCalledTimes(1);
-  });
-
-  it("writes a run's story through the run store", async () => {
-    const { actions, run } = setup();
-
-    await actions.writeStory("run-7");
-
-    expect(run.getState().writeStory).toHaveBeenCalledExactlyOnceWith("run-7");
   });
 
   it("stops a run by its id and refreshes the lists, staying on the page", async () => {
@@ -291,7 +252,6 @@ describe("opening a blueprint through the editor's save store", () => {
       stop: vi.fn(async () => undefined),
       deleteRun: vi.fn(async () => true),
       deletePendingBuild: vi.fn(async () => true),
-      writeStory: vi.fn(async () => undefined),
     }));
     const library = createStore(() => ({
       refresh: vi.fn(async () => undefined),

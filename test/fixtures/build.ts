@@ -7,7 +7,7 @@ import {
 } from "../../src/core/compiler/build.js";
 import { buildRecord } from "../../src/core/compiler/record.js";
 import type { Flow } from "../../src/core/flow/schema.js";
-import type { BuildSource } from "../../src/core/run/store.js";
+import type { BuildSource } from "../../src/core/compiler/record.js";
 
 export async function build(
   flow: Flow,

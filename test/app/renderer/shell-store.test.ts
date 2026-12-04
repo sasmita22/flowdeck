@@ -16,9 +16,6 @@ import {
 import { controlTestIds } from "../../../src/app/renderer/test-ids.js";
 import { agent, flow, gate } from "../../fixtures/flow-builders.js";
 
-const noRun = { snapshot: null };
-const aRun = { snapshot: { runId: "run-1", status: "running" as const, nodes: {} } };
-
 const newShell = (canvas = createCanvasStore()) => createShellStore({ canvas });
 
 const twoNodes = () => {
@@ -61,10 +58,10 @@ describe("createShellStore", () => {
   it("asks for focus on the inspector button that replaces the one pressed", () => {
     const shell = newShell();
 
-    shell.getState().toggleInspector(noRun);
+    shell.getState().toggleInspector();
     expect(shell.getState().panelFocus).toBe(controlTestIds.inspectorHide);
 
-    shell.getState().toggleInspector(noRun);
+    shell.getState().toggleInspector();
     expect(shell.getState().panelFocus).toBe(controlTestIds.inspectorShow);
   });
 
@@ -89,47 +86,38 @@ describe("createShellStore", () => {
 });
 
 describe("selectInspectorOpen", () => {
-  it("is closed with no run and open with one", () => {
-    const shell = newShell().getState();
-
-    expect(selectInspectorOpen(shell, noRun)).toBe(false);
-    expect(selectInspectorOpen(shell, aRun)).toBe(true);
+  it("is closed until shown", () => {
+    expect(selectInspectorOpen(newShell().getState())).toBe(false);
   });
 
-  it.each([
-    ["no run", noRun, true],
-    ["a run", aRun, false],
-  ])("flips what it was with %s after a toggle", (_name, run, expected) => {
+  it("opens after a toggle", () => {
     const shell = newShell();
 
-    shell.getState().toggleInspector(run);
+    shell.getState().toggleInspector();
 
-    expect(selectInspectorOpen(shell.getState(), run)).toBe(expected);
-    expect(selectInspectorOpen(shell.getState(), run === noRun ? aRun : noRun)).toBe(expected);
+    expect(selectInspectorOpen(shell.getState())).toBe(true);
   });
 
   it("flips back on a second toggle", () => {
     const shell = newShell();
 
-    shell.getState().toggleInspector(aRun);
-    shell.getState().toggleInspector(aRun);
+    shell.getState().toggleInspector();
+    shell.getState().toggleInspector();
 
-    expect(selectInspectorOpen(shell.getState(), aRun)).toBe(true);
+    expect(selectInspectorOpen(shell.getState())).toBe(false);
   });
 });
 
 describe("showInspector", () => {
-  it.each([
-    ["no run", noRun],
-    ["a run", aRun],
-  ])("opens the inspector with %s and leaves focus alone", (_name, run) => {
+  it("opens a hidden inspector and leaves focus alone", () => {
     const shell = newShell();
-    shell.getState().toggleInspector(aRun);
+    shell.getState().toggleInspector();
+    shell.getState().toggleInspector();
     shell.getState().clearPanelFocus();
 
     shell.getState().showInspector();
 
-    expect(selectInspectorOpen(shell.getState(), run)).toBe(true);
+    expect(selectInspectorOpen(shell.getState())).toBe(true);
     expect(shell.getState().panelFocus).toBeNull();
   });
 });
@@ -199,12 +187,12 @@ describe("session settings", () => {
 
   it("shows a hidden inspector when it opens", () => {
     const shell = newShell();
-    shell.getState().toggleInspector(aRun);
+    shell.getState().toggleInspector();
+    shell.getState().toggleInspector();
 
     shell.getState().toggleSessionSettings();
 
-    expect(selectInspectorOpen(shell.getState(), aRun)).toBe(true);
-    expect(selectInspectorOpen(shell.getState(), noRun)).toBe(true);
+    expect(selectInspectorOpen(shell.getState())).toBe(true);
   });
 
   it("leaves the inspector open when it closes", () => {
@@ -213,7 +201,7 @@ describe("session settings", () => {
 
     shell.getState().toggleSessionSettings();
 
-    expect(selectInspectorOpen(shell.getState(), noRun)).toBe(true);
+    expect(selectInspectorOpen(shell.getState())).toBe(true);
   });
 });
 
@@ -298,8 +286,8 @@ describe("panel widths", () => {
 
     shell.getState().toggleSidebar();
     shell.getState().toggleSidebar();
-    shell.getState().toggleInspector(noRun);
-    shell.getState().toggleInspector(noRun);
+    shell.getState().toggleInspector();
+    shell.getState().toggleInspector();
 
     expect(shell.getState().panelWidths).toEqual({ sidebar: 400, inspector: 500 });
   });

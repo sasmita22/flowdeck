@@ -18,13 +18,13 @@ describe("layer rule for the renderer", { timeout: 30_000 }, () => {
   });
 
   it("stops the renderer importing ports", async () => {
-    expect(await ruleIdsFor('import "../../ports/store.js";\n')).toContain(
+    expect(await ruleIdsFor('import "../../ports/flow-store.js";\n')).toContain(
       "boundaries/dependencies",
     );
   });
 
   it("stops the renderer importing adapters", async () => {
-    expect(await ruleIdsFor('import "../../adapters/sqlite/sqlite-store.js";\n')).toContain(
+    expect(await ruleIdsFor('import "../../adapters/sqlite/flows.js";\n')).toContain(
       "boundaries/dependencies",
     );
   });

@@ -11,23 +11,21 @@ import {
   paletteTestId,
   readoutTestIds,
 } from "../src/app/renderer/test-ids.js";
-import {
-  agent,
-  flow,
-  gate,
-  onMainFlow,
-  onWorkspaceMainFlow,
-  thenWire,
-} from "../test/fixtures/flow-builders.js";
-import { seedBlueprint, seedFlow } from "../test/fixtures/seed-flow.js";
+import { agent, flow, onMainFlow, thenWire } from "../test/fixtures/flow-builders.js";
+import { seedBlueprint } from "../test/fixtures/seed-flow.js";
 import { createTmpRepo, type TmpRepo } from "../test/fixtures/tmp-repo.js";
 import { type LaunchedApp } from "../scripts/drive.js";
 import { launchWithFakeClaude } from "./fake-claude.js";
-import { buildAndRun, buildIdNamed, runIdOf, startInRunDialog, waitForBuilt } from "./build-run.js";
-import { manifestOf } from "./stale-manifest.js";
+import {
+  agentOutcome,
+  agentStepsOf,
+  buildIdentityOf,
+  buildIdNamed,
+  builtIdNamed,
+  waitForBuilt,
+  writeRunFolder,
+} from "./build-run.js";
 import { endSessionsOfHome } from "./own-sessions.js";
-import { openDatabase } from "../src/adapters/sqlite/open-database.js";
-import { SqliteStore } from "../src/adapters/sqlite/sqlite-store.js";
 
 const secret = "xoxb-fd59-never-shown";
 
@@ -218,7 +216,7 @@ const confirmBuild = async (window: Page, name: string) => {
   await waitForBuilt(window, home, name);
 };
 
-test("Build a saved version, read its files, run it from Builds, then reopen and rerun the run", async () => {
+test("Build a saved version and read its files; a run of it still shows the built steps after the blueprint changes", async () => {
   const testInfo = test.info();
   const planner = seedBlueprint(home, "Planner", planAndBuild(), repo.path);
   seedBlueprint(home, "Agents", twoAgents(), repo.path);
@@ -229,7 +227,7 @@ test("Build a saved version, read its files, run it from Builds, then reopen and
   await window.getByTestId(controlTestIds.back).click();
   await window.getByTestId(pageTestIds.blueprintBuild(planner.flowId)).click();
   await confirmBuild(window, "plan-it");
-  await expect(window.getByTestId(pageTestIds.title)).toHaveText("plan-it v1");
+  await expect(window.getByTestId(pageTestIds.title)).toHaveText("plan-it");
   await expect(window.getByTestId(pageTestIds.buildFile("manifest.json"))).toBeVisible();
   for (const folder of ["sessions", "sessions/main", "sessions/main/plugin"]) {
     await window.getByTestId(pageTestIds.buildFolder(folder)).click();
@@ -244,8 +242,7 @@ test("Build a saved version, read its files, run it from Builds, then reopen and
     window.getByTestId(pageTestIds.buildFile("sessions/main/plugin/agents/p1.md")),
   ).toHaveCount(0);
   await expect(window.locator('[data-testid^="build-file-"][aria-expanded]')).toHaveCount(0);
-  const branch = dbRows<{ branch: string }>("SELECT branch FROM builds WHERE name = 'plan-it'")[0]
-    ?.branch;
+  const branch = buildIdentityOf(home, builtIdNamed(home, "plan-it") ?? "")?.containers[0]?.branch;
   expect(branch).toMatch(/^flowdeck\/plan-it/);
   const project = window.getByTestId(pageTestIds.buildProject);
   await expect(project).toContainText(basename(repo.path));
@@ -281,37 +278,31 @@ test("Build a saved version, read its files, run it from Builds, then reopen and
   await byPrefix(window, "blueprint-open-", "Agents").click();
   await window.getByTestId(controlTestIds.build).click();
   await confirmBuild(window, "run-agents");
-  await expect(window.getByTestId(pageTestIds.title)).toHaveText("run-agents v1");
+  await expect(window.getByTestId(pageTestIds.title)).toHaveText("run-agents");
   const agentsBuild = buildIdNamed(home, "run-agents");
 
   await window.getByTestId(pageTestIds.buildBack).click();
   await expect(byPrefix(window, "build-card-")).toHaveCount(2);
   const agentsCard = window.getByTestId(pageTestIds.buildCard(agentsBuild));
-  await expect(agentsCard).toContainText("run-agents Agents v1");
+  await expect(agentsCard).toContainText("run-agents");
   await shot(target, testInfo, "builds");
-  await window.getByTestId(pageTestIds.buildRun(agentsBuild)).click();
-  await startInRunDialog(window);
-  const agentsRun = await runIdOf(home, agentsBuild);
+  const [first, second] = agentStepsOf(home, agentsBuild);
+  if (first === undefined || second === undefined) throw new Error("run-agents has no two steps");
+  const runId = writeRunFolder(home, agentsBuild, "FD-1", {
+    state: { status: "done" },
+    events: [
+      agentOutcome(first, "2026-12-03T10:00:01Z"),
+      agentOutcome(second, "2026-12-03T10:00:02Z"),
+    ],
+  });
 
-  await expect(window.getByTestId(pageTestIds.runPageStatus)).toHaveAttribute(
+  await window.getByTestId("menu-runs").click();
+  await expect(window.getByTestId(pageTestIds.runResult(runId))).toHaveAttribute(
     "data-status",
     "done",
     { timeout: 20_000 },
   );
-  await expect(window.getByTestId(pageTestIds.runStageStatus(agentsRun, "s2"))).toHaveAttribute(
-    "data-status",
-    "done",
-  );
-  await expect(window.getByTestId(controlTestIds.search)).toHaveCount(0);
-  await expect(window.getByTestId(controlTestIds.save)).toHaveCount(0);
-  await expect(window.getByTestId(controlTestIds.undo)).toHaveCount(0);
-
-  await window.getByTestId(pageTestIds.runBack).click();
-  await window.getByTestId("menu-runs").click();
-  const runCard = byPrefix(window, "run-card-", "Agents");
-  await expect(runCard).toHaveCount(1);
-  await expect(runCard.locator('[data-testid^="run-result-"]')).toHaveText("done");
-  await expect(runCard).toContainText("run-agents v1");
+  await expect(window.getByTestId(pageTestIds.runCard(runId))).toContainText("run-agents");
   await shot(target, testInfo, "runs");
 
   await window.getByTestId("menu-blueprints").click();
@@ -322,67 +313,18 @@ test("Build a saved version, read its files, run it from Builds, then reopen and
   await window.getByTestId(controlTestIds.back).click();
   await window.getByTestId("menu-runs").click();
 
-  const runId = (await runCard.getAttribute("data-testid"))?.slice("run-card-".length) ?? "";
   await window.getByTestId(pageTestIds.runOpen(runId)).click();
   await expect(window.getByTestId(pageTestIds.runPageStatus)).toHaveAttribute(
     "data-status",
     "done",
   );
-  await expect(window.getByTestId(pageTestIds.runStage(runId, "s2"))).toBeVisible();
-  await expect(window.getByTestId(pageTestIds.runStageStatus(runId, "s1"))).toHaveAttribute(
-    "data-status",
-    "done",
-  );
-  await expect(window.getByTestId("inspector-node-s2")).toHaveAttribute("data-status", "done");
+  for (const step of [first, second]) {
+    await expect(window.getByTestId(pageTestIds.runStep(step))).toHaveAttribute(
+      "data-state",
+      "done",
+    );
+  }
   await expect(window.getByTestId(controlTestIds.save)).toHaveCount(0);
-
-  await window.getByTestId(pageTestIds.runAgain).click();
-  await startInRunDialog(window);
-  await window.getByTestId(pageTestIds.runBack).click();
-  await window.getByTestId("menu-runs").click();
-  await expect(byPrefix(window, "run-result-")).toHaveText(["done", "done"], { timeout: 20_000 });
-
-  await closeApp();
-  const runs = dbRows<{ id: string; build_id: string }>("SELECT id, build_id FROM runs");
-  const agentsBuilds = dbRows<{ id: string; version: number }>(
-    "SELECT builds.id, version FROM builds JOIN flows ON flows.id = builds.flow_id WHERE flows.name = 'Agents'",
-  );
-  expect(agentsBuilds).toEqual([{ id: agentsBuild, version: 1 }]);
-  expect(runs).toHaveLength(2);
-  expect(new Set(runs.map((run) => run.id)).size).toBe(2);
-  expect(runs.map((run) => run.build_id)).toEqual([agentsBuild, agentsBuild]);
-});
-
-test("Run again on a finished run runs the same build, so Builds keeps one card for both runs", async () => {
-  seedFlow(home, twoAgents(), repo.path);
-  const { window } = await launch();
-
-  const buildId = await buildAndRun(window, home, "twice");
-  await expect(window.getByTestId(pageTestIds.runPageStatus)).toHaveAttribute(
-    "data-status",
-    "done",
-    { timeout: 20_000 },
-  );
-  await window.getByTestId(pageTestIds.runAgain).click();
-  await startInRunDialog(window);
-  await expect(window.getByTestId(pageTestIds.runPageStatus)).toBeVisible();
-
-  await window.getByTestId(pageTestIds.runBack).click();
-  await window.getByTestId("menu-runs").click();
-  await expect(byPrefix(window, "run-result-")).toHaveText(["done", "done"], { timeout: 20_000 });
-  await window.getByTestId("menu-builds").click();
-  await expect(byPrefix(window, "build-card-")).toHaveCount(1);
-  await expect(window.getByTestId(pageTestIds.buildCard(buildId))).toContainText(
-    "twice Untitled v1",
-  );
-
-  await closeApp();
-  const builds = dbRows<{ id: string; version: number }>("SELECT id, version FROM builds");
-  expect(builds).toEqual([{ id: buildId, version: 1 }]);
-  expect(dbRows<{ build_id: string }>("SELECT build_id FROM runs")).toEqual([
-    { build_id: buildId },
-    { build_id: buildId },
-  ]);
 });
 
 test("Doctor lists the installed connector with its settings, no secret, and no Needed by", async () => {
@@ -420,93 +362,4 @@ test("Escape in the blueprint's name field keeps its old name", async () => {
   await expect(byPrefix(window, "blueprint-open-")).toHaveText(["Alpha"]);
   await closeApp();
   expect(dbRows<{ name: string }>("SELECT name FROM flows")).toEqual([{ name: "Alpha" }]);
-});
-
-test("A run left running by an earlier session shows as interrupted, never live", async () => {
-  const alpha = seedBlueprint(home, "Alpha", flow([agent("p1")], []), repo.path);
-  const db = openDatabase({ path: join(home, "flowdeck.db") });
-  let stale: string;
-  try {
-    const runs = new SqliteStore({ db });
-    runs.recordBuild({
-      id: "stale-build",
-      hash: "stalehash",
-      name: "stale",
-      repo: repo.path,
-      base: "main",
-      branch: "flowdeck/stale",
-      branchCreated: true,
-      values: {},
-      dir: "/nowhere",
-      source: alpha,
-      files: [],
-      nodes: [],
-      manifest: manifestOf(flow([agent("p1")], []), "stalehash"),
-    });
-    stale = runs.createRun({
-      buildDir: "/nowhere",
-      inputs: {},
-      nodeIds: ["p1"],
-      session: { tmuxName: "fd-run-gone", cwd: repo.path, claudeSessionId: "gone" },
-      buildId: "stale-build",
-    }).id;
-  } finally {
-    db.close();
-  }
-  const { window } = await launch();
-
-  await window.getByTestId(controlTestIds.back).click();
-  await window.getByTestId("menu-runs").click();
-  await expect(window.getByTestId(pageTestIds.runResult(stale))).toHaveText("interrupted");
-  await expect(window.getByTestId(pageTestIds.runCard(stale))).toContainText("—");
-  await expect(window.getByRole("button", { name: "Runs", exact: true })).toBeVisible();
-
-  await window.getByTestId(pageTestIds.runOpen(stale)).click();
-  await expect(window.getByTestId(pageTestIds.runPageStatus)).toHaveText("interrupted");
-  await expect(window.getByTestId("inspector-session")).toHaveAttribute(
-    "data-status",
-    "interrupted",
-  );
-  await expect(window.getByTestId("run-status")).toHaveText("Idle");
-
-  await closeApp();
-  expect(dbRows<{ status: string }>("SELECT status FROM runs")).toEqual([{ status: "running" }]);
-});
-
-test("The status bar takes you from the editor to the live run that needs you", async () => {
-  seedFlow(
-    home,
-    onWorkspaceMainFlow(
-      [agent("s1"), gate("g1"), agent("s2")],
-      [thenWire("s1", "g1"), thenWire("g1", "s2")],
-    ),
-    repo.path,
-  );
-  const { window } = await launch();
-
-  await buildAndRun(window, home, "gated");
-  await expect(window.getByTestId("wait-panel")).toBeVisible({ timeout: 20_000 });
-  await window.getByTestId(pageTestIds.runBack).click();
-  await expect(window.getByRole("button", { name: /^Runs\s?, 1 running$/ })).toBeVisible();
-  await byPrefix(window, "run-open-").click();
-  await expect(window.getByTestId(pageTestIds.runPageStatus)).toHaveText("needs you");
-  await expect(window.getByRole("button", { name: "Open blueprint" })).toHaveCount(0);
-  await window.getByTestId(pageTestIds.runBack).click();
-  await window.getByTestId("menu-blueprints").click();
-  await byPrefix(window, "blueprint-open-").click();
-  await expect(window.getByTestId(controlTestIds.save)).toBeVisible();
-  await expect(window.getByTestId("wait-panel")).toHaveCount(0);
-
-  const status = window.getByRole("button", { name: /^Needs you/ });
-  await expect(status).toHaveAttribute("data-testid", "run-status");
-  await status.click();
-
-  await expect(window.getByTestId(pageTestIds.runPageStatus)).toHaveText("needs you");
-  await window.getByTestId("wait-continue").click();
-  await expect(window.getByTestId(pageTestIds.runPageStatus)).toHaveText("done", {
-    timeout: 20_000,
-  });
-  await expect(window.getByTestId("inspector-node-s2")).toHaveAttribute("data-status", "done");
-  await expect(window.getByRole("button", { name: /^Done/ })).toHaveCount(0);
-  await expect(window.getByTestId("run-status")).toHaveText(/^Done/);
 });

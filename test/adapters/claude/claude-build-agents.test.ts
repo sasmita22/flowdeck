@@ -5,7 +5,7 @@ import {
 } from "../../../src/adapters/claude/claude-build-agents.js";
 import { ClaudeCli } from "../../../src/adapters/claude/claude-cli.js";
 import { agentCallOf, type AgentCall } from "../../../src/core/run/agent-calls.js";
-import { runSocketPath } from "../../../src/core/run/execute.js";
+import { runSocketPath } from "../../../src/core/run/session-types.js";
 import type { HookEvent } from "../../../src/ports/event-source.js";
 import { FakeEventSource } from "../../fakes/fake-event-source.js";
 import { FailingStopHost } from "../../fakes/fake-failing-stop-host.js";

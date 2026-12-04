@@ -1,9 +1,7 @@
 import { z } from "zod";
 import { agentCallOf } from "./agent-calls.js";
 import { attribute, type NodeWindow } from "./attribution.js";
-import { plainReason } from "./failure.js";
-import type { RunEvent } from "./run-events.js";
-import type { StepTextField } from "./store.js";
+import type { StepTextField } from "./build-progress.js";
 
 const base = { id: z.number().int(), nodeId: z.string(), at: z.number(), summary: z.string() };
 
@@ -38,13 +36,6 @@ export const activityEntrySchema = z.discriminatedUnion("kind", [
 ]);
 
 export type ActivityEntry = z.infer<typeof activityEntrySchema>;
-
-export const activityUpdateSchema = z.object({ runId: z.string(), entry: activityEntrySchema });
-
-export const activityFeedSchema = z.object({
-  runId: z.string(),
-  entries: z.array(activityEntrySchema),
-});
 
 export type ActivityFeed = { nextId: number; entries: ActivityEntry[] };
 
@@ -441,34 +432,4 @@ export function foldHookEvent(
     case "SubagentStop":
       return finishSubagent(feed, event.payload);
   }
-}
-
-export function foldNodeEvent(
-  feed: ActivityFeed,
-  { nodeId, at, turnNodes }: { nodeId: string; at: number; turnNodes: ReadonlySet<string> },
-  event: RunEvent,
-): FoldResult {
-  const common = { id: feed.nextId, nodeId, at };
-  if (event.kind === "failed") {
-    return added(feed, {
-      ...common,
-      kind: "failure",
-      summary: plainReason(nodeId, event.payload.message),
-    });
-  }
-  if (event.kind === "compacted") {
-    const thousands = Math.round(event.payload.tokens / 1000);
-    return added(feed, {
-      ...common,
-      kind: "context",
-      summary: `Context compacted at ${thousands}k tokens`,
-    });
-  }
-  if (event.kind !== "done" || !turnNodes.has(nodeId)) return unchangedFeed(feed);
-  const message = event.payload?.stopMessage?.trim() ?? "";
-  return added(feed, {
-    ...common,
-    kind: "turn",
-    summary: message === "" ? "Turn ended" : cut(message),
-  });
 }

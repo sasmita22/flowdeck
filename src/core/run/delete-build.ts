@@ -1,10 +1,7 @@
 import { z } from "zod";
-import { legacyBranchName } from "./branch-name.js";
 import type { RunWorktree, WorktreeRemoval } from "./workspace.js";
-import type { BuildRecord, BuildWorktree, Store } from "./store.js";
 
-type DeleteBuildDeps = {
-  store: Pick<Store, "findBuild" | "listRuns" | "deleteBuild" | "buildWorktrees">;
+export type WorkspaceDeleteDeps = {
   worktree: {
     remove(options: RunWorktree & { force?: boolean }): Promise<WorktreeRemoval>;
     isDirty(path: string): Promise<boolean>;
@@ -20,7 +17,6 @@ type DeleteBuildDeps = {
     readFile(path: string): Promise<string>;
     replaceFile(path: string, content: string): Promise<void>;
   };
-  home: string;
   pullRequests: { openOn(repo: string, branch: string): Promise<"open" | "none" | "unknown"> };
   claudeConfig: { projectsDir: string; claudeJson: string };
   sessionFolder?: string;
@@ -59,16 +55,7 @@ export const isInside = (folder: string, path: string): boolean => {
   return inner.length > outer.length && outer.every((part, index) => inner[index] === part);
 };
 
-const deleted = (
-  deps: DeleteBuildDeps,
-  id: string,
-  kept: readonly KeptAfterDelete[] = [],
-): DeleteBuildResult => {
-  deps.store.deleteBuild(id);
-  return kept.length === 0 ? { ok: true } : { ok: true, kept: [...kept] };
-};
-
-export type TeardownDeps = Pick<DeleteBuildDeps, "worktree" | "fs">;
+export type TeardownDeps = Pick<WorkspaceDeleteDeps, "worktree" | "fs">;
 
 const holdsWork = async (deps: TeardownDeps, worktree: RunWorktree): Promise<boolean> =>
   (await deps.worktree.isDirty(worktree.path)) ||
@@ -129,31 +116,6 @@ export const teardownWorkspace = (
     force ? forceRemove(deps, worktree) : removeUnlessHoldingWork(deps, worktree),
   );
 
-export const storedBranch = (
-  build: BuildRecord,
-  name: string,
-): { branch: string; create: boolean } =>
-  build.branch === null || build.branchCreated === null
-    ? { branch: legacyBranchName(name, build.id), create: true }
-    : { branch: build.branch, create: build.branchCreated };
-
-export const runWorktreeOf = ({
-  repo,
-  base,
-  branch,
-  branchCreated,
-  path,
-}: BuildWorktree): RunWorktree => ({
-  repo,
-  base,
-  branch,
-  create: branchCreated,
-  path,
-});
-
-const storedWorktrees = (store: Pick<Store, "buildWorktrees">, build: BuildRecord): RunWorktree[] =>
-  store.buildWorktrees(build.id).map(runWorktreeOf);
-
 const worktreeStateSchema = z.object({
   dirtyWorktree: z.boolean(),
   unpushedBranch: z.boolean(),
@@ -199,16 +161,9 @@ export const worktreePreview = async (
   };
 };
 
-export const deletePreview = (
-  deps: TeardownDeps & { store: Pick<Store, "buildWorktrees"> },
-  build: BuildRecord,
-): Promise<DeletePreview> => worktreePreview(deps, storedWorktrees(deps.store, build));
-
-const runningMessage = "This build has a run left going. Stop or resume it first.";
-
 export const claudeProjectFolder = (path: string): string => path.replace(/[^a-zA-Z0-9]/g, "-");
 
-async function removeClaudeProjects(deps: DeleteBuildDeps, workspace: string): Promise<void> {
+async function removeClaudeProjects(deps: WorkspaceDeleteDeps, workspace: string): Promise<void> {
   const name = claudeProjectFolder(workspace);
   const { projectsDir } = deps.claudeConfig;
   for (const folder of await deps.fs.folders(projectsDir)) {
@@ -221,7 +176,7 @@ async function removeClaudeProjects(deps: DeleteBuildDeps, workspace: string): P
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-async function readJson(deps: DeleteBuildDeps, path: string): Promise<unknown> {
+async function readJson(deps: WorkspaceDeleteDeps, path: string): Promise<unknown> {
   try {
     return JSON.parse(await deps.fs.readFile(path));
   } catch {
@@ -229,7 +184,7 @@ async function readJson(deps: DeleteBuildDeps, path: string): Promise<unknown> {
   }
 }
 
-async function forgetClaudeProjects(deps: DeleteBuildDeps, workspace: string): Promise<void> {
+async function forgetClaudeProjects(deps: WorkspaceDeleteDeps, workspace: string): Promise<void> {
   const { claudeJson } = deps.claudeConfig;
   if (!(await deps.fs.exists(claudeJson))) return;
   const config = await readJson(deps, claudeJson);
@@ -241,7 +196,7 @@ async function forgetClaudeProjects(deps: DeleteBuildDeps, workspace: string): P
   await deps.fs.replaceFile(claudeJson, `${JSON.stringify(updated, null, 2)}\n`);
 }
 
-async function removeLeftovers(deps: DeleteBuildDeps, workspace?: string): Promise<void> {
+async function removeLeftovers(deps: WorkspaceDeleteDeps, workspace?: string): Promise<void> {
   if (deps.sessionFolder !== undefined) await deps.fs.removeTree(deps.sessionFolder);
   if (workspace === undefined) return;
   await removeClaudeProjects(deps, workspace);
@@ -251,7 +206,7 @@ async function removeLeftovers(deps: DeleteBuildDeps, workspace?: string): Promi
 const keptReason = { open: "open-pr", unknown: "pr-unknown" } as const;
 
 async function removeBuildWorktree(
-  deps: DeleteBuildDeps,
+  deps: WorkspaceDeleteDeps,
   worktree: RunWorktree,
 ): Promise<KeptAfterDelete | undefined> {
   if (!worktree.create) return forceRemove(deps, worktree);
@@ -267,7 +222,7 @@ async function removeBuildWorktree(
 }
 
 async function deleteRemoteBranch(
-  deps: DeleteBuildDeps,
+  deps: WorkspaceDeleteDeps,
   { repo, branch }: RunWorktree,
   tip: string,
 ): Promise<KeptAfterDelete | undefined> {
@@ -281,35 +236,14 @@ async function deleteRemoteBranch(
   }
 }
 
-async function deleteOldBuild(
-  deps: DeleteBuildDeps,
-  build: BuildRecord,
-): Promise<DeleteBuildResult> {
-  if (!isInside(deps.home, build.dir)) {
-    await removeLeftovers(deps);
-    return deleted(deps, build.id, [{ kind: "folder", path: build.dir }]);
-  }
-  await deps.fs.removeTree(build.dir);
-  await removeLeftovers(deps, build.dir);
-  return deleted(deps, build.id);
-}
-
-export async function deleteBuild(
-  deps: DeleteBuildDeps,
-  buildId: string,
-): Promise<DeleteBuildResult> {
-  const build = deps.store.findBuild(buildId);
-  if (build === undefined) {
-    return { ok: false, message: `There is no build ${buildId} to delete.` };
-  }
-  if (deps.store.listRuns().some((run) => run.buildId === buildId && run.status === "running")) {
-    return { ok: false, message: runningMessage };
-  }
-  const worktrees = storedWorktrees(deps.store, build);
-  if (worktrees.length === 0) return deleteOldBuild(deps, build);
-  const kept = await removeEach(deps, build.dir, worktrees, (worktree) =>
+export async function deleteWorkspace(
+  deps: WorkspaceDeleteDeps,
+  dir: string,
+  worktrees: readonly RunWorktree[],
+): Promise<KeptAfterDelete[]> {
+  const kept = await removeEach(deps, dir, worktrees, (worktree) =>
     removeBuildWorktree(deps, worktree),
   );
-  await removeLeftovers(deps, build.dir);
-  return deleted(deps, build.id, kept);
+  await removeLeftovers(deps, dir);
+  return kept;
 }

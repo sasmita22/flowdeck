@@ -1,6 +1,5 @@
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { CanvasState } from "./canvas/store.js";
-import type { RunView } from "./run-store.js";
 import { controlTestIds } from "./test-ids.js";
 
 type SelectionView = Pick<CanvasState, "selection" | "select">;
@@ -75,7 +74,7 @@ export type ShellState = {
   resizePanel(panel: Panel, width: number): void;
   resetPanelWidth(panel: Panel): void;
   toggleSidebar(): void;
-  toggleInspector(run: RunView): void;
+  toggleInspector(): void;
   showInspector(): void;
   clearPanelFocus(): void;
   openMenu(): void;
@@ -85,10 +84,8 @@ export type ShellState = {
   closeSessionSettings(): void;
 };
 
-export const selectInspectorOpen = (
-  shell: Pick<ShellState, "inspectorShown">,
-  run: RunView,
-): boolean => shell.inspectorShown ?? run.snapshot !== null;
+export const selectInspectorOpen = (shell: Pick<ShellState, "inspectorShown">): boolean =>
+  shell.inspectorShown ?? false;
 
 const fit = (panel: Panel, preferred: number, room: number) =>
   Math.max(panelWidthLimits[panel].min, Math.min(preferred, room));
@@ -144,8 +141,8 @@ export const createShellStore = ({
         panelFocus: sidebarOpen ? controlTestIds.sidebarHide : controlTestIds.sidebarShow,
       });
     },
-    toggleInspector: (run) => {
-      const inspectorShown = !selectInspectorOpen(get(), run);
+    toggleInspector: () => {
+      const inspectorShown = !selectInspectorOpen(get());
       set({
         inspectorShown,
         panelFocus: inspectorShown ? controlTestIds.inspectorHide : controlTestIds.inspectorShow,

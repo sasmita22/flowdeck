@@ -5,35 +5,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openDatabase, type MigrationReport } from "../../../src/adapters/sqlite/open-database.js";
-import { SqliteStore } from "../../../src/adapters/sqlite/sqlite-store.js";
-import type { NewBuild, NewRun } from "../../../src/ports/store.js";
 
 const migrationsDir = fileURLToPath(
   new URL("../../../src/adapters/sqlite/migrations/", import.meta.url),
 );
-
-const newRun = (): NewRun => ({
-  buildDir: "/fd/workspaces/b1",
-  inputs: { auto: true },
-  nodeIds: ["p1", "p2"],
-  session: { tmuxName: "fd-run", cwd: "/repo", claudeSessionId: "c1" },
-  buildId: "b1",
-});
-
-const newBuild: NewBuild = {
-  id: "b1",
-  hash: "abc",
-  name: "fix-login",
-  repo: "/repo",
-  base: "main",
-  branch: "flowdeck/fix-login",
-  branchCreated: true,
-  values: {},
-  dir: "/fd/workspaces/b1",
-  files: [],
-  nodes: [],
-  manifest: "{}",
-};
 
 const allMigrations = [
   { name: "001_runs.sql" },
@@ -66,9 +41,12 @@ const allMigrations = [
   { name: "028_drop_removed_gate_nodes.sql" },
   { name: "029_drop_old_branch_and_agent_settings.sql" },
   { name: "030_drop_agent_role.sql" },
+  { name: "031_drop_build_and_run_tables.sql" },
 ];
 
 const migrationsTo021 = allMigrations.filter(({ name }) => name < "022");
+
+const migrationsBefore031 = allMigrations.filter(({ name }) => name < "031");
 
 const noTransaction = "-- flowdeck:no-transaction\n";
 
@@ -120,6 +98,8 @@ describe("openDatabase", () => {
 
   const openTo021 = async () => open(await stage("to-021", "022"));
 
+  const openBefore031 = async () => open(await stage("to-030", "031"));
+
   const openReporting = (dir?: string) => {
     const reports: MigrationReport[] = [];
     const db = openDatabase({
@@ -146,9 +126,11 @@ describe("openDatabase", () => {
     expect(migrations(open())).toEqual(allMigrations);
   });
 
-  it("indexes events by run, node and order", () => {
+  it("indexes events by run, node and order, before 031 drops them", async () => {
     expect(
-      open().prepare("SELECT name FROM pragma_index_info('events_by_node') ORDER BY seqno").all(),
+      (await openBefore031())
+        .prepare("SELECT name FROM pragma_index_info('events_by_node') ORDER BY seqno")
+        .all(),
     ).toEqual([{ name: "run_id" }, { name: "node_id" }, { name: "seq" }]);
   });
 
@@ -240,28 +222,6 @@ describe("openDatabase", () => {
     ]);
   });
 
-  it("gives a connection a SqliteStore can create runs and append events on", () => {
-    const store = new SqliteStore({ db: open() });
-    store.recordBuild(newBuild);
-    const { id } = store.createRun(newRun());
-
-    store.append(id, "p1", { kind: "sent" });
-    store.append(id, "p1", { kind: "done", payload: { stopMessage: "OK" } });
-
-    expect(store.findRun(id)?.status).toBe("running");
-    expect(store.events(id).map((event) => [event.nodeId, event.kind])).toEqual([
-      ["p1", "sent"],
-      ["p1", "done"],
-    ]);
-  });
-
-  it("leaves a SqliteStore opened by path migrating its own database", () => {
-    const store = new SqliteStore({ path });
-    opened.push(store);
-
-    expect(migrations(raw())).toEqual(allMigrations);
-  });
-
   describe("the build progress tables", () => {
     const startPending = (
       db: Database.Database,
@@ -280,8 +240,8 @@ describe("openDatabase", () => {
 
     it.each(["build_events", "build_activity"])(
       "refuses a change to %s and lets its rows be deleted",
-      (table) => {
-        const db = open();
+      async (table) => {
+        const db = await openBefore031();
         startPending(db, "pb-1");
         db.prepare(
           `INSERT INTO ${table} (pending_id, seq, at, body_json) VALUES ('pb-1', 1, 1, '{}')`,
@@ -298,8 +258,8 @@ describe("openDatabase", () => {
       },
     );
 
-    it("a second open build of the same blueprint under another name inserts", () => {
-      const db = open();
+    it("a second open build of the same blueprint under another name inserts", async () => {
+      const db = await openBefore031();
       startPending(db, "pb-1", { flowId: "flow-1", name: "first" });
 
       startPending(db, "pb-2", { flowId: "flow-1", name: "second" });
@@ -309,8 +269,8 @@ describe("openDatabase", () => {
       ).toEqual([{ id: "pb-1" }, { id: "pb-2" }]);
     });
 
-    it("refuses a second open build with the same name", () => {
-      const db = open();
+    it("refuses a second open build with the same name", async () => {
+      const db = await openBefore031();
       startPending(db, "pb-1", { flowId: "flow-1", name: "fix-login" });
 
       expect(() => startPending(db, "pb-2", { flowId: "flow-2", name: "fix-login" })).toThrow(
@@ -318,8 +278,8 @@ describe("openDatabase", () => {
       );
     });
 
-    it("lets a new build of the same blueprint and name start once the open one has ended", () => {
-      const db = open();
+    it("lets a new build of the same blueprint and name start once the open one has ended", async () => {
+      const db = await openBefore031();
       startPending(db, "pb-1");
       end(db, "pb-1");
 
@@ -335,8 +295,8 @@ describe("openDatabase", () => {
       ["outcome", "built", "failed"],
       ["build_id", "b1", "b2"],
       ["report_json", "{}", '{"x":1}'],
-    ])("sets %s once and never changes it", (column, first, second) => {
-      const db = open();
+    ])("sets %s once and never changes it", async (column, first, second) => {
+      const db = await openBefore031();
       startPending(db, "pb-1");
       const set = (value: string | number) =>
         db.prepare(`UPDATE pending_builds SET ${column} = ? WHERE id = 'pb-1'`).run(value);
@@ -958,11 +918,11 @@ describe("openDatabase", () => {
     it("deletes every blueprint, build and run, leaving no broken foreign key", async () => {
       await seedBefore022();
 
-      const db = open();
+      const db = await openBefore031();
 
       for (const table of everyTable) expect(count(db, table), table).toBe(0);
       expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
-      expect(migrations(db)).toEqual(allMigrations);
+      expect(migrations(db)).toEqual(migrationsBefore031);
     });
 
     it("reports 022 as applied in this open, on a database that existed before it", async () => {
@@ -999,11 +959,11 @@ describe("openDatabase", () => {
     it("deletes every blueprint, build and run, leaving no broken foreign key", async () => {
       await seedBefore023();
 
-      const db = open();
+      const db = await openBefore031();
 
       for (const table of everyTable) expect(count(db, table), table).toBe(0);
       expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
-      expect(migrations(db)).toEqual(allMigrations);
+      expect(migrations(db)).toEqual(migrationsBefore031);
     });
 
     it("reports 023 as applied in this open, on a database that existed before it", async () => {
@@ -1060,7 +1020,7 @@ describe("openDatabase", () => {
       `);
       before.close();
 
-      const db = open();
+      const db = await openBefore031();
 
       expect(db.prepare("SELECT count(*) FROM builds WHERE name IS NULL").pluck().get()).toBe(0);
     });
@@ -1077,7 +1037,7 @@ describe("openDatabase", () => {
       `);
       before.close();
 
-      const db = open();
+      const db = await openBefore031();
 
       expect(
         db.prepare("SELECT count(*) FROM runs WHERE manifest_json IS NULL").pluck().get(),

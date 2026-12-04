@@ -3,24 +3,13 @@ import type { AssistantState } from "./assistant/assistant-store.js";
 import type { BuildProgressState } from "./build-progress-store.js";
 import type { LibraryState } from "./library-store.js";
 import type { NavState } from "./nav-store.js";
-import type { RunChoice, RunState } from "./run-store.js";
+import type { RunState } from "./run-store.js";
 import type { SaveState } from "./save-store.js";
 
 export type ActionStores = {
   nav: StoreApi<NavState>;
   save: StoreApi<Pick<SaveState, "flowId" | "error" | "open" | "startNew" | "leave" | "rename">>;
-  run: StoreApi<
-    Pick<
-      RunState,
-      | "runBuild"
-      | "start"
-      | "deleteBuild"
-      | "stop"
-      | "deleteRun"
-      | "deletePendingBuild"
-      | "writeStory"
-    >
-  >;
+  run: StoreApi<Pick<RunState, "deleteBuild" | "stop" | "deleteRun" | "deletePendingBuild">>;
   library: StoreApi<Pick<LibraryState, "refresh" | "rename" | "delete">>;
   assistant: StoreApi<Pick<AssistantState, "end">>;
   buildProgress: StoreApi<Pick<BuildProgressState, "remove">>;
@@ -31,13 +20,10 @@ export type Actions = {
   openBlueprint(flowId: string): Promise<void>;
   renameBlueprint(flowId: string, name: string): Promise<void>;
   deleteBlueprint(flowId: string): Promise<void>;
-  runBuild(buildId: string): Promise<void>;
-  startRun(choice: RunChoice): Promise<void>;
   deleteBuild(buildId: string): Promise<void>;
   stopRun(runId: string): Promise<void>;
   deleteRun(runId: string): Promise<boolean>;
   deletePendingBuild(id: string): Promise<void>;
-  writeStory(runId: string): Promise<void>;
 };
 
 export const createActions = ({
@@ -49,12 +35,6 @@ export const createActions = ({
   buildProgress,
 }: ActionStores): Actions => {
   const toEditor = () => nav.getState().go({ name: "editor" });
-
-  const showRun = async (started: Promise<string | null>) => {
-    const runId = await started;
-    void library.getState().refresh();
-    if (runId !== null) nav.getState().go({ name: "run", runId });
-  };
 
   return {
     newBlueprint: async () => {
@@ -87,10 +67,6 @@ export const createActions = ({
       await assistant.getState().end();
       save.getState().startNew();
     },
-    runBuild: async (buildId) => {
-      await run.getState().runBuild(buildId);
-    },
-    startRun: (choice) => showRun(run.getState().start(choice)),
     deleteBuild: async (buildId) => {
       await run.getState().deleteBuild(buildId);
       await library.getState().refresh();
@@ -108,6 +84,5 @@ export const createActions = ({
       if (await run.getState().deletePendingBuild(id)) buildProgress.getState().remove(id);
       await library.getState().refresh();
     },
-    writeStory: (runId) => run.getState().writeStory(runId),
   };
 };

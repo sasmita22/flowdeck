@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import Database from "better-sqlite3";
 import { execFile } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -9,7 +9,6 @@ import {
   buildDialogTestIds,
   containerTestIds,
   controlTestIds,
-  dialogTestIds,
   pageTestIds,
 } from "../src/app/renderer/test-ids.js";
 import { modelChoices } from "../src/core/flow/choices.js";
@@ -26,9 +25,9 @@ import { seedBlueprint } from "../test/fixtures/seed-flow.js";
 import { createTmpRepo, type TmpRepo } from "../test/fixtures/tmp-repo.js";
 import { type LaunchedApp } from "../scripts/drive.js";
 import { launchWithFakeClaude } from "./fake-claude.js";
-import { waitForBuilt } from "./build-run.js";
+import { buildIdentityOf, builtIdsNamed, waitForBuilt } from "./build-run.js";
 import { endSessionsOfHome } from "./own-sessions.js";
-import { workspaceFolder } from "../src/core/run/workspace.js";
+import { pendingBuildsOnDisk } from "./build-progress-disk.js";
 
 const run = promisify(execFile);
 
@@ -133,17 +132,6 @@ const rows = <T>(sql: string, ...params: unknown[]): T[] => {
   }
 };
 
-const buildNamed = (name: string) =>
-  rows<{ id: string }>("SELECT id FROM builds WHERE name = ? AND deleted_at IS NULL", name);
-
-const runOf = (buildId: string) =>
-  rows<{ id: string; status: string; tmux_name: string }>(
-    `SELECT runs.id, runs.status, run_sessions.tmux_name
-       FROM runs JOIN run_sessions ON run_sessions.run_id = runs.id
-      WHERE runs.build_id = ? AND run_sessions.parent IS NULL`,
-    buildId,
-  );
-
 const openBuildDialog = async (window: Page, flowId: string) => {
   await window.getByTestId(controlTestIds.back).or(window.getByTestId("menu-blueprints")).click();
   await window.getByTestId(pageTestIds.blueprintBuild(flowId)).click();
@@ -156,10 +144,7 @@ const build = async (window: Page, flowId: string, name: string, ticket: string)
   await window.getByTestId(buildDialogTestIds.variable("ticket")).fill(ticket);
   await window.getByTestId(buildDialogTestIds.confirm).click();
   await expect(window.getByTestId(buildDialogTestIds.dialog)).toBeHidden();
-  await waitForBuilt(window, home, name);
-  const [built] = buildNamed(name);
-  if (built === undefined) throw new Error(`no build named ${name} was recorded`);
-  return built.id;
+  return waitForBuilt(window, home, name);
 };
 
 const toMenu = async (window: Page) => {
@@ -172,19 +157,6 @@ const toBuilds = async (window: Page) => {
   await toMenu(window);
   await window.getByTestId("menu-builds").click();
   await expect(window.getByTestId(pageTestIds.title)).toHaveText("Builds");
-};
-
-const runFromCard = async (window: Page, buildId: string) => {
-  await toBuilds(window);
-  await window.getByTestId(pageTestIds.buildRun(buildId)).click();
-  await expect(window.getByTestId(dialogTestIds.dialog)).toBeVisible();
-  await window.getByTestId(dialogTestIds.start).click();
-  await expect(window.getByTestId(pageTestIds.runPageStatus)).toHaveText("needs you", {
-    timeout: 30_000,
-  });
-  const [started] = runOf(buildId);
-  if (started === undefined) throw new Error(`build ${buildId} recorded no run`);
-  return started;
 };
 
 test.beforeEach(async () => {
@@ -217,7 +189,7 @@ test.afterEach(async () => {
   }
 });
 
-test("The canvas offers Build and no Run, and Run on a build card always opens the Run dialog, which asks only for auto mode", async () => {
+test("The canvas offers Build and no Run, and a build's card and page offer no Run either", async () => {
   const { flowId } = seedBlueprint(home, "Fixer", blueprint(), repo.path);
   const window = await launch();
 
@@ -230,13 +202,12 @@ test("The canvas offers Build and no Run, and Run on a build card always opens t
   await expect(window.getByTestId(buildDialogTestIds.dialog)).toBeHidden();
 
   const buildId = await build(window, flowId, "fix-a", "FD-1");
+  await expect(window.getByTestId(pageTestIds.buildRuns)).toBeVisible();
+  await expect(window.getByRole("button", { name: /^run$/i })).toHaveCount(0);
   await toBuilds(window);
-  await window.getByTestId(pageTestIds.buildRun(buildId)).click();
-
-  const dialog = window.getByTestId(dialogTestIds.dialog);
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByTestId(dialogTestIds.auto)).toBeVisible();
-  await expect(dialog.locator("input, select, textarea")).toHaveCount(1);
+  const card = window.getByTestId(pageTestIds.buildCard(buildId));
+  await expect(card).toBeVisible();
+  await expect(card.getByRole("button", { name: /^run$/i })).toHaveCount(0);
 });
 
 test("Build asks for a name, repo, base and every value, and refuses a name already taken", async () => {
@@ -256,9 +227,7 @@ test("Build asks for a name, repo, base and every value, and refuses a name alre
   await expect(confirm).toBeEnabled();
   await confirm.click();
   await expect(window.getByTestId(buildDialogTestIds.dialog)).toBeHidden();
-  await waitForBuilt(window, home, "fix-a");
-  const [built] = buildNamed("fix-a");
-  if (built === undefined) throw new Error("no build named fix-a was recorded");
+  const built = { id: await waitForBuilt(window, home, "fix-a") };
   await toBuilds(window);
   await expect(window.getByTestId(pageTestIds.buildCard(built.id))).toContainText("fix-a");
 
@@ -271,44 +240,7 @@ test("Build asks for a name, repo, base and every value, and refuses a name alre
     "A build named fix-a already exists.",
   );
   await expect(window.getByTestId(buildDialogTestIds.dialog)).toBeVisible();
-  expect(buildNamed("fix-a")).toHaveLength(1);
-});
-
-test("A running build refuses another run, while a second build runs beside it in its own terminal", async () => {
-  const { flowId } = seedBlueprint(home, "Fixer", blueprint(), repo.path);
-  const window = await launch();
-  const first = await build(window, flowId, "fix-a", "FD-1");
-  const second = await build(window, flowId, "fix-b", "FD-2");
-
-  const firstRun = await runFromCard(window, first);
-  await toBuilds(window);
-  await expect(window.getByTestId(pageTestIds.buildRun(first))).toBeDisabled();
-  await expect(window.getByTestId(pageTestIds.buildRun(second))).toBeEnabled();
-
-  const secondRun = await runFromCard(window, second);
-  expect(runOf(first).map((row) => row.status)).toEqual(["running"]);
-  expect(runOf(second).map((row) => row.status)).toEqual(["running"]);
-  expect(firstRun.tmux_name).not.toBe(secondRun.tmux_name);
-
-  for (const started of [firstRun, secondRun]) {
-    await toMenu(window);
-    await window.getByTestId("menu-runs").click();
-    await window.getByTestId(pageTestIds.runOpen(started.id)).click();
-    await window.getByTestId("run-tab-terminal").click();
-    await expect(window.getByTestId("terminal-view")).toContainText(
-      `Fake Claude in ${started.tmux_name}`,
-      { timeout: 20_000 },
-    );
-  }
-
-  const launches = (await readFile(argvLog(), "utf8"))
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line) as { cwd: string } | string[])
-    .flatMap((launch) => (Array.isArray(launch) ? [] : [launch.cwd]));
-  expect(launches.sort()).toEqual(
-    [first, second].map((id) => workspaceFolder(join(home, "workspaces", id))).sort(),
-  );
+  expect(builtIdsNamed(home, "fix-a")).toHaveLength(1);
 });
 
 const stubFolderPicker = async (picked: string) => {
@@ -358,19 +290,13 @@ test("The Build dialog picks repo, branch and build model with the settings' fie
     await window.getByTestId(buildDialogTestIds.variable("ticket")).fill("FD-1");
     await window.getByTestId(buildDialogTestIds.confirm).click();
     await expect(window.getByTestId(buildDialogTestIds.dialog)).toBeHidden();
-    await waitForBuilt(window, home, "fix-dialog");
+    const dialogBuild = await waitForBuilt(window, home, "fix-dialog");
 
     expect(
-      rows<{ repo: string; base: string }>(
-        "SELECT repo, base FROM builds WHERE name = ?",
-        "fix-dialog",
-      ),
+      buildIdentityOf(home, dialogBuild)?.containers.map(({ repo, base }) => ({ repo, base })),
     ).toEqual([{ repo: repo.path, base: "dev" }]);
-    const [pending] = rows<{ origin_json: string }>(
-      "SELECT origin_json FROM pending_builds WHERE name = ?",
-      "fix-dialog",
-    );
-    expect(JSON.parse(pending?.origin_json ?? "{}")).toMatchObject({
+    const pending = pendingBuildsOnDisk(home).find(({ name }) => name === "fix-dialog");
+    expect(pending?.origin).toMatchObject({
       request: { repo: repo.path, base: "dev", buildModel: "haiku" },
     });
     const sessions = rows<{ containers: string }>(
@@ -474,11 +400,11 @@ test("A build on an existing branch shows that branch and no base on its page, a
   await expect(fact("Branch").getByRole("definition")).toHaveText("feat-y", { timeout: 20_000 });
   await expect(fact("Base")).toHaveCount(0);
 
-  await waitForBuilt(window, home, "fix-existing");
+  const existingBuild = await waitForBuilt(window, home, "fix-existing");
   expect(
-    rows<{ branch: string; branch_created: number }>(
-      "SELECT branch, branch_created FROM builds WHERE name = ?",
-      "fix-existing",
-    ),
-  ).toEqual([{ branch: "feat-y", branch_created: 0 }]);
+    buildIdentityOf(home, existingBuild)?.containers.map(({ branch, branchCreated }) => ({
+      branch,
+      branchCreated,
+    })),
+  ).toEqual([{ branch: "feat-y", branchCreated: false }]);
 });

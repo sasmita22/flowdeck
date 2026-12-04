@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { rule } from "../../../../src/core/compiler/rules/loop-body.js";
-import { structureProblems } from "../../../../src/core/run/runner.js";
-import { lower } from "../../../../src/core/compiler/lower.js";
 import { agent, flow, gate, loop } from "../../../fixtures/flow-builders.js";
-import { oneSession } from "../../../fixtures/one-session.js";
 
 const check = (nodes: unknown[], wires: unknown[] = []) => rule.check(flow(nodes, wires));
 const reported = (nodes: unknown[], wires: unknown[] = []) =>
@@ -58,26 +55,5 @@ describe("loop-body", () => {
 
   it("leaves a parent that names no node to the references rule", () => {
     expect(check([agent("p1", { parent: "ghost" })])).toEqual([]);
-  });
-
-  it.each([
-    [[loop("L")], []],
-    [[loop("L"), gate("s1", { parent: "L" })], []],
-    [
-      [
-        loop("O"),
-        agent("p0", { parent: "O" }),
-        loop("L", { parent: "O" }),
-        agent("p1", { parent: "L" }),
-      ],
-      [],
-    ],
-    [[agent("s1"), agent("p1", { parent: "s1" })], []],
-  ])("finds exactly the problems the runner refuses (case %#)", (nodes, wires) => {
-    const built = flow(nodes, wires);
-    const manifest = oneSession(lower(built, { name: "fix-login", values: {} }).manifest);
-    const runner = structureProblems(manifest.nodes, manifest.wires);
-
-    expect(rule.check(built).map(({ message }) => message.replace(/\.$/, ""))).toEqual(runner);
   });
 });

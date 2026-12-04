@@ -26,21 +26,18 @@ export const engineCalls = {
   buildProject: { channel: "flowdeck:build-project", request: "build-project" },
   buildEntries: { channel: "flowdeck:build-entries", request: "build-entries" },
   pendingBuildTree: { channel: "flowdeck:pending-build-tree", request: "pending-build-tree" },
-  runBuild: { channel: "flowdeck:run-build", request: "run-build" },
   listRuns: { channel: "flowdeck:list-runs", request: "list-runs" },
   loadRun: { channel: "flowdeck:load-run", request: "load-run" },
-  stepFullText: { channel: "flowdeck:step-full-text", request: "step-full-text" },
+  followRun: { channel: "flowdeck:follow-run", request: "follow-run" },
+  unfollowRun: { channel: "flowdeck:unfollow-run", request: "unfollow-run" },
+  followRuns: { channel: "flowdeck:follow-runs", request: "follow-runs" },
+  unfollowRuns: { channel: "flowdeck:unfollow-runs", request: "unfollow-runs" },
   buildStepFullText: {
     channel: "flowdeck:build-step-full-text",
     request: "build-step-full-text",
   },
   doctor: { channel: "flowdeck:doctor", request: "doctor" },
-  runOptions: { channel: "flowdeck:run-options", request: "run-options" },
   stopRun: { channel: "flowdeck:stop-run", request: "stop-run" },
-  retryNode: { channel: "flowdeck:retry-node", request: "retry-node" },
-  resumeRun: { channel: "flowdeck:resume-run", request: "resume-run" },
-  runCost: { channel: "flowdeck:run-cost", request: "run-cost" },
-  runPipeline: { channel: "flowdeck:run-pipeline", request: "run-pipeline" },
   listBranches: { channel: "flowdeck:list-branches", request: "list-branches" },
   checkedOutBranches: {
     channel: "flowdeck:checked-out-branches",
@@ -54,7 +51,6 @@ export const engineCalls = {
     channel: "flowdeck:delete-pending-preview",
     request: "delete-pending-preview",
   },
-  writeStory: { channel: "flowdeck:write-story", request: "write-story" },
   doctorWorktrees: { channel: "flowdeck:doctor-worktrees", request: "doctor-worktrees" },
   defaultBranch: { channel: "flowdeck:default-branch", request: "default-branch" },
   listBuildProgress: { channel: "flowdeck:build-progress-list", request: "build-progress-list" },
@@ -95,22 +91,15 @@ export type EngineCalls = {
   buildProject(payload: { buildId: string }): Promise<unknown>;
   buildEntries(payload: { buildId: string; path: string }): Promise<unknown>;
   pendingBuildTree(payload: { pendingId: string }): Promise<unknown>;
-  runBuild(payload: {
-    buildId: string;
-    auto?: boolean;
-    variables?: Record<string, boolean>;
-  }): Promise<unknown>;
   listRuns(): Promise<unknown>;
   loadRun(payload: { runId: string }): Promise<unknown>;
-  stepFullText(payload: { runId: string; entryId: number }): Promise<unknown>;
+  followRun(payload: { runId: string }): Promise<unknown>;
+  unfollowRun(payload: { runId: string }): Promise<unknown>;
+  followRuns(): Promise<unknown>;
+  unfollowRuns(): Promise<unknown>;
   buildStepFullText(payload: { pendingId: string; entryId: number }): Promise<unknown>;
   doctor(): Promise<unknown>;
-  runOptions(payload: { buildId: string }): Promise<unknown>;
   stopRun(payload: { runId: string }): Promise<unknown>;
-  retryNode(payload: { runId: string; nodeId: string }): Promise<unknown>;
-  resumeRun(payload: { runId: string }): Promise<unknown>;
-  runCost(payload: { runId: string }): Promise<unknown>;
-  runPipeline(payload: { runId: string }): Promise<unknown>;
   listBranches(payload: { repo: string }): Promise<unknown>;
   checkedOutBranches(payload: { repo: string }): Promise<unknown>;
   deleteBuild(payload: { buildId: string }): Promise<unknown>;
@@ -118,7 +107,6 @@ export type EngineCalls = {
   deletePendingBuild(payload: { id: string }): Promise<unknown>;
   deletePreview(payload: { buildId: string }): Promise<unknown>;
   deletePendingPreview(payload: { id: string }): Promise<unknown>;
-  writeStory(payload: { runId: string }): Promise<unknown>;
   doctorWorktrees(): Promise<unknown>;
   defaultBranch(payload: { repo: string }): Promise<unknown>;
   listBuildProgress(): Promise<unknown>;
@@ -138,14 +126,8 @@ export type FlowdeckBridge = EngineCalls & {
   answerClose(answer: CloseAnswer): void;
   onRunQuitRequest(listener: () => void): () => void;
   answerRunQuit(answer: RunQuitAnswer): void;
-  getRunState(runId: string): Promise<unknown>;
   onRunState(listener: (snapshot: unknown) => void): () => void;
-  onRunSessions(listener: (sessions: unknown) => void): () => void;
-  openTerminal(
-    session: string,
-    size: { cols: number; rows: number },
-    tmuxName?: string,
-  ): Promise<unknown>;
+  openTerminal(session: string, size: { cols: number; rows: number }): Promise<unknown>;
   getTerminalStatus(session: string): Promise<unknown>;
   writeTerminal(session: string, data: string): void;
   resizeTerminal(session: string, size: { cols: number; rows: number }): void;
@@ -153,12 +135,7 @@ export type FlowdeckBridge = EngineCalls & {
   popOutTerminal(session: string): Promise<unknown>;
   onTerminalStatus(listener: (status: unknown) => void): () => void;
   onTerminalData(listener: (data: unknown) => void): () => void;
-  getActivity(runId: string): Promise<unknown>;
-  onActivity(listener: (update: unknown) => void): () => void;
-  onStory(listener: (runId: string) => void): () => void;
-  getWait(runId: string): Promise<unknown>;
-  onWait(listener: (value: unknown) => void): () => void;
-  answerWait(answer: unknown): Promise<boolean>;
+  onRunsChanged(listener: () => void): () => void;
   workspaceInfo(buildConfig: unknown): Promise<unknown>;
   pickFolder(): Promise<string | null>;
   onBuildProgress(listener: (update: unknown) => void): () => void;
@@ -177,9 +154,7 @@ export const bridgeChannels = {
   closeAnswer: "flowdeck:close-answer",
   runQuitRequest: "flowdeck:run-quit-request",
   runQuitAnswer: "flowdeck:run-quit-answer",
-  getRunState: "flowdeck:get-run-state",
   runState: "flowdeck:run-state",
-  runSessions: "flowdeck:run-sessions",
   openTerminal: "flowdeck:open-terminal",
   getTerminalStatus: "flowdeck:get-terminal-status",
   terminalInput: "flowdeck:terminal-input",
@@ -188,12 +163,7 @@ export const bridgeChannels = {
   popOutTerminal: "flowdeck:pop-out-terminal",
   terminalStatus: "flowdeck:terminal-status",
   terminalData: "flowdeck:terminal-data",
-  getActivity: "flowdeck:get-activity",
-  activity: "flowdeck:activity",
-  story: "flowdeck:story",
-  getWait: "flowdeck:get-wait",
-  wait: "flowdeck:wait",
-  answerWait: "flowdeck:answer-wait",
+  runsChanged: "flowdeck:runs-changed",
   workspaceInfo: "flowdeck:workspace-info",
   pickFolder: "flowdeck:pick-folder",
   buildProgress: "flowdeck:build-progress",

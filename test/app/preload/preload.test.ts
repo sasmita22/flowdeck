@@ -6,7 +6,7 @@ import {
   type FlowdeckBridge,
 } from "../../../src/app/preload/bridge.js";
 import type { BuildAnswer } from "../../../src/core/compiler/build-report.js";
-import type { SnapshotKey } from "../../../src/core/run/store.js";
+import type { SnapshotKey } from "../../../src/core/run/build-progress.js";
 
 type Handler = (event: unknown, ...args: unknown[]) => void;
 
@@ -81,23 +81,22 @@ describe("preload run-state wiring", () => {
     ["buildProject", "flowdeck:build-project", { buildId: "b1" }],
     ["buildEntries", "flowdeck:build-entries", { buildId: "b1", path: "shop/src" }],
     ["pendingBuildTree", "flowdeck:pending-build-tree", { pendingId: "pending-1" }],
-    ["runBuild", "flowdeck:run-build", { buildId: "b1", auto: true, variables: { deep: false } }],
-    ["runOptions", "flowdeck:run-options", { buildId: "b1" }],
     ["stopRun", "flowdeck:stop-run", { runId: "run-1" }],
     ["deleteBuild", "flowdeck:delete-build", { buildId: "b1" }],
     ["deleteRun", "flowdeck:delete-run", { runId: "run-1" }],
     ["deletePendingBuild", "flowdeck:delete-pending-build", { id: "pending-1" }],
     ["deletePreview", "flowdeck:delete-preview", { buildId: "b1" }],
     ["deletePendingPreview", "flowdeck:delete-pending-preview", { id: "pending-1" }],
-    ["writeStory", "flowdeck:write-story", { runId: "run-1" }],
     ["doctorWorktrees", "flowdeck:doctor-worktrees", undefined],
     ["defaultBranch", "flowdeck:default-branch", { repo: "/code/shop" }],
     ["checkedOutBranches", "flowdeck:checked-out-branches", { repo: "/code/shop" }],
     ["listRuns", "flowdeck:list-runs", undefined],
     ["loadRun", "flowdeck:load-run", { runId: "run-1" }],
-    ["stepFullText", "flowdeck:step-full-text", { runId: "run-1", entryId: 3 }],
+    ["followRun", "flowdeck:follow-run", { runId: "ws-1/FD-1" }],
+    ["unfollowRun", "flowdeck:unfollow-run", { runId: "ws-1/FD-1" }],
+    ["followRuns", "flowdeck:follow-runs", undefined],
+    ["unfollowRuns", "flowdeck:unfollow-runs", undefined],
     ["buildStepFullText", "flowdeck:build-step-full-text", { pendingId: "pending-1", entryId: 3 }],
-    ["runPipeline", "flowdeck:run-pipeline", { runId: "run-1" }],
     ["doctor", "flowdeck:doctor", undefined],
     ["listBuildProgress", "flowdeck:build-progress-list", undefined],
     ["stopBuild", "flowdeck:build-stop", { pendingId: "pending-1" }],
@@ -139,7 +138,6 @@ describe("preload run-state wiring", () => {
     ["delete-pending-build", "deletePendingBuild"],
     ["delete-preview", "deletePreview"],
     ["delete-pending-preview", "deletePendingPreview"],
-    ["write-story", "writeStory"],
     ["doctor-worktrees", "doctorWorktrees"],
     ["default-branch", "defaultBranch"],
     ["checked-out-branches", "checkedOutBranches"],
@@ -147,8 +145,6 @@ describe("preload run-state wiring", () => {
     ["build-stop", "stopBuild"],
     ["build-activity", "getBuildActivity"],
     ["build-rebuild", "buildRebuild"],
-    ["run-pipeline", "runPipeline"],
-    ["step-full-text", "stepFullText"],
     ["build-step-full-text", "buildStepFullText"],
     ["build-picture", "buildPicture"],
     ["build-tree", "buildTree"],
@@ -201,12 +197,6 @@ describe("preload run-state wiring", () => {
     expectTypeOf<Parameters<EngineCalls["pendingBuildTree"]>[0]>().toEqualTypeOf<{
       pendingId: string;
     }>();
-    expectTypeOf<Parameters<EngineCalls["runBuild"]>[0]>().toEqualTypeOf<{
-      buildId: string;
-      auto?: boolean;
-      variables?: Record<string, boolean>;
-    }>();
-    expectTypeOf<Parameters<EngineCalls["runOptions"]>[0]>().toEqualTypeOf<{ buildId: string }>();
     expectTypeOf<Parameters<EngineCalls["deleteBuild"]>[0]>().toEqualTypeOf<{ buildId: string }>();
     expectTypeOf<Parameters<EngineCalls["deleteRun"]>[0]>().toEqualTypeOf<{ runId: string }>();
     expectTypeOf<Parameters<EngineCalls["deletePendingBuild"]>[0]>().toEqualTypeOf<{
@@ -217,11 +207,6 @@ describe("preload run-state wiring", () => {
     }>();
     expectTypeOf<Parameters<EngineCalls["deletePendingPreview"]>[0]>().toEqualTypeOf<{
       id: string;
-    }>();
-    expectTypeOf<Parameters<EngineCalls["writeStory"]>[0]>().toEqualTypeOf<{ runId: string }>();
-    expectTypeOf<Parameters<EngineCalls["stepFullText"]>[0]>().toEqualTypeOf<{
-      runId: string;
-      entryId: number;
     }>();
     expectTypeOf<Parameters<EngineCalls["buildStepFullText"]>[0]>().toEqualTypeOf<{
       pendingId: string;
@@ -236,22 +221,6 @@ describe("preload run-state wiring", () => {
       pendingId: string;
       answers: BuildAnswer[];
     }>();
-  });
-
-  it.each([
-    ["getRunState", "flowdeck:get-run-state"],
-    ["getActivity", "flowdeck:get-activity"],
-    ["getWait", "flowdeck:get-wait"],
-  ] as const)("%s invokes %s for the given run and returns its answer", async (method, channel) => {
-    await expect(bridge[method]("run-2")).resolves.toBe(`answer for ${channel}`);
-    expect(electron.ipcRenderer.invoke).toHaveBeenLastCalledWith(channel, "run-2");
-  });
-
-  it("invokes flowdeck:answer-wait with the answer for answerWait and returns its answer", async () => {
-    const answer = { waitId: "wait-1", reply: { decision: "approve" } } as const;
-
-    await expect(bridge.answerWait(answer)).resolves.toBe("answer for flowdeck:answer-wait");
-    expect(electron.ipcRenderer.invoke).toHaveBeenLastCalledWith("flowdeck:answer-wait", answer);
   });
 
   it("invokes flowdeck:workspace-info with the working folder for workspaceInfo and returns its answer", async () => {
@@ -295,6 +264,23 @@ describe("preload run-state wiring", () => {
       registered,
     );
     expect(listener).not.toHaveBeenCalled();
+  });
+
+  it("calls the listener on each flowdeck:runs-changed, and stops once unsubscribed", () => {
+    const listener = vi.fn();
+    electron.ipcRenderer.on.mockClear();
+    const unsubscribe = bridge.onRunsChanged(listener);
+    const registered = electron.ipcRenderer.on.mock.calls[0]?.[1];
+
+    electron.emit("flowdeck:runs-changed");
+    unsubscribe();
+    electron.emit("flowdeck:runs-changed");
+
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(electron.ipcRenderer.removeListener).toHaveBeenCalledWith(
+      "flowdeck:runs-changed",
+      registered,
+    );
   });
 });
 
@@ -373,13 +359,6 @@ describe("preload terminal wiring", () => {
       { runId: "run-1", status: { available: true, attached: false } },
     ],
     ["onTerminalData", "flowdeck:terminal-data", { runId: "run-1", data: "output" }],
-    ["onActivity", "flowdeck:activity", { runId: "run-1", entry: { id: 1 } }],
-    ["onStory", "flowdeck:story", "run-1"],
-    [
-      "onWait",
-      "flowdeck:wait",
-      { runId: "run-1", value: { waitId: "wait-1", request: { nodeId: "gate" } } },
-    ],
     [
       "onBuildProgress",
       "flowdeck:build-progress",
@@ -503,5 +482,58 @@ describe("preload run quit wiring", () => {
     bridge.answerRunQuit("stop");
 
     expect(electron.ipcRenderer.send).toHaveBeenLastCalledWith("flowdeck:run-quit-answer", "stop");
+  });
+});
+
+describe("preload without run driving", () => {
+  const removedRequests = [
+    "run-build",
+    "run-options",
+    "retry-node",
+    "resume-run",
+    "run-cost",
+    "answer-wait",
+    "write-story",
+    "step-full-text",
+    "run-pipeline",
+  ];
+
+  let bridge: FlowdeckBridge;
+
+  beforeAll(async () => {
+    await import("../../../src/app/preload/preload.js");
+    bridge = electron.exposed["flowdeck"] as FlowdeckBridge;
+  });
+
+  it("maps no engine call to a request the engine no longer answers", () => {
+    const requests: string[] = Object.values(engineCalls).map(({ request }) => request);
+
+    expect(requests.filter((request) => removedRequests.includes(request))).toEqual([]);
+  });
+
+  it.each([
+    "runBuild",
+    "runOptions",
+    "retryNode",
+    "resumeRun",
+    "runCost",
+    "writeStory",
+    "stepFullText",
+    "answerWait",
+    "runPipeline",
+    "getRunState",
+    "onRunSessions",
+    "onStory",
+  ])("exposes no %s to the renderer", (name) => {
+    expect(bridge).not.toHaveProperty(name);
+  });
+
+  it.each([
+    "flowdeck:answer-wait",
+    "flowdeck:get-run-state",
+    "flowdeck:run-sessions",
+    "flowdeck:story",
+  ])("keeps no %s channel", (channel) => {
+    expect(Object.values(bridgeChannels)).not.toContain(channel);
   });
 });

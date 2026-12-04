@@ -16,11 +16,11 @@ import {
 } from "../src/app/renderer/test-ids.js";
 import type { Flow, FlowContainer } from "../src/core/flow/schema.js";
 import { sessionWorktree } from "../src/core/run/workspace.js";
-import { agentInstructions, sessionsWorkflow } from "../test/fixtures/flow-builders.js";
+import { sessionsWorkflow } from "../test/fixtures/flow-builders.js";
 import { seedBlueprint } from "../test/fixtures/seed-flow.js";
 import { createTmpRepo, type TmpRepo } from "../test/fixtures/tmp-repo.js";
 import { latestFlowId, launchOnCanvas, type LaunchedApp } from "../scripts/drive.js";
-import { buildOnCanvas, buildWorktreePaths, runFromDetail, runIdOf } from "./build-run.js";
+import { buildOnCanvas, buildWorktreePaths } from "./build-run.js";
 import { launchWithFakeClaude } from "./fake-claude.js";
 import { endSessionsOfHome } from "./own-sessions.js";
 
@@ -259,36 +259,12 @@ test("Deleting the workspace makes a Library that can't be built, in the editor 
   await expect(window.getByTestId(pageTestIds.buildDisabledReason)).toHaveText(/cannot be built/i);
 });
 
-const finishedNodes = (runId: string): string[] => {
-  const db = new Database(join(home, "flowdeck.db"), { readonly: true });
-  try {
-    return (
-      db
-        .prepare(
-          "SELECT node_id FROM run_nodes WHERE run_id = ? AND finished_at IS NOT NULL ORDER BY node_id",
-        )
-        .all(runId) as { node_id: string }[]
-    ).map(({ node_id }) => node_id);
-  } finally {
-    db.close();
-  }
-};
-
-const withInstructions = (flow: Flow, nodeId: string, instructions: string): Flow => ({
-  ...flow,
-  nodes: flow.nodes.map((node) =>
-    node.id === nodeId && node.type === "agent"
-      ? { ...node, settings: { ...node.settings, instructions } }
-      : node,
-  ),
-});
-
 const gitOut = async (cwd: string, ...args: string[]) =>
   (await git("git", ["-C", cwd, ...args])).stdout.trim();
 
 const identity = ["-c", "user.name=Flowdeck Test", "-c", "user.email=test@flowdeck.invalid"];
 
-test("Two session containers build a worktree each from their own repo and base, and a run no instruction starts leaves both not started", async () => {
+test("Two session containers build a worktree each from their own repo and base", async () => {
   test.setTimeout(120_000);
   repo = await createTmpRepo({ commit: true });
   otherRepo = await createTmpRepo({ commit: true });
@@ -361,133 +337,4 @@ test("Two session containers build a worktree each from their own repo and base,
   expect(await gitOut(otherRepo.path, "worktree", "list", "--porcelain")).toContain(
     `worktree ${await realpath(ios)}`,
   );
-
-  await runFromDetail(window);
-  await expect(window.getByTestId(pageTestIds.runPageStatus)).toHaveText("done", {
-    timeout: 30_000,
-  });
-  for (const name of ["android", "ios"]) {
-    const status = window.getByTestId(pageTestIds.runContainerStatus(name));
-    await expect(status).toHaveAttribute("data-status", "not-started");
-    await expect(status).toHaveText("not started");
-  }
-  expect(finishedNodes(await runIdOf(home, buildId))).toEqual([
-    "workspace-1-coordinate",
-    "workspace-1-start",
-    "workspace-1-stop",
-  ]);
-});
-
-test("A workspace instruction that starts and waits for android runs android's nodes to done", async () => {
-  test.setTimeout(120_000);
-  repo = await createTmpRepo({ commit: true });
-  const { flowId } = seedBlueprint(
-    home,
-    "Starts android",
-    withInstructions(
-      sessionsWorkflow(
-        [
-          { name: "android", repo: repo.path, branch: "main", model: "haiku", members: ["Plan"] },
-          { name: "ios", repo: repo.path, branch: "main", model: "haiku", members: ["Review"] },
-        ],
-        { workspace: ["Coordinate"] },
-      ),
-      "workspace-1-coordinate",
-      `fake: start android\nfake: wait android\n${agentInstructions}`,
-    ),
-  );
-  launched = await launchWithFakeClaude({ home, logPath: test.info().outputPath("app.log") });
-  const { window } = launched;
-  await window.getByTestId(controlTestIds.back).or(window.getByTestId("menu-blueprints")).click();
-  await window.getByTestId(pageTestIds.blueprintOpen(flowId)).click();
-
-  const buildId = await buildOnCanvas(window, home, "starts-android");
-  await runFromDetail(window);
-  await expect(window.getByTestId(pageTestIds.runPageStatus)).toHaveText("done", {
-    timeout: 60_000,
-  });
-  const runId = await runIdOf(home, buildId);
-  const android = window.getByTestId(pageTestIds.runContainerGroup("android"));
-  await expect(window.getByTestId(pageTestIds.runContainerStatus("android"))).toHaveAttribute(
-    "data-status",
-    "done",
-  );
-  for (const nodeId of ["session-1-start", "session-1-plan", "session-1-stop"]) {
-    await expect(android.getByTestId(pageTestIds.runStageStatus(runId, nodeId))).toHaveAttribute(
-      "data-status",
-      "done",
-    );
-  }
-  await expect(window.getByTestId(pageTestIds.runContainerStatus("ios"))).toHaveAttribute(
-    "data-status",
-    "not-started",
-  );
-  expect(finishedNodes(runId)).toEqual([
-    "session-1-plan",
-    "session-1-start",
-    "session-1-stop",
-    "workspace-1-coordinate",
-    "workspace-1-start",
-    "workspace-1-stop",
-  ]);
-});
-
-test("The run page's terminal switches between the workspace and a session it started", async () => {
-  test.setTimeout(120_000);
-  repo = await createTmpRepo({ commit: true });
-  const { flowId } = seedBlueprint(
-    home,
-    "Watch android",
-    withInstructions(
-      withInstructions(
-        sessionsWorkflow(
-          [
-            { name: "android", repo: repo.path, branch: "main", model: "haiku", members: ["Plan"] },
-            { name: "ios", repo: repo.path, branch: "main", model: "haiku", members: ["Review"] },
-          ],
-          { workspace: ["Coordinate"] },
-        ),
-        "workspace-1-coordinate",
-        `fake: start android\nfake: wait android\n${agentInstructions}`,
-      ),
-      "session-1-plan",
-      `fake: hang\n${agentInstructions}`,
-    ),
-  );
-  launched = await launchWithFakeClaude({ home, logPath: test.info().outputPath("app.log") });
-  const { window } = launched;
-  await window.getByTestId(controlTestIds.back).or(window.getByTestId("menu-blueprints")).click();
-  await window.getByTestId(pageTestIds.blueprintOpen(flowId)).click();
-
-  const buildId = await buildOnCanvas(window, home, "watch-android");
-  await runFromDetail(window);
-  const runId = await runIdOf(home, buildId);
-  await expect(
-    window
-      .getByTestId(pageTestIds.runContainerGroup("android"))
-      .getByTestId(pageTestIds.runStageStatus(runId, "session-1-plan")),
-  ).toHaveAttribute("data-status", "running", { timeout: 60_000 });
-
-  await window.getByTestId("run-tab-terminal").click();
-  const picker = window.getByTestId(pageTestIds.terminalSessionPicker);
-  const workspace = picker.getByTestId(pageTestIds.terminalSessionOption("workspace"));
-  const android = picker.getByTestId(pageTestIds.terminalSessionOption("android"));
-  await expect(workspace).toHaveAttribute("aria-pressed", "true");
-  await expect(window.getByTestId("terminal-view")).toContainText("Fake Claude in", {
-    timeout: 20_000,
-  });
-
-  await android.click();
-
-  await expect(android).toHaveAttribute("aria-pressed", "true");
-  await expect(workspace).toHaveAttribute("aria-pressed", "false");
-  await expect(window.getByTestId("terminal-view")).toContainText("NODE session-1-plan", {
-    timeout: 20_000,
-  });
-  await expect(window.getByTestId("terminal-view")).not.toContainText("Fake Claude in");
-
-  await window.getByTestId(pageTestIds.runStop).click();
-  await expect(window.getByTestId(pageTestIds.runPageStatus)).toHaveText("stopped", {
-    timeout: 20_000,
-  });
 });

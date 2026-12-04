@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useStore } from "zustand";
-import { createStore, type StoreApi } from "zustand/vanilla";
+import type { StoreApi } from "zustand/vanilla";
 import type { AssistantState } from "../assistant/assistant-store.js";
 import { BlueprintTerminalPane } from "../assistant/blueprint-terminal-pane.js";
 import type { Actions } from "../actions.js";
@@ -10,17 +10,14 @@ import { selectDirty, type CanvasState } from "../canvas/store.js";
 import { isWorkflow, libraryBuildReason } from "../../../core/flow/structure.js";
 import { labelFor } from "../../../core/nodes/defaults.js";
 import { InspectorPanel } from "../inspector-panel.js";
-import type { InspectorState } from "../inspector/store.js";
 import { MoreMenu } from "../more-menu.js";
 import type { NavState } from "../nav-store.js";
-import type { RunState, RunView } from "../run-store.js";
+import type { RunState } from "../run-store.js";
 import type { SaveState } from "../save-store.js";
 import { SessionSettingsButton } from "../session-settings-button.js";
 import type { ShellState } from "../shell-store.js";
 import type { TerminalState } from "../terminal/store.js";
 import { controlTestIds, pageTestIds } from "../test-ids.js";
-
-const idle: StoreApi<RunView> = createStore<RunView>()(() => ({ snapshot: null }));
 
 function FlowTitle({ save }: { save: StoreApi<SaveState> }) {
   const name = useStore(save, (state) => state.name);
@@ -164,7 +161,6 @@ export function EditorPage({
   save,
   run,
   terminal,
-  inspector,
   shell,
   nav,
   branches,
@@ -176,7 +172,6 @@ export function EditorPage({
   save: StoreApi<SaveState>;
   run: StoreApi<RunState>;
   terminal: StoreApi<TerminalState>;
-  inspector: StoreApi<InspectorState>;
   shell: StoreApi<ShellState>;
   nav: StoreApi<NavState>;
   branches?: StoreApi<BranchState>;
@@ -199,7 +194,6 @@ export function EditorPage({
     }),
     [sessionName, nodes],
   );
-  const highlight = useCallback((nodeId: string) => canvas.getState().highlight(nodeId), [canvas]);
   return (
     <>
       <EditorTitleRow
@@ -216,7 +210,6 @@ export function EditorPage({
           <Canvas
             store={canvas}
             shell={shell}
-            run={idle}
             onSave={onSave}
             below={
               agentVisible ? (
@@ -232,11 +225,8 @@ export function EditorPage({
         {ready && (
           <InspectorPanel
             shell={shell}
-            run={idle}
             canvas={canvas}
             labels={labels}
-            onSelectNode={highlight}
-            inspector={inspector}
             branches={branches}
             actions={actions}
           />

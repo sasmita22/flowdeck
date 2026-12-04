@@ -1,6 +1,28 @@
-import type { BuildSource, NewBuild } from "../run/store.js";
+import type { VariableValues } from "../flow/variables.js";
 import { sha256Hex } from "./hash.js";
 import type { Manifest } from "./lower.js";
+
+export type BuildSource = { flowId: string; version: number };
+
+export type BuildFileRecord = { path: string; sha256: string };
+
+type BuildNodeRecord = { nodeId: string; type: string; config: unknown; file?: string };
+
+export type NewBuild = {
+  id: string;
+  hash: string;
+  name: string;
+  repo: string | null;
+  base: string | null;
+  branch: string | null;
+  branchCreated: boolean | null;
+  values: VariableValues;
+  dir: string;
+  source?: BuildSource;
+  files: BuildFileRecord[];
+  nodes: BuildNodeRecord[];
+  manifest: string;
+};
 
 const manifestPath = "manifest.json";
 
@@ -11,6 +33,14 @@ type BuildIdentity = Pick<
   NewBuild,
   "id" | "name" | "repo" | "base" | "branch" | "branchCreated" | "values"
 >;
+
+export const manifestFiles = (manifestContent: string): { path: string; sha256: string }[] => {
+  const { files } = JSON.parse(manifestContent) as Pick<Manifest, "files">;
+  return [
+    ...Object.entries(files).map(([path, sha256]) => ({ path, sha256 })),
+    { path: manifestPath, sha256: sha256Hex(manifestContent) },
+  ].sort(byPath);
+};
 
 export function buildRecord(
   dir: string,
@@ -31,10 +61,7 @@ export function buildRecord(
     dir,
     manifest: manifestContent,
     ...(source === undefined ? {} : { source }),
-    files: [
-      ...Object.entries(manifest.files).map(([path, sha256]) => ({ path, sha256 })),
-      { path: manifestPath, sha256: sha256Hex(manifestContent) },
-    ].sort(byPath),
+    files: manifestFiles(manifestContent),
     nodes: manifest.containers
       .flatMap((container) => container.nodes)
       .map((node) => ({

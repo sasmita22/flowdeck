@@ -1,6 +1,6 @@
 import type { Flow } from "../flow/schema.js";
 import type { VariableValues } from "../flow/variables.js";
-import type { NewBuild } from "../run/store.js";
+import type { NewBuild } from "./record.js";
 import { canonicalJson } from "./canonical-json.js";
 import { emit, reportPath, type EmitTarget } from "./emit.js";
 import { flowData, flowDataPath } from "./flow-data.js";

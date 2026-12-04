@@ -1,16 +1,15 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import Database from "better-sqlite3";
 import { execFile } from "node:child_process";
-import { readFile, mkdtemp, realpath, rm, stat } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import {
   branchVariableTestId,
   buildDialogTestIds,
   containerTestIds,
   controlTestIds,
-  pageTestIds,
   paletteTestId,
   readoutTestIds,
   type ContainerField,
@@ -26,7 +25,6 @@ import {
   gate,
   inOneSession,
   loop,
-  onWorkspaceMainFlow,
   output,
   thenWire,
   trigger,
@@ -36,7 +34,7 @@ import { seedFlow } from "../test/fixtures/seed-flow.js";
 import { createTmpRepo, type TmpRepo } from "../test/fixtures/tmp-repo.js";
 import { type LaunchedApp } from "../scripts/drive.js";
 import { launchWithFakeClaude } from "./fake-claude.js";
-import { buildAndRun, runIdOf } from "./build-run.js";
+import { buildOnCanvas } from "./build-run.js";
 import { endSessionsOfHome } from "./own-sessions.js";
 import { sessionWorktree, workspaceFolder } from "../src/core/run/workspace.js";
 
@@ -437,7 +435,7 @@ test("The view fits a blueprint when it opens, and Cmd+= Cmd+- Cmd+0 zoom", asyn
   await expect.poll(() => zoomOf(window)).toBeLessThan(1);
 });
 
-test("A new blueprint with one Agent asks for its repository at Build, then runs", async () => {
+test("A new blueprint with one Agent asks for its repository at Build, then builds", async () => {
   const repo = await tempRepo();
   const window = await launch();
   const startOut = await boxOf(window.getByTestId("port-trigger-1-out"));
@@ -488,39 +486,13 @@ test("A new blueprint with one Agent asks for its repository at Build, then runs
   await expect(window.getByTestId(sessionField("branch"))).toBeEnabled();
   await window.getByTestId(sessionField("branch")).selectOption("main");
 
-  const buildId = await buildAndRun(window, home, "pwd");
-  const runId = await runIdOf(home, buildId);
+  const buildId = await buildOnCanvas(window, home, "pwd");
 
-  await expect(window.getByTestId(pageTestIds.runStageStatus(runId, "agent-1"))).toHaveAttribute(
-    "data-status",
-    "done",
-    { timeout: 20_000 },
+  const dir = join(home, "workspaces", buildId);
+  expect(existsSync(workspaceFolder(dir))).toBe(true);
+  expect(await git(sessionWorktree(dir, "session"), "rev-parse", "--abbrev-ref", "HEAD")).toBe(
+    "flowdeck/pwd\n",
   );
-  const app = launched;
-  launched = undefined;
-  await app?.close();
-  const db = new Database(join(home, "flowdeck.db"), { readonly: true });
-  try {
-    expect(db.prepare("SELECT node_id, finished_at FROM run_nodes ORDER BY node_id").all()).toEqual(
-      [
-        { node_id: "agent-1", finished_at: expect.any(String) },
-        { node_id: "output-1", finished_at: expect.any(String) },
-        { node_id: "output-2", finished_at: null },
-        { node_id: "trigger-1", finished_at: expect.any(String) },
-        { node_id: "trigger-2", finished_at: null },
-      ],
-    );
-    const sessions = db.prepare("SELECT cwd FROM run_sessions ORDER BY id").all() as {
-      cwd: string;
-    }[];
-    const dir = join(home, "workspaces", buildId);
-    expect(await Promise.all(sessions.map(({ cwd }) => realpath(cwd)))).toEqual([
-      await realpath(workspaceFolder(dir)),
-      await realpath(sessionWorktree(dir, "session")),
-    ]);
-  } finally {
-    db.close();
-  }
 });
 
 test("The session frame picks the model and the repository's base branch, and the gear the permission mode", async () => {
@@ -577,50 +549,6 @@ test("A blueprint made with New blueprint never asks for permission, and the gea
   await expect
     .poll(async () => (await readout(window)).settings)
     .toMatchObject({ permissionMode: "bypassPermissions" });
-});
-
-const runInBuild = async (writes: Record<string, string> = {}) => {
-  const repo = await tempRepo();
-  seedFlow(home, onWorkspaceMainFlow([at(agent("s1"), 80, 120)], []), repo.path);
-  const intoWorktree = relative(workspaceFolder("/build"), sessionWorktree("/build", "main"));
-  const window = await launch(undefined, {
-    s1: Object.fromEntries(
-      Object.entries(writes).map(([file, content]) => [join(intoWorktree, file), content]),
-    ),
-  });
-  const buildId = await buildAndRun(window, home, "wt");
-  const runId = await runIdOf(home, buildId);
-  await expect(window.getByTestId(pageTestIds.runStageStatus(runId, "s1"))).toHaveAttribute(
-    "data-status",
-    "done",
-    { timeout: 20_000 },
-  );
-  const path = sessionWorktree(join(home, "workspaces", buildId), "main");
-  return { window, repo, path, branch: "flowdeck/wt" };
-};
-
-const appLog = () => readFile(test.info().outputPath("app.log"), "utf8");
-
-test("A finished run that changed nothing leaves its build's worktree and branch in place", async () => {
-  const { repo, path, branch } = await runInBuild();
-
-  expect(
-    (await git(repo.path, "branch", "--list", "--format=%(refname:short)", "flowdeck/*")).trim(),
-  ).toBe(branch);
-  const worktrees = await git(repo.path, "worktree", "list", "--porcelain");
-  expect(worktrees.match(/^worktree /gm)).toHaveLength(2);
-  expect(worktrees).toContain(`worktree ${await realpath(path)}`);
-  expect(await appLog()).not.toMatch(/removed worktree/);
-});
-
-test("A run that wrote a file leaves it in its build's worktree, not the repo, and the Activity has no kept line", async () => {
-  const { window, repo, path } = await runInBuild({ "made.txt": "made\n" });
-
-  expect(await readFile(join(path, "made.txt"), "utf8")).toBe("made\n");
-  await expect(stat(join(repo.path, "made.txt"))).rejects.toMatchObject({ code: "ENOENT" });
-  await window.getByTestId("run-tab-activity").click();
-  await expect(window.getByTestId("inspector-node-s1")).toHaveAttribute("data-status", "done");
-  await expect(window.locator('[data-kind="kept"]')).toHaveCount(0);
 });
 
 const worktreeNote =

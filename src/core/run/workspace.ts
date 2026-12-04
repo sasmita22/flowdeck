@@ -18,9 +18,3 @@ export const sessionFolder = (dir: string, slug: string): string => `${dir}/sess
 export const sessionWorktree = (dir: string, slug: string): string => `${dir}/${slug}`;
 
 export const runsFolder = (dir: string): string => `${dir}/runs`;
-
-export const buildFolderOf = (workspaceFolderPath: string): string =>
-  workspaceFolderPath.replace(/\/workspace$/, "");
-
-export const sessionFolderFor = (workspaceFolderPath: string, worktree: string): string =>
-  sessionFolder(buildFolderOf(workspaceFolderPath), repoFolder(worktree));

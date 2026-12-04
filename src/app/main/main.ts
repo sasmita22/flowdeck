@@ -16,7 +16,6 @@ import {
   type RunQuitAnswer,
   type StoreStatus,
 } from "../preload/bridge.js";
-import { createActivityRelay } from "./activity.js";
 import { createBuildProgressRelay } from "./build-progress.js";
 import { createCloseGuard } from "./close-guard.js";
 import { EngineClient } from "./engine-client.js";
@@ -27,7 +26,6 @@ import { createTerminal } from "./pty.js";
 import { createRunQuitGuard } from "./run-quit-guard.js";
 import { createRunRelay, stopEngine } from "./run.js";
 import { createToolRelay } from "./tool-relay.js";
-import { answerWait, createWaitRelay } from "./wait.js";
 import { createWindowGuard, type WindowGuard } from "./window-guard.js";
 import { workspaceInfoHandler } from "./workspace.js";
 import { defaultWindowBounds, minimumWindowSize } from "./window-size.js";
@@ -176,9 +174,7 @@ function wireTerminal(window: BrowserWindow, windowGuard: WindowGuard) {
   });
   ipcMain.handle(
     bridgeChannels.openTerminal,
-    windowGuard.handle((runId: string, size: unknown, tmuxName?: unknown) =>
-      terminal.open(runId, size, tmuxName),
-    ),
+    windowGuard.handle((runId: string, size: unknown) => terminal.open(runId, size)),
   );
   ipcMain.handle(
     bridgeChannels.getTerminalStatus,
@@ -202,9 +198,7 @@ function wireTerminal(window: BrowserWindow, windowGuard: WindowGuard) {
     runIds.add(runId);
     terminal.setSession(runId, name);
   };
-  const setContainerSessions = (runId: string, names: readonly string[]) =>
-    terminal.setContainerSessions(runId, names);
-  return { setSession, setContainerSessions, dispose: () => terminal.dispose() };
+  return { setSession, dispose: () => terminal.dispose() };
 }
 
 async function wireToolRelay(
@@ -250,11 +244,8 @@ function guardClose(window: BrowserWindow, windowGuard: WindowGuard, client: Eng
   );
   const runQuit = createRunQuitGuard({
     goingRuns: async () => {
-      const { runIds, pendingIds } = (await client.request("going-runs")) as {
-        runIds: string[];
-        pendingIds: string[];
-      };
-      return [...runIds, ...pendingIds];
+      const { pendingIds } = (await client.request("going-runs")) as { pendingIds: string[] };
+      return pendingIds;
     },
     stopGoingRuns: () => client.request("stop-going-runs", undefined, { timeoutMs: 60_000 }),
     requestDialog: () => window.webContents.send(bridgeChannels.runQuitRequest),
@@ -305,21 +296,14 @@ void app.whenReady().then(async () => {
   const window = openWindow(windowGuard);
   ipcMain.handle(bridgeChannels.pickFolder, folderPickerHandler(windowGuard, { dialog, window }));
   const relay = createRunRelay({
-    send: (snapshot) => {
-      if (!window.isDestroyed()) window.webContents.send(bridgeChannels.runState, snapshot);
+    send: (state) => {
+      if (!window.isDestroyed()) window.webContents.send(bridgeChannels.runState, state);
     },
-    sendStory: (runId) => {
-      if (!window.isDestroyed()) window.webContents.send(bridgeChannels.story, runId);
+    sendRunsChanged: () => {
+      if (!window.isDestroyed()) window.webContents.send(bridgeChannels.runsChanged);
     },
   });
   client.onPush(relay.onPush);
-  const activity = createActivityRelay({
-    send: (update) => {
-      if (!window.isDestroyed()) window.webContents.send(bridgeChannels.activity, update);
-    },
-  });
-  client.onPush(activity.onPush);
-  client.onPush(activity.onRunState);
   const buildProgress = createBuildProgressRelay({
     send: (update) => {
       if (!window.isDestroyed()) window.webContents.send(bridgeChannels.buildProgress, update);
@@ -333,39 +317,10 @@ void app.whenReady().then(async () => {
       entry: push.entry,
     });
   });
-  const wait = createWaitRelay({
-    send: (value) => {
-      if (!window.isDestroyed()) window.webContents.send(bridgeChannels.wait, value);
-    },
-  });
-  client.onPush(wait.onPush);
   const terminal = wireTerminal(window, windowGuard);
   client.onPush((push) => {
     if (push.push === "session") terminal.setSession(push.runId, push.value);
-    if (push.push === "run-sessions") {
-      terminal.setContainerSessions(
-        push.runId,
-        push.sessions.map(({ tmuxName }) => tmuxName),
-      );
-      toEveryWindow(bridgeChannels.runSessions, { runId: push.runId, sessions: push.sessions });
-    }
   });
-  ipcMain.handle(
-    bridgeChannels.getRunState,
-    windowGuard.handle((runId: string) => relay.latest(runId)),
-  );
-  ipcMain.handle(
-    bridgeChannels.getActivity,
-    windowGuard.handle((runId: string) => activity.feed(runId)),
-  );
-  ipcMain.handle(
-    bridgeChannels.getWait,
-    windowGuard.handle((runId: string) => wait.latest(runId)),
-  );
-  ipcMain.handle(
-    bridgeChannels.answerWait,
-    windowGuard.handle((payload: unknown) => answerWait(client, payload)),
-  );
   ipcMain.handle(bridgeChannels.workspaceInfo, workspaceInfoHandler(windowGuard, client));
   const tools = wireToolRelay(home, window, windowGuard, client);
   void tools.catch((error: unknown) =>

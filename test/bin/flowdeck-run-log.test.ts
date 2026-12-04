@@ -15,7 +15,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NodeFileSystem } from "../../src/adapters/node-fs/node-file-system.js";
 import { canonicalJson } from "../../src/core/compiler/canonical-json.js";
-import { appSessionRunLogFlag } from "../../src/core/compiler/hook-settings.js";
 import {
   activeRunPath,
   eventLine,
@@ -230,14 +229,12 @@ describe("flowdeck-run-log, with the app closed", () => {
       });
     });
 
-    it("leaves the terminal run's state and events alone for an app session's hook", () => {
-      const before = stateJson();
-
-      const result = runHook(ws, JSON.stringify(sessionStart), [appSessionRunLogFlag]);
+    it("logs a session start from an older build's hook that still passes --app-session", () => {
+      const result = runHook(ws, JSON.stringify(sessionStart), ["--app-session"]);
 
       expect(result.status).toBe(0);
-      expect(events()).toBe("");
-      expect(stateJson()).toBe(before);
+      expect(eventLines()).toHaveLength(1);
+      expect(runStateSchema.parse(JSON.parse(stateJson())).sessionId).toBe(sessionStart.session_id);
     });
 
     it("appends nothing and keeps state.json for stdin that is not JSON", () => {

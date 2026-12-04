@@ -3,7 +3,6 @@ import {
   repoFolder,
   runsFolder,
   sessionFolder,
-  sessionFolderFor,
   sessionWorktree,
   workspaceFolder,
 } from "../../../src/core/run/workspace.js";
@@ -32,12 +31,6 @@ describe("container folders", () => {
 
   it("puts a session's worktree at the build's root under its slug", () => {
     expect(sessionWorktree("/h/workspaces/b1", "android")).toBe("/h/workspaces/b1/android");
-  });
-
-  it("finds a session's folder from the workspace folder and its worktree", () => {
-    expect(sessionFolderFor(workspaceFolder("/h/workspaces/b1"), "/h/workspaces/b1/android")).toBe(
-      "/h/workspaces/b1/sessions/android",
-    );
   });
 
   it("puts the runs folder at the build's root", () => {

@@ -7,14 +7,10 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ClaudeCli } from "../../src/adapters/claude/claude-cli.js";
-import { openDatabase } from "../../src/adapters/sqlite/open-database.js";
-import { SqliteStore } from "../../src/adapters/sqlite/sqlite-store.js";
 import { TmuxSessionHost } from "../../src/adapters/tmux/tmux-session-host.js";
 import { prepareKit } from "../../src/adapters/node-fs/kit-copy.js";
 import { shellQuote } from "../../src/core/compiler/hook-settings.js";
-import { parseFlow, type Flow } from "../../src/core/flow/schema.js";
-import type { RunEvent } from "../../src/core/run/run-events.js";
-import type { HumanWaiter } from "../../src/core/run/wait.js";
+import { type Flow } from "../../src/core/flow/schema.js";
 import { runsFolder } from "../../src/core/run/workspace.js";
 import { killTmuxServer, removeClaudeSessions, sleep } from "../fixtures/live-claude.js";
 import { paneText } from "../fixtures/live-evidence.js";
@@ -30,19 +26,9 @@ import { useTempClaudeConfig } from "../fixtures/claude-config.js";
 
 const run = promisify(execFile);
 const kitSourceDir = fileURLToPath(new URL("../../kit", import.meta.url));
-const examplePath = fileURLToPath(new URL("../../examples/three-agents.json", import.meta.url));
 const buildTimeoutMs = 900_000;
 const testTimeoutMs = 1_500_000;
 const runDeadlineMs = 300_000;
-const statusKinds = new Set<RunEvent["kind"]>([
-  "sent",
-  "running",
-  "needs-you",
-  "skipped",
-  "failed",
-  "done",
-]);
-
 const at = (x: number) => ({ x, y: 0 });
 const then = (from: string, to: string) => ({
   kind: "then",
@@ -88,46 +74,11 @@ function liveFlow(steps: Step[]): Flow {
   );
 }
 
-async function exampleOnHaiku(): Promise<Flow> {
-  const flow = parseFlow(JSON.parse(await readFile(examplePath, "utf8")));
-  return parseFlow({
-    ...flow,
-    nodes: flow.nodes.map((node) =>
-      node.type === "agent" ? { ...node, settings: { ...node.settings, model: "haiku" } } : node,
-    ),
-    containers: flow.containers.map((container) =>
-      container.kind === "session" ? { ...container, model: "haiku" } : container,
-    ),
-  });
-}
-
 async function contentOrEmpty(path: string): Promise<string> {
   try {
     return (await readFile(path, "utf8")).trim();
   } catch {
     return "";
-  }
-}
-
-function nodeRows(home: string, runId: string) {
-  const db = openDatabase({ path: join(home, "flowdeck.db") });
-  try {
-    const rows = db
-      .prepare("SELECT node_id, finished_at FROM run_nodes WHERE run_id = ? ORDER BY rowid")
-      .all(runId) as { node_id: string; finished_at: string | null }[];
-    const events = new SqliteStore({ db }).events(runId);
-    const statusOf = (nodeId: string) =>
-      events.findLast((event) => event.nodeId === nodeId && statusKinds.has(event.kind))?.kind;
-    return {
-      rows: rows.map((row) => ({
-        node: row.node_id,
-        finished: row.finished_at !== null,
-        status: statusOf(row.node_id),
-      })),
-      askedYou: events.filter((event) => event.kind === "needs-you").map((event) => event.nodeId),
-    };
-  } finally {
-    db.close();
   }
 }
 
@@ -139,16 +90,14 @@ describe.skipIf(process.env.FLOWDECK_LIVE !== "1")("built flows run with real cl
   let socketName: string;
   let workFolder: string | undefined;
 
-  const builds = (waiter?: HumanWaiter) => {
+  const builds = () => {
     const kit = prepareKit({ sourceDir: kitSourceDir, home });
     engine = liveEngine({
       home,
       repo: repo.path,
-      sessionName: socketName,
       buildAgents: liveBuildAgents(home),
       kit: () => kit,
       buildTimeoutMs,
-      ...(waiter === undefined ? {} : { waiter }),
     });
     return engine;
   };
@@ -173,118 +122,6 @@ describe.skipIf(process.env.FLOWDECK_LIVE !== "1")("built flows run with real cl
     await repo.cleanup();
     await rm(home, { recursive: true, force: true });
   }, 120_000);
-
-  describe("AT-24", () => {
-    it(
-      "runs a three-Agent flow built by the real agents to done through the engine, with no manual step",
-      { timeout: testTimeoutMs },
-      async () => {
-        const flow = liveFlow([
-          {
-            type: "agent",
-            id: "a1",
-            label: "Write greeting",
-            instructions: "Write the single word hello to greeting.txt.",
-          },
-          {
-            type: "agent",
-            id: "a2",
-            label: "Shout greeting",
-            instructions: "Read greeting.txt and write its word in capital letters to shout.txt.",
-          },
-          {
-            type: "agent",
-            id: "a3",
-            label: "Count letters",
-            instructions:
-              "Read shout.txt and write the number of letters in its word to count.txt.",
-          },
-        ]);
-        const waits: unknown[] = [];
-        const live = builds({
-          wait: async (request) => {
-            waits.push(request);
-            return { decision: "stop", reason: "AT-24 allows no manual step" };
-          },
-        });
-        const built = await live.saveAndBuild(flow, { name: "live-three" });
-        expect(built.outcome.outcome).toBe("built");
-        workFolder = built.workFolder;
-
-        const runId = await live.runBuild(built.buildId);
-        const status = await live
-          .waitForRunEnd(runId, runDeadlineMs)
-          .catch((error: unknown) => `not ended: ${String(error)}`);
-
-        const { rows, askedYou } = nodeRows(home, runId);
-        console.log(
-          [
-            `status: ${status}`,
-            `run_nodes: ${JSON.stringify(rows)}`,
-            `count.txt: ${JSON.stringify(await contentOrEmpty(join(workFolder, "count.txt")))}`,
-          ].join("\n"),
-        );
-        expect(status).toBe("done");
-        expect(rows.filter((row) => ["a1", "a2", "a3"].includes(row.node))).toEqual(
-          ["a1", "a2", "a3"].map((node) => ({ node, finished: true, status: "done" })),
-        );
-        expect(waits).toEqual([]);
-        expect(askedYou).toEqual([]);
-      },
-    );
-  });
-
-  describe("the three-agents example", () => {
-    it(
-      "runs examples/three-agents.json to done on haiku, Plan and Build handing on plan.md and changes.md they wrote",
-      { timeout: testTimeoutMs },
-      async () => {
-        const flow = await exampleOnHaiku();
-        const waits: unknown[] = [];
-        const live = builds({
-          wait: async (request) => {
-            waits.push(request);
-            return request.kind === "permission"
-              ? { decision: "approve" }
-              : { decision: "stop", reason: "the example asks nothing but tool permissions" };
-          },
-        });
-        const built = await live.saveAndBuild(flow, {
-          name: "live-example",
-          values: { ticket: "Add a file hello.txt whose only content is hello." },
-          buildModel: "haiku",
-        });
-        expect(built.outcome.outcome).toBe("built");
-        workFolder = built.workFolder;
-
-        const runId = await live.runBuild(built.buildId);
-        const status = await live
-          .waitForRunEnd(runId, runDeadlineMs)
-          .catch((error: unknown) => `not ended: ${String(error)}`);
-
-        const { rows } = nodeRows(home, runId);
-        const handedOn = await Promise.all(
-          ["plan.md", "changes.md"].map(async (file) => ({
-            file,
-            content: await contentOrEmpty(join(workFolder ?? "", file)),
-          })),
-        );
-        console.log(
-          [
-            `status: ${status}`,
-            `run_nodes: ${JSON.stringify(rows)}`,
-            `waits: ${JSON.stringify(waits)}`,
-            ...handedOn.map(({ file, content }) => `${file}: ${JSON.stringify(content)}`),
-          ].join("\n"),
-        );
-        expect(status).toBe("done");
-        expect(rows.filter((row) => ["p1", "p2", "p3"].includes(row.node))).toEqual(
-          ["p1", "p2", "p3"].map((node) => ({ node, finished: true, status: "done" })),
-        );
-        for (const { content } of handedOn) expect(content).not.toBe("");
-      },
-    );
-  });
 
   describe("AT-14", () => {
     it(

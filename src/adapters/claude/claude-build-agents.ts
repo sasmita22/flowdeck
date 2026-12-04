@@ -1,7 +1,7 @@
 import { reportOf } from "../../core/run/activity.js";
 import { agentCallOf, type AgentCall } from "../../core/run/agent-calls.js";
 import { endIfStillThere } from "../../core/run/end-session.js";
-import { runSocketPath } from "../../core/run/execute.js";
+import { runSocketPath } from "../../core/run/session-types.js";
 import { turnFailure } from "../../core/run/turns.js";
 import { sessionFolder, workspaceFolder } from "../../core/run/workspace.js";
 import type {

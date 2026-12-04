@@ -265,7 +265,7 @@ describe("dropping stored rows that hold a removed node type or an old-settings 
     afterSeed?.(old);
     const before = Object.fromEntries(worlds.map((world) => [world.id, rowsOf(old, world.id)]));
     old.close();
-    const db = openDatabase({ path });
+    const db = openDatabase({ path, migrationsDir: await stage("031") });
     opened.push(db);
     return { db, before };
   };

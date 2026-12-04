@@ -3,40 +3,29 @@ import { useStore } from "zustand";
 import type { StoreApi } from "zustand/vanilla";
 import type { BuildingCard, BuildOutcome } from "../../../core/run/build-progress.js";
 import type { BuildEntry, BuildProject } from "../../../core/run/listing.js";
-import type { Actions } from "../actions.js";
 import { selectBuildingCards, type BuildProgressState } from "../build-progress-store.js";
 import { formatWhen } from "../format.js";
 import { Icon } from "../icons.js";
 import { ItemMenu } from "../item-menu.js";
 import {
-  filterRunsByBuild,
+  buildDeleteRefusal,
   selectBuildCards,
-  selectRunCards,
   type BuildCard,
   type LibraryState,
 } from "../library-store.js";
 import { arrange, type NavState } from "../nav-store.js";
-import { selectKeptNotes, selectRunDisabled, type RunState } from "../run-store.js";
+import { runsOfBuild, selectKeptNotes, type RunState } from "../run-store.js";
 import { pageTestIds } from "../test-ids.js";
 import { BlueprintPicture } from "./blueprint-picture.js";
 import { BuildTree } from "./build-tree.js";
 import { Empty, PageHead } from "./page-head.js";
 import { RunRow } from "./runs-page.js";
 
-const versionText = (card: Pick<BuildCard, "version">) =>
-  card.version === null ? "" : `v${card.version}`;
-
-const neverRun = { run: null };
-
-function useRunDisabled(run: StoreApi<RunState>, card: BuildCard | undefined) {
-  return useStore(run, (state) => selectRunDisabled(state, card ?? neverRun));
-}
-
 const noPaths: string[] = [];
 
-function useCards(library: StoreApi<LibraryState>) {
+function useCards(library: StoreApi<LibraryState>, run: StoreApi<RunState>) {
   const builds = useStore(library, (state) => state.builds);
-  const runs = useStore(library, (state) => state.runs);
+  const runs = useStore(run, (state) => state.runs);
   return selectBuildCards({ builds, runs });
 }
 
@@ -167,13 +156,11 @@ function BuildFiles({
   nav,
   library,
   run,
-  actions,
 }: {
   buildId: string;
   nav: StoreApi<NavState>;
   library: StoreApi<LibraryState>;
   run: StoreApi<RunState>;
-  actions: Actions;
 }) {
   const files = useStore(library, (state) =>
     state.files?.buildId === buildId ? state.files : null,
@@ -182,12 +169,9 @@ function BuildFiles({
   const project = useStore(library, (state) =>
     state.project?.buildId === buildId ? state.project : null,
   );
-  const card = useCards(library).find((build) => build.id === buildId);
-  const blocked = useRunDisabled(run, card);
-  const runs = useStore(library, (state) => state.runs);
-  const snapshots = useStore(run, (state) => state.snapshots);
-  const runCards = filterRunsByBuild(selectRunCards({ runs }), buildId);
-  const now = Date.now();
+  const card = useCards(library, run).find((build) => build.id === buildId);
+  const runs = useStore(run, (state) => state.runs);
+  const runCards = runsOfBuild(runs, buildId);
 
   useEffect(() => {
     void library.getState().openFiles(buildId);
@@ -214,22 +198,13 @@ function BuildFiles({
           </button>
           <span aria-hidden="true">/</span>
           <h1 className="fd-page-title fd-page-title-small" data-testid={pageTestIds.title}>
-            {card?.name ?? runCards[0]?.name ?? "Build"}{" "}
-            {card === undefined ? "" : versionText(card)}
+            {card?.name ?? runCards[0]?.buildName ?? "Build"}
           </h1>
         </nav>
         <div className="fd-page-bar">
           <p className="fd-page-note">
             Locked. These are the exact files a run of this build uses.
           </p>
-          <button
-            className="fd-btn fd-btn-primary"
-            data-testid={pageTestIds.buildDetailRun}
-            disabled={blocked}
-            onClick={() => void actions.runBuild(buildId)}
-          >
-            Run
-          </button>
         </div>
       </header>
       <BlueprintPicture library={library} pictureKey={{ buildId }} testId={buildId} />
@@ -254,8 +229,6 @@ function BuildFiles({
               <RunRow
                 key={card.id}
                 card={card}
-                live={snapshots[card.id] ?? null}
-                now={now}
                 run={run}
                 onOpen={() => nav.getState().go({ name: "run", runId: card.id })}
               />
@@ -331,24 +304,13 @@ function BuildingCardView({
 function BuildCardView({
   card,
   nav,
-  library,
   run,
-  actions,
 }: {
   card: BuildCard;
   nav: StoreApi<NavState>;
-  library: StoreApi<LibraryState>;
   run: StoreApi<RunState>;
-  actions: Actions;
 }) {
-  const blocked = useRunDisabled(run, card);
-  const interrupted = card.run?.status === "interrupted" ? card.run : null;
-  const runGoing = card.run?.status === "running" || interrupted !== null;
-  const resume = async (runId: string) => {
-    const resumed = await run.getState().resume(runId);
-    await library.getState().refresh();
-    if (resumed !== null) nav.getState().go({ name: "run", runId: resumed });
-  };
+  const refusal = buildDeleteRefusal(card);
   return (
     <article className="fd-card" data-testid={pageTestIds.buildCard(card.id)}>
       <div className="fd-card-top">
@@ -358,11 +320,7 @@ function BuildCardView({
           title="See its files"
           onClick={() => nav.getState().go({ name: "builds", buildId: card.id })}
         >
-          {card.name}{" "}
-          <span className="fd-muted">
-            {card.blueprint === "" || card.blueprint === card.name ? "" : `${card.blueprint} `}
-            {versionText(card)}
-          </span>
+          {card.name}
         </button>
         <ItemMenu
           run={run}
@@ -373,7 +331,7 @@ function BuildCardView({
             {
               testId: pageTestIds.buildDelete(card.id),
               label: "Delete",
-              ...(runGoing && { disabled: true, title: "Stop or resume its run first" }),
+              ...(refusal !== null && { disabled: true, title: refusal }),
               onSelect: () => void run.getState().askDelete({ kind: "build", id: card.id }),
             },
           ]}
@@ -381,36 +339,6 @@ function BuildCardView({
       </div>
       <div className="fd-card-meta">
         <span>Built {formatWhen(card.createdAt)}</span>
-      </div>
-      <div className="fd-card-actions">
-        <button
-          className="fd-btn"
-          data-testid={pageTestIds.buildRun(card.id)}
-          disabled={blocked}
-          onClick={() => void actions.runBuild(card.id)}
-        >
-          Run
-        </button>
-        {interrupted !== null && (
-          <>
-            <button
-              className="fd-btn"
-              data-testid={pageTestIds.buildResume(card.id)}
-              title="Carry on from where the run stopped"
-              onClick={() => void resume(interrupted.id)}
-            >
-              Resume
-            </button>
-            <button
-              className="fd-btn"
-              data-testid={pageTestIds.buildStop(card.id)}
-              title="Mark the run stopped, so the build can run again"
-              onClick={() => void actions.stopRun(interrupted.id)}
-            >
-              Stop
-            </button>
-          </>
-        )}
       </div>
     </article>
   );
@@ -422,16 +350,14 @@ export function BuildsPage({
   library,
   run,
   buildProgress,
-  actions,
 }: {
   buildId: string | undefined;
   nav: StoreApi<NavState>;
   library: StoreApi<LibraryState>;
   run: StoreApi<RunState>;
   buildProgress: StoreApi<BuildProgressState>;
-  actions: Actions;
 }) {
-  const cards = useCards(library);
+  const cards = useCards(library, run);
   const entries = useStore(buildProgress, (state) => state.entries);
   const removed = useStore(buildProgress, (state) => state.removed);
   const buildingCards = useMemo(
@@ -442,8 +368,9 @@ export function BuildsPage({
   const query = useStore(nav, (state) => state.query);
   const sort = useStore(nav, (state) => state.sort);
   const kept = useStore(run, (state) => state.kept);
+  useEffect(() => run.getState().watchRuns(), [run]);
   if (buildId !== undefined) {
-    return <BuildFiles buildId={buildId} nav={nav} library={library} run={run} actions={actions} />;
+    return <BuildFiles buildId={buildId} nav={nav} library={library} run={run} />;
   }
   const shown = arrange(cards, { query, sort }, (card) => card.name);
   const shownBuilding = arrange(buildingCards, { query, sort }, (card) => card.buildName);
@@ -477,14 +404,7 @@ export function BuildsPage({
           />
         ))}
         {shown.map((card) => (
-          <BuildCardView
-            key={card.id}
-            card={card}
-            nav={nav}
-            library={library}
-            run={run}
-            actions={actions}
-          />
+          <BuildCardView key={card.id} card={card} nav={nav} run={run} />
         ))}
       </div>
     </>

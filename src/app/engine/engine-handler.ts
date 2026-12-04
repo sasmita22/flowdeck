@@ -24,13 +24,8 @@ import {
   type BuildRequest,
   type BuildResume,
 } from "../../core/compiler/build-version.js";
-import {
-  hookCommand,
-  runChoicesVariable,
-  sessionEnvNames,
-  shellQuote,
-} from "../../core/compiler/hook-settings.js";
-import type { ManifestContainer } from "../../core/compiler/lower.js";
+import { hookCommand, shellQuote } from "../../core/compiler/hook-settings.js";
+import { manifestFiles } from "../../core/compiler/record.js";
 import { plainProblems, type Problem } from "../../core/compiler/problems.js";
 import { diagnoseConnectors, type DoctorReport } from "../../core/doctor/connectors.js";
 import { latestLibraries, type LoadedFlow, type OpenedFlow } from "../../core/flow/flow-store.js";
@@ -51,69 +46,17 @@ import {
   defaultAlivePollMs,
   whenSessionGone,
 } from "../../adapters/claude/claude-build-agents.js";
-import { SessionGoneError } from "../../adapters/claude/claude-session.js";
-import { chargeUsage, costReport, usageOwners, type CostReport } from "../../core/run/cost.js";
-import { endIfStillThere } from "../../core/run/end-session.js";
+import { runSocketPath } from "../../core/run/session-types.js";
 import {
-  execute,
-  loadBuild,
-  needsClaude,
-  noClaude,
-  parentsOf,
-  runSocketPath,
-  turnNodeIds,
-  type LoadedBuild,
-  type OpenedSession,
-  type RunEnvironment,
-  type StartedSessionsView,
-} from "../../core/run/execute.js";
-import {
-  runChoicesText,
-  runValues,
-  runVariables,
-  storedAuto,
-  storedOptions,
-  type RunChoices,
-} from "../../core/run/options.js";
-import {
-  deleteBuild,
-  deletePreview,
+  deleteWorkspace,
   isInside,
-  runWorktreeOf,
-  storedBranch,
   teardownWorkspace,
   worktreePreview,
   type DeleteBuildResult,
 } from "../../core/run/delete-build.js";
-import { cutOffMessage, decideResume, type TranscriptTurn } from "../../core/run/resume.js";
-import { carryOnNode, sessionContinuePrompt } from "../../core/run/session-continue.js";
-import { turnFailure } from "../../core/run/turns.js";
-import { retryEntries } from "../../core/run/retry.js";
-import {
-  parseManifest,
-  sessionContainersOf,
-  stageSourcesOf,
-  workspaceOf,
-  type ParsedManifest,
-  type StageGroup,
-} from "../../core/run/manifest.js";
-import { nodeStatus } from "../../core/run/run-events.js";
-import { pipelineOf, type PipelineGroup } from "../../core/run/pipeline.js";
-import { runDigest, type RunDigest } from "../../core/run/digest.js";
-import { sessionOverlayOf } from "../../core/run/finished-path.js";
-import { candidatePaths } from "../../core/run/other-repos.js";
-import { branchOf, type OtherRepo, type RepoState } from "../../core/run/repo-state.js";
-import { settings as agentSettings } from "../../core/nodes/agent/settings.js";
-import { settings as gateSettings } from "../../core/nodes/gate/settings.js";
-import type {
-  BuildRecord,
-  EventEntry,
-  RunRecord,
-  RunSession,
-  RunStatus,
-  StepText,
-  StoredEvent,
-} from "../../core/run/store.js";
+import { type TranscriptTurn } from "../../core/run/resume.js";
+import { turnFailure, type TurnEvents } from "../../core/run/turns.js";
+import type { StepText } from "../../core/run/build-progress.js";
 import {
   buildEntriesSchema,
   buildProjectSchema,
@@ -126,14 +69,25 @@ import {
   type BuildTree,
   type PendingBuildTree,
   type BuildVersionResult,
-  type ListedRun,
-  type LoadedRun,
-  type WriteStoryResult,
+  type WorkspaceBuildSummary,
 } from "../../core/run/listing.js";
-import { repoFolder, workspaceFolder } from "../../core/run/workspace.js";
-import { runSnapshot, type RunSnapshot, type StartRunResult } from "../../core/run/snapshot.js";
-import { waitAnswerSchema, type HumanWaiter } from "../../core/run/wait.js";
+import { repoFolder, type RunWorktree } from "../../core/run/workspace.js";
+import {
+  activeRun as activeWorkspaceRun,
+  activeRunPath,
+  runFolder as workspaceRunFolder,
+  runStateSchema,
+  stopRun as stopWorkspaceRun,
+} from "../../core/run/run-folder.js";
+import {
+  listBuildSummaries,
+  listRunSummaries,
+  parseRunId,
+  readRunDetail,
+  runningRunOf,
+} from "../../core/run/workspace-reader.js";
 import type { BlueprintSessions } from "../../ports/blueprint-sessions.js";
+import type { BuildProgressStore } from "../../ports/build-progress-store.js";
 import type { GithubTokenSource } from "../../ports/github-token.js";
 import type {
   BuildAgents,
@@ -145,14 +99,13 @@ import type { FileSystem } from "../../ports/file-system.js";
 import type { FlowStore, SaveFlowResult, SavedFlowRef } from "../../ports/flow-store.js";
 import type { GitState } from "../../ports/git-state.js";
 import type { PullRequests } from "../../ports/pull-requests.js";
-import type { RunNarrator } from "../../ports/run-narrator.js";
-import type { RunSummary, Store } from "../../ports/store.js";
+import type { RunFollower } from "../../ports/run-follower.js";
+import type { RunLock } from "../../ports/run-lock.js";
+import { sweepOldWorkspaces, sweepsOldWorkspaces } from "./old-workspace-sweep.js";
 import type { Worktree, WorktreeCheckout } from "../../ports/worktree.js";
-import { createActivityTracker, createBuildActivity } from "./activity-tracker.js";
-import type { AppWaiter } from "./app-waiter.js";
-import type { HooksResult, PreparedHooks } from "./hooks.js";
+import { createBuildActivity } from "./activity-tracker.js";
+import type { PreparedHooks } from "./hooks.js";
 import type {
-  AssistantListedBuild,
   AssistantReadBuild,
   BlueprintSessionStarted,
   BuildVersionStarted,
@@ -162,12 +115,8 @@ import type {
   StepFullText,
   StoreOpenResult,
 } from "./protocol.js";
-import { createPublishingStore } from "./publishing-store.js";
-import { createRepoGate } from "./repo-gate.js";
-import { StartedSessions } from "./started-sessions.js";
 
 export type EngineStores = {
-  runs: Store;
   flows: FlowStore;
   migrations?: { applied: readonly string[]; existedBefore: boolean };
 };
@@ -176,41 +125,36 @@ const isCleanStart = (migration: string): boolean => migration.endsWith("clean_s
 
 const cleanStartFolders = ["workspaces", "runs", "build-sessions", "worktrees"];
 
-const runFolder = (home: string, runId: string) => join(home, "runs", runId);
-
-const sessionStatesPath = (home: string, runId: string) =>
-  join(runFolder(home, runId), "session-states");
-
 export type EngineHandlerOptions = {
   version: string;
   openStores: () => EngineStores;
+  buildProgress: BuildProgressStore;
   home: string;
-  userHome?: string;
   publish: (push: EnginePush) => void;
   prepareHooks: () => PreparedHooks;
   buildAgents: BuildAgents;
   kit: () => Promise<{ dir: string; version: string }>;
   runLogScript: string;
   workspaceRunScript: string;
-  isFolder: (path: string) => boolean;
   fs: FileSystem;
   connectors: ConnectorSource;
-  run: Omit<RunEnvironment, "waiter"> & { waiter?: HumanWaiter; now: () => number };
-  newSessionName?: () => string;
-  waits?: AppWaiter;
+  run: {
+    now: () => number;
+    startEvents(socketPath: string): Promise<{ events: TurnEvents; stop(): Promise<void> }>;
+    usage?: UsageReader;
+  };
   worktree: Worktree;
   gitState: GitState;
   pullRequests: PullRequests;
   claudeConfig: { projectsDir: string; claudeJson: string };
+  runLock: RunLock;
+  runFollower: RunFollower;
   transcriptTurns: (claudeSessionId: string) => Promise<TranscriptTurn[]>;
-  sessionAlive?: (sessionName: string) => Promise<boolean>;
   buildSessionPollMs?: number;
   endSession?: (sessionName: string) => Promise<void>;
   flowdeckSessions?: () => Promise<string[]>;
   sessionSocketPath?: (sessionName: string) => Promise<string | undefined>;
-  answerDialogs?: (tmuxName: string) => Promise<void>;
   homeLock?: { acquire(): Promise<boolean> };
-  narrator?: RunNarrator;
   blueprint?:
     | {
         sessions: BlueprintSessions;
@@ -223,25 +167,10 @@ export type EngineHandlerOptions = {
 
 export type EngineHandler = {
   handle(request: EngineRequest): Promise<EngineResponse>;
-  stop(): Promise<void>;
-  detach(): Promise<void>;
   reattach(): Promise<void>;
   sweepBlueprintSessions(): Promise<void>;
   startUp(): Promise<void>;
   shutDown(): Promise<void>;
-};
-
-type ActiveRun = {
-  runId: string;
-  buildId: string;
-  done: Promise<void>;
-  interrupt?: (code: number) => void;
-  stopRequested?: number;
-  detached?: boolean;
-  untold?: boolean;
-  stopEvents?: () => Promise<void>;
-  eventsStarted?: Promise<unknown>;
-  claudeCalls: Set<Promise<unknown>>;
 };
 
 type Opened = { kind: "ready"; stores: EngineStores } | { kind: "error"; message: string };
@@ -290,109 +219,11 @@ const openFlowPayload = z.object({ flowId: z.string().optional() });
 
 const expandFlowPayload = z.object({ flow: z.unknown() });
 
-const loadRunPayload = z.object({ runId: z.string() });
-
-const runBuildPayload = z.object({
-  buildId: z.string(),
-  auto: z.boolean().optional(),
-  variables: z.record(z.string(), z.boolean()).optional(),
-});
-
 const runIdPayload = z.object({ runId: z.string() });
-
-const stepFullTextPayload = z.object({ runId: z.string(), entryId: z.number().int() });
 
 const buildStepFullTextPayload = z.object({ pendingId: z.string(), entryId: z.number().int() });
 
-const retryPayload = z.object({ runId: z.string(), nodeId: z.string() });
-
 const flowIdPayload = z.object({ flowId: z.string() });
-
-const sessionGone =
-  "This run's Claude session ended just now. Resume again to start Claude on the same conversation.";
-
-const closedNote =
-  "Flowdeck closed while this run was going. Resume carries on from where it stopped.";
-
-const sessionEndedNote =
-  "Flowdeck closed while this run was going, and its Claude session has ended since. Resume starts Claude again on the same conversation.";
-
-const detachWaitMs = 8_000;
-
-const detachedError = () => new Error("Flowdeck is closing; the run carries on without it");
-
-function detachable(store: Store, detached: () => boolean): Store {
-  return {
-    createRun: (run) => store.createRun(run),
-    findRun: (id) => store.findRun(id),
-    runSessions: (runId) => store.runSessions(runId),
-    nodeSessions: (runId) => store.nodeSessions(runId),
-    listRuns: () => store.listRuns(),
-    findRunSummary: (id) => store.findRunSummary(id),
-    events: (id) => store.events(id),
-    activity: (id) => store.activity(id),
-    findBuild: (id) => store.findBuild(id),
-    findBuildByName: (name) => store.findBuildByName(name),
-    listBuilds: () => store.listBuilds(),
-    buildWorktrees: (buildId) => store.buildWorktrees(buildId),
-    buildFiles: (id) => store.buildFiles(id),
-    startPendingBuild: (build) => store.startPendingBuild(build),
-    appendBuildEvent: (pendingId, event) => store.appendBuildEvent(pendingId, event),
-    buildEvents: (pendingId) => store.buildEvents(pendingId),
-    endPendingBuild: (pendingId, end) => store.endPendingBuild(pendingId, end),
-    listPendingBuilds: () => store.listPendingBuilds(),
-    listLatestEndedPendingBuildsByName: () => store.listLatestEndedPendingBuildsByName(),
-    findPendingBuildByName: (name) => store.findPendingBuildByName(name),
-    pendingBuild: (id) => store.pendingBuild(id),
-    appendBuildActivity: (pendingId, entry) => store.appendBuildActivity(pendingId, entry),
-    buildActivity: (pendingId) => store.buildActivity(pendingId),
-    buildSnapshot: (key) => store.buildSnapshot(key),
-    buildManifest: (buildId) => store.buildManifest(buildId),
-    recordBuild: (build) => store.recordBuild(build),
-    addBuildWorktree: (buildId, worktree) => store.addBuildWorktree(buildId, worktree),
-    deleteBuild: (id) => store.deleteBuild(id),
-    deleteRun: (runId) => store.deleteRun(runId),
-    deletePendingBuild: (id) => store.deletePendingBuild(id),
-    append(id, nodeId, event) {
-      if (!detached()) store.append(id, nodeId, event);
-    },
-    appendAll(id, entries) {
-      if (!detached()) store.appendAll(id, entries);
-    },
-    finishRun(id, status) {
-      if (!detached()) store.finishRun(id, status);
-    },
-    reopenRun(id) {
-      if (!detached()) store.reopenRun(id);
-    },
-    stopRun(id) {
-      if (!detached()) store.stopRun(id);
-    },
-    recordActivity(id, entry) {
-      if (!detached()) store.recordActivity(id, entry);
-    },
-    recordCost(id, totalCost) {
-      if (!detached()) store.recordCost(id, totalCost);
-    },
-    appendRunStory: (story) => store.appendRunStory(story),
-    latestRunStory: (runId) => store.latestRunStory(runId),
-    appendRepoState: (id, phase, state, otherRepos) =>
-      store.appendRepoState(id, phase, state, otherRepos),
-    repoStates: (id) => store.repoStates(id),
-    appendStepText(id, entryId, field, text) {
-      if (!detached()) store.appendStepText(id, entryId, field, text);
-    },
-    stepTexts: (id, entryId) => store.stepTexts(id, entryId),
-    appendOtherRepoBefore(id, repo, state) {
-      if (!detached()) store.appendOtherRepoBefore(id, repo, state);
-    },
-    appendBuildStepText: (pendingId, entryId, field, text) =>
-      store.appendBuildStepText(pendingId, entryId, field, text),
-    buildStepTexts: (pendingId, entryId) => store.buildStepTexts(pendingId, entryId),
-  };
-}
-
-type Continuation = { kind: "retry"; nodeId: string } | { kind: "resume" };
 
 type BuiltVersion = BuildVersionStarted | Extract<BuildVersionResult, { kind: "error" }>;
 
@@ -426,11 +257,11 @@ const keptAnswersOf = (pending: PendingBuild): { answers?: BuildAnswer[] } => {
 
 const progressEntry = (
   pending: PendingBuild,
-  runs: Store,
+  progress: Pick<BuildProgressStore, "buildEvents" | "buildSnapshot">,
   buildId?: string,
 ): BuildProgressEntry => {
-  const events = runs.buildEvents(pending.id);
-  const snapshot = runs.buildSnapshot({ pendingId: pending.id });
+  const events = progress.buildEvents(pending.id);
+  const snapshot = progress.buildSnapshot({ pendingId: pending.id });
   return {
     pendingId: pending.id,
     name: pending.name,
@@ -447,124 +278,20 @@ const progressEntry = (
   };
 };
 
-type ProjectBuild = BuildRecord & { name: string; repo: string; base: string };
+type BuildContainer = WorkspaceBuildSummary["containers"][number];
 
-type ContainerSession = { container: ManifestContainer; session: RunSession };
-
-const containerSessions = (
-  manifest: Pick<ParsedManifest, "containers">,
-  sessions: readonly RunSession[],
-): ContainerSession[] =>
-  sessionContainersOf(manifest).flatMap((container) => {
-    const session = sessions.find((row) => row.cwd === container.worktree);
-    return session === undefined ? [] : [{ container, session }];
-  });
-
-const choicesEnv = (
-  manifest: Pick<ParsedManifest, "values">,
-  stored: Record<string, unknown>,
-): Record<string, string> => ({ [runChoicesVariable]: runChoicesText(stored, manifest.values) });
-
-const sessionEnv = (
-  manifest: Pick<ParsedManifest, "containers" | "values">,
-  sessions: readonly RunSession[],
-  stored: Record<string, unknown>,
-): Record<string, string> => {
-  const names = sessionEnvNames(manifest.containers);
-  return {
-    ...Object.fromEntries(
-      containerSessions(manifest, sessions).flatMap(({ container, session }) => {
-        const name = names.get(container.slug);
-        return name === undefined
-          ? []
-          : [
-              [name.tmux, session.tmuxName],
-              [name.id, session.claudeSessionId],
-            ];
-      }),
-    ),
-    ...choicesEnv(manifest, stored),
-  };
-};
-
-const startedIn = (
-  manifest: Pick<ParsedManifest, "containers">,
-  sessions: readonly RunSession[],
-  events: readonly StoredEvent[],
-): ContainerSession[] => {
-  const touched = new Set(events.map((event) => event.nodeId));
-  return containerSessions(manifest, sessions).filter(({ container }) =>
-    container.nodes.some((node) => touched.has(node.id)),
-  );
-};
-
-const reachedStop = (container: ManifestContainer, events: readonly StoredEvent[]): boolean =>
-  container.nodes.some((node) => {
-    const status = nodeStatus(events.filter((event) => event.nodeId === node.id));
-    return status === "failed" || (node.type === "output" && status === "done");
-  });
-
-const allNodes = (manifest: Pick<ParsedManifest, "containers">) =>
-  manifest.containers.flatMap((container) => container.nodes);
-
-const ownFolders = (manifest: Pick<ParsedManifest, "containers">): string[] =>
-  sessionContainersOf(manifest).flatMap((container) =>
-    container.worktree === undefined ? [] : [container.worktree],
-  );
-
-const sessionGroupsOf = (manifest: Pick<ParsedManifest, "containers">) =>
-  stageSourcesOf(manifest).slice(1);
-
-const flatStages = (groups: readonly StageGroup[]) => ({
-  session: { name: groups[0]?.name ?? "" },
-  nodes: groups.flatMap((group) => group.nodes),
-  wires: groups.flatMap((group) => group.wires),
-});
-
-const hasProject = (build: BuildRecord): build is ProjectBuild =>
-  build.name !== null && build.repo !== null && build.base !== null;
-
-const assistantListedBuild = (build: BuildRecord): AssistantListedBuild => ({
-  id: build.id,
-  name: build.name,
-  blueprint: build.source?.flowId ?? null,
-  version: build.source?.version ?? null,
-});
+const containerWorktree = ({
+  repo,
+  base,
+  branch,
+  branchCreated,
+  worktree,
+}: BuildContainer): RunWorktree => ({ repo, base, branch, create: branchCreated, path: worktree });
 
 const isRepo = (state: { kind: string }) => state.kind === "branch" || state.kind === "detached";
 
-function announced(
-  opened: OpenedSession,
-  runId: string,
-  sessionName: string,
-  publish: (push: EnginePush) => void,
-  running: boolean,
-  onShown: () => void,
-): OpenedSession {
-  let isAnnounced = running;
-  const show = () => {
-    publish({ push: "session", runId, value: sessionName });
-    onShown();
-  };
-  if (running) show();
-  return {
-    ...opened,
-    session: {
-      async ensureStarted() {
-        await opened.session.ensureStarted();
-        if (isAnnounced) return;
-        isAnnounced = true;
-        show();
-      },
-    },
-    async stop() {
-      if (isAnnounced) publish({ push: "session", runId, value: null });
-      await opened.stop();
-    },
-  };
-}
-
 export function createEngineHandler(options: EngineHandlerOptions): EngineHandler {
+  const progress = options.buildProgress;
   let opened: Opened | undefined;
 
   const openStoresOnce = (): Opened => {
@@ -594,56 +321,6 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
     }
   };
 
-  const newSessionName = options.newSessionName ?? (() => `fd-run-${randomUUID().slice(0, 8)}`);
-  const active = new Map<string, ActiveRun>();
-  const starting = new Map<string, Promise<StartRunResult>>();
-  const deleting = new Set<string>();
-  const notes = new Map<string, string>();
-  const sessionAlive = options.sessionAlive ?? (async () => false);
-
-  const failure = (message: string): StartRunResult => ({ kind: "error", message });
-
-  const oneAtATime = async (
-    buildId: string,
-    launch: () => Promise<StartRunResult>,
-  ): Promise<StartRunResult> => {
-    if (active.has(buildId) || starting.has(buildId)) {
-      return failure("A run of this build is already in progress");
-    }
-    if (deleting.has(buildId)) return failure("This build is being deleted");
-    const launching = launch();
-    starting.set(buildId, launching);
-    try {
-      return await launching;
-    } finally {
-      starting.delete(buildId);
-    }
-  };
-
-  const startsSettled = () => Promise.allSettled(starting.values());
-
-  const statesWrites = new Map<string, Promise<void>>();
-
-  const writesSettled = async (): Promise<void> => {
-    while (statesWrites.size > 0) await Promise.allSettled(statesWrites.values());
-  };
-
-  const runWritesSettled = async (runId: string): Promise<void> => {
-    let seen: Promise<void> | undefined;
-    while (seen !== statesWrites.get(runId)) {
-      seen = statesWrites.get(runId);
-      await seen;
-    }
-  };
-
-  const activeRun = (runId: string) => [...active.values()].find((run) => run.runId === runId);
-
-  const waiterFor = (runId: string): HumanWaiter => {
-    const waiter = options.waits?.forRun(runId) ?? options.run.waiter;
-    if (waiter === undefined) throw new Error("The engine has no waiter for a run's questions");
-    return waiter;
-  };
-
   const buildStops = new Map<string, () => Promise<void>>();
 
   const buildSessionFolder = (sessionName: string) =>
@@ -654,7 +331,7 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
     hooks: Extract<PreparedHooks, { kind: "ok" }>,
     sessionName: string,
   ): Promise<BuildFlowDeps> => ({
-    store: stores.runs,
+    buildProgress: progress,
     flows: stores.flows,
     fs: options.fs,
     home: options.home,
@@ -673,19 +350,14 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
     workspaceRunScript: options.workspaceRunScript,
   });
 
-  const finishBuild = (
-    runs: Store,
-    pending: PendingBuild,
-    outcome: BuildOutcome,
-    built?: string,
-  ) => {
+  const finishBuild = (pending: PendingBuild, outcome: BuildOutcome, built?: string) => {
     buildStops.delete(pending.id);
-    const endedAt = runs.pendingBuild(pending.id)?.endedAt;
+    const endedAt = progress.pendingBuild(pending.id)?.endedAt;
     options.publish({
       push: "build-progress",
       ...progressEntry(
         { ...pending, ...(endedAt === undefined ? {} : { endedAt }), outcome },
-        runs,
+        progress,
         built,
       ),
     });
@@ -740,7 +412,6 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
   };
 
   type PendingBuildRun = {
-    stores: EngineStores;
     pending: PendingBuild;
     flow: Flow;
     request: BuildRequest;
@@ -749,40 +420,29 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
     resume?: BuildResume;
   };
 
-  const runPendingBuild = ({
-    stores: { runs },
-    pending,
-    flow,
-    request,
-    origin,
-    deps,
-    resume,
-  }: PendingBuildRun) => {
+  const runPendingBuild = ({ pending, flow, request, origin, deps, resume }: PendingBuildRun) => {
     const stopping = new AbortController();
     const stopped = () => stopping.signal.aborted;
     let recorded: string | undefined;
     let opened: { sessionName: string; claudeSessionId: string } | undefined;
     let report: unknown;
-    const store: BuildFlowDeps["store"] = {
-      recordBuild: (build) => {
-        recorded = build.id;
-        deps.store.recordBuild(build);
-      },
-      findBuildByName: (name) => deps.store.findBuildByName(name),
-      startPendingBuild: (build) => deps.store.startPendingBuild(build),
-      appendBuildEvent: (pendingId, event) => deps.store.appendBuildEvent(pendingId, event),
-      findPendingBuildByName: (name) => deps.store.findPendingBuildByName(name),
-      addBuildWorktree: (buildId, worktree) => deps.store.addBuildWorktree(buildId, worktree),
+    let buildId = resume?.session.buildId;
+    const buildProgress: BuildFlowDeps["buildProgress"] = {
+      startPendingBuild: (build) => deps.buildProgress.startPendingBuild(build),
+      appendBuildEvent: (pendingId, event) => deps.buildProgress.appendBuildEvent(pendingId, event),
+      findPendingBuildByName: (name) => deps.buildProgress.findPendingBuildByName(name),
       endPendingBuild: (pendingId, end) => {
         report = end.report;
-        deps.store.endPendingBuild(pendingId, end);
+        deps.buildProgress.endPendingBuild(pendingId, end);
       },
     };
     const finish = (outcome: BuildOutcome, built?: string) =>
-      finishBuild(runs, report === undefined ? pending : { ...pending, report }, outcome, built);
+      finishBuild(report === undefined ? pending : { ...pending, report }, outcome, built);
     const publishProgress = () =>
-      options.publish({ push: "build-progress", ...progressEntry(pending, runs) });
+      options.publish({ push: "build-progress", ...progressEntry(pending, progress) });
     const onEvent = (pendingId: string, event: BuildEvent) => {
+      if (event.type === "session") buildId = event.buildId;
+      if (event.type === "step" && event.step === 5 && event.status === "done") recorded = buildId;
       if (event.type === "session") {
         options.publish({ push: "session", runId: pendingId, value: event.name });
       }
@@ -791,7 +451,7 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
     const recordCost = async (claudeSessionId: string) => {
       const entries = await options.run.usage?.entries(claudeSessionId);
       if (entries === undefined || stopped()) return;
-      runs.appendBuildEvent(pending.id, {
+      progress.appendBuildEvent(pending.id, {
         type: "cost",
         inputTokens: entries.reduce((sum, entry) => sum + entry.inputTokens, 0),
         outputTokens: entries.reduce((sum, entry) => sum + entry.outputTokens, 0),
@@ -802,7 +462,7 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
     const recordCall = createBuildActivity({
       pendingId: pending.id,
       now: options.run.now,
-      activity: runs,
+      activity: progress,
       publish: options.publish,
     });
     const agents: BuildFlowDeps["agents"] = {
@@ -834,7 +494,7 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
       started,
       flow,
       request,
-      { ...deps, store, agents, onEvent, signal: stopping.signal },
+      { ...deps, buildProgress, agents, onEvent, signal: stopping.signal },
       origin,
       resume,
     ).then(
@@ -851,8 +511,8 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
           finish("stopped");
           throw error;
         }
-        if (runs.listPendingBuilds().some((open) => open.id === pending.id)) {
-          runs.endPendingBuild(pending.id, { outcome: "failed", endedAt: options.run.now() });
+        if (progress.listPendingBuilds().some((open) => open.id === pending.id)) {
+          progress.endPendingBuild(pending.id, { outcome: "failed", endedAt: options.run.now() });
         }
         finish("failed");
       },
@@ -895,6 +555,11 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
         ...(answers === undefined ? {} : { answers: [...answers] }),
       },
     };
+    const builds = await listBuildSummaries(options.fs, options.home);
+    if (builds.some((build) => build.name === request.name)) {
+      const message = `A build named ${request.name} already exists.`;
+      return refusedBuild({ ok: false, errors: [{ rule: "build-name", message }] });
+    }
     const hooks = options.prepareHooks();
     if (hooks.kind === "error") {
       return refusedBuild({ ok: false, errors: [{ rule: "hooks", message: hooks.message }] });
@@ -902,10 +567,9 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
     const deps = await buildDeps(stores, hooks, newBuildSessionName(randomUUID));
     const started = await startBuild(saved.flow, buildRequest, deps, origin, frozen);
     if ("errors" in started) return refusedBuild(started);
-    const pending = stores.runs.listPendingBuilds().find((open) => open.id === started.pendingId);
+    const pending = progress.listPendingBuilds().find((open) => open.id === started.pendingId);
     if (pending === undefined) throw new Error(`No pending build ${started.pendingId}`);
     runPendingBuild({
-      stores,
       pending,
       flow: started.flow,
       request: buildRequest,
@@ -935,7 +599,7 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
     pendingId: string,
     answers: readonly BuildAnswer[],
   ): Promise<BuiltVersion> => {
-    const asked = stores.runs.pendingBuild(pendingId);
+    const asked = progress.pendingBuild(pendingId);
     if (asked === null) throw new Error(`No build ${pendingId}`);
     if (asked.endedAt === undefined) throw new Error(`Build ${asked.name} is still going`);
     if (asked.outcome !== "needs-you")
@@ -944,7 +608,7 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
     if (!kept.success) {
       throw new Error(`Build ${asked.name} did not keep its inputs; build the blueprint again`);
     }
-    const snapshot = stores.runs.buildSnapshot({ pendingId });
+    const snapshot = progress.buildSnapshot({ pendingId });
     if (snapshot === null) {
       throw new Error(
         `Build ${asked.name} has no snapshot of its blueprint; build the blueprint again`,
@@ -964,68 +628,72 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
     );
   };
 
-  const lastSession = (runs: Store, pendingId: string) =>
-    runs
+  const lastSession = (pendingId: string) =>
+    progress
       .buildEvents(pendingId)
       .findLast((event): event is BuildSessionEvent & StoredBuildEvent => event.type === "session");
 
-  const sessionWorkspace = async (runs: Store, session: BuildSessionEvent) => {
-    const worktrees = [];
-    for (const row of runs.buildWorktrees(session.buildId)) {
-      if (await options.fs.exists(row.path)) worktrees.push(runWorktreeOf(row));
+  const sessionWorkspace = async (pendingId: string, session: BuildSessionEvent) => {
+    const worktrees: RunWorktree[] = [];
+    for (const event of progress.buildEvents(pendingId)) {
+      if (event.type !== "worktree" || event.status !== "done") continue;
+      if (!(await options.fs.exists(event.path))) continue;
+      worktrees.push({
+        repo: event.repo ?? session.repo,
+        base: event.base,
+        branch: event.branch,
+        create: event.branchCreated ?? false,
+        path: event.path,
+      });
     }
     return { dir: workspaceDir(options.home, session.buildId), worktrees };
   };
 
   const endLeftBuild = async (
-    runs: Store,
     pending: PendingBuild,
     outcome: "failed" | "stopped",
   ): Promise<void> => {
-    const session = lastSession(runs, pending.id);
+    const session = lastSession(pending.id);
     if (session !== undefined) {
       if (await options.buildAgents.alive(session.name))
         await options.buildAgents.close(session.name);
       await options.fs.removeTree(buildSessionFolder(session.name));
       await teardownWorkspace(
         { fs: options.fs, worktree: options.worktree },
-        await sessionWorkspace(runs, session),
+        await sessionWorkspace(pending.id, session),
       );
     }
-    runs.endPendingBuild(pending.id, { outcome, endedAt: options.run.now() });
-    finishBuild(runs, pending, outcome);
+    progress.endPendingBuild(pending.id, { outcome, endedAt: options.run.now() });
+    finishBuild(pending, outcome);
   };
 
-  const failLeftBuild = async (runs: Store, pending: PendingBuild, why: string) => {
+  const failLeftBuild = async (pending: PendingBuild, why: string) => {
     console.log(`engine: build ${pending.id} not reattached (${why})`);
-    await endLeftBuild(runs, pending, "failed");
+    await endLeftBuild(pending, "failed");
   };
 
   const reattachBuild = async (stores: EngineStores, pending: PendingBuild): Promise<void> => {
-    const { runs } = stores;
-    const resume = buildResumeOf(runs.buildEvents(pending.id));
-    if (resume === undefined) return failLeftBuild(runs, pending, "not mid turn");
+    const resume = buildResumeOf(progress.buildEvents(pending.id));
+    if (resume === undefined) return failLeftBuild(pending, "not mid turn");
     const { session } = resume;
     if (!(await options.buildAgents.alive(session.name))) {
-      return failLeftBuild(runs, pending, "its session has ended");
+      return failLeftBuild(pending, "its session has ended");
     }
-    const snapshot = runs.buildSnapshot({ pendingId: pending.id });
-    if (snapshot === null)
-      return failLeftBuild(runs, pending, "it has no snapshot of its blueprint");
+    const snapshot = progress.buildSnapshot({ pendingId: pending.id });
+    if (snapshot === null) return failLeftBuild(pending, "it has no snapshot of its blueprint");
     let saved: LoadedFlow | null;
     try {
       saved = stores.flows.load({ flowId: pending.flowId, version: pending.version });
     } catch (error) {
-      return failLeftBuild(runs, pending, `its blueprint cannot be read: ${messageOf(error)}`);
+      return failLeftBuild(pending, `its blueprint cannot be read: ${messageOf(error)}`);
     }
     if (saved === null) {
-      return failLeftBuild(runs, pending, `its blueprint has no version ${pending.version}`);
+      return failLeftBuild(pending, `its blueprint has no version ${pending.version}`);
     }
     const hooks = options.prepareHooks();
-    if (hooks.kind === "error") return failLeftBuild(runs, pending, hooks.message);
+    if (hooks.kind === "error") return failLeftBuild(pending, hooks.message);
     options.publish({ push: "session", runId: pending.id, value: session.name });
     runPendingBuild({
-      stores,
       pending,
       flow: snapshot.flow ?? saved.flow,
       request: {
@@ -1048,11 +716,11 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
     await stop();
   };
 
-  const buildProgressList = (runs: Store): BuildProgressEntry[] => [
-    ...runs.listPendingBuilds().map((pending) => progressEntry(pending, runs)),
-    ...runs
+  const buildProgressList = (): BuildProgressEntry[] => [
+    ...progress.listPendingBuilds().map((pending) => progressEntry(pending, progress)),
+    ...progress
       .listLatestEndedPendingBuildsByName()
-      .map((ended) => progressEntry(ended, runs, ended.buildId)),
+      .map((ended) => progressEntry(ended, progress, ended.buildId)),
   ];
 
   const withStores = async <T extends { kind: string }>(
@@ -1065,519 +733,6 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
     } catch (error) {
       return { kind: "error", message: messageOf(error) };
     }
-  };
-
-  type Execution = {
-    stores: EngineStores;
-    runId: string;
-    buildId: string;
-    manifest: LoadedBuild;
-    nodeIds: readonly string[];
-    cwd: string;
-    socketPath: string;
-    sessionName: string;
-    claudeSessionId: string;
-    stored: Record<string, unknown>;
-    open: (
-      failNode: (claudeSessionId: string, nodeId: string, message: string) => void,
-    ) => Promise<OpenedSession>;
-    attached?: boolean;
-    actions?: () => Promise<ReturnType<typeof decideResume>>;
-  };
-
-  const statesWriter = (runId: string) => {
-    const path = sessionStatesPath(options.home, runId);
-    return (text: string) => {
-      const tail = (statesWrites.get(runId) ?? Promise.resolve())
-        .then(() => options.fs.writeFile(path, text))
-        .catch((error: unknown) => {
-          console.log(`engine: run ${runId} session states not written: ${messageOf(error)}`);
-        });
-      statesWrites.set(runId, tail);
-      void tail.then(() => {
-        if (statesWrites.get(runId) === tail) statesWrites.delete(runId);
-      });
-    };
-  };
-
-  const startExecution = (launch: Execution): StartRunResult => {
-    const run: ActiveRun = {
-      runId: launch.runId,
-      buildId: launch.buildId,
-      done: Promise.resolve(),
-      claudeCalls: new Set(),
-    };
-    const isDetached = () => run.detached === true;
-    const runs = detachable(launch.stores.runs, isDetached);
-    const { runId, manifest, nodeIds, claudeSessionId } = launch;
-    const unlessDetached = <T>(step: () => Promise<T>): Promise<T> =>
-      isDetached() ? Promise.reject(detachedError()) : step();
-    const claudeCall = <T>(step: () => Promise<T>): Promise<T> => {
-      const call = unlessDetached(step);
-      run.claudeCalls.add(call);
-      const forget = () => run.claudeCalls.delete(call);
-      call.then(forget, forget);
-      return call;
-    };
-    let eventsFailed = false;
-    const continuesEarlierRun = launch.actions !== undefined;
-    const sessionRows = runs.runSessions(runId).filter((row) => row.parent !== null);
-    const alreadyStarted = startedIn(manifest, sessionRows, runs.events(runId)).map(
-      ({ session }) => session.claudeSessionId,
-    );
-    let supervisor: StartedSessions | undefined;
-    let workspaceShown = false;
-    const pushSessions = () => {
-      const started = new Set(supervisor?.started() ?? alreadyStarted);
-      options.publish({
-        push: "run-sessions",
-        runId,
-        sessions: [
-          ...(workspaceShown
-            ? [{ container: workspaceOf(manifest).name, tmuxName: launch.sessionName }]
-            : []),
-          ...containerSessions(manifest, sessionRows)
-            .filter(({ session }) => started.has(session.claudeSessionId))
-            .map(({ container, session }) => ({
-              container: container.name,
-              tmuxName: session.tmuxName,
-            })),
-        ],
-      });
-    };
-    const startedSessions: StartedSessionsView = {
-      finish: async () => {
-        if (!isDetached()) await supervisor?.finish();
-      },
-      started: () => supervisor?.started() ?? [],
-      failure: () => supervisor?.failure(),
-    };
-    const tracker = createActivityTracker({
-      runId,
-      now: options.run.now,
-      publish: options.publish,
-      log: (line) => console.log(`engine: activity ${line}`),
-      activity: runs,
-      turnNodes: turnNodeIds({ nodes: allNodes(manifest) }),
-      sessionNodes: new Map(
-        containerSessions(manifest, sessionRows).map(({ container, session }) => [
-          session.claudeSessionId,
-          new Set(container.nodes.map((node) => node.id)),
-        ]),
-      ),
-      place:
-        options.userHome === undefined
-          ? { cwd: launch.cwd }
-          : { cwd: launch.cwd, home: options.userHome },
-    });
-    const store = createPublishingStore({
-      store: tracker.store(runs),
-      runId,
-      nodeIds,
-      sessionGroups: sessionGroupsOf(manifest),
-      publish: options.publish,
-    });
-    const startEvents = async (path: string) => {
-      const started = await options.run.startEvents(path).catch((error: unknown) => {
-        eventsFailed = true;
-        throw error;
-      });
-      const sessionIds = [claudeSessionId, ...sessionRows.map((row) => row.claudeSessionId)];
-      const repoGate = repoGateOf(runs, runId, manifest);
-      const ungates = sessionIds.map((id) => started.toolStarts?.onToolStart(id, repoGate.check));
-      supervisor = new StartedSessions({
-        runId,
-        events: started.events,
-        ...(started.permissions === undefined ? {} : { permissions: started.permissions }),
-        fs: options.fs,
-        store,
-        waiter: waiterFor(runId),
-        sessionAlive,
-        endSession: options.endSession ?? (async () => undefined),
-        ...(options.answerDialogs === undefined ? {} : { answerDialogs: options.answerDialogs }),
-        writeStates: sessionRows.length === 0 ? () => undefined : statesWriter(runId),
-        manifest,
-        sessions: sessionRows,
-        history: runs.events(runId),
-        onStart: pushSessions,
-      });
-      const unwatches = sessionIds.map((id) => tracker.watch(started.events, id));
-      const stopEvents = async () => {
-        for (const unwatch of unwatches) unwatch();
-        repoGate.close();
-        for (const ungate of ungates) ungate?.();
-        supervisor?.halt();
-        await started.stop();
-      };
-      run.stopEvents = stopEvents;
-      return { ...started, stop: stopEvents };
-    };
-    run.done = execute(
-      {
-        ...options.run,
-        waiter: waiterFor(runId),
-        store,
-        startEvents: (path) => {
-          const eventsStarting = startEvents(path);
-          run.eventsStarted = eventsStarting.catch(() => undefined);
-          return eventsStarting;
-        },
-        onChange: (line) => console.log(`engine: ${line}`),
-        onInterrupt: (handler) => {
-          run.interrupt = handler;
-          if (run.stopRequested !== undefined) handler(run.stopRequested);
-          return () => {
-            delete run.interrupt;
-          };
-        },
-      },
-      {
-        store,
-        runId,
-        manifest,
-        auto: storedAuto(launch.stored),
-        values: runValues(manifest.values, launch.stored),
-        socketPath: launch.socketPath,
-        startedSessions,
-        open: async () => {
-          const raw = await launch.open((claudeSessionId, nodeId, message) =>
-            supervisor?.failNode(claudeSessionId, nodeId, message),
-          );
-          const opened =
-            raw === noClaude
-              ? raw
-              : announced(
-                  raw,
-                  runId,
-                  launch.sessionName,
-                  options.publish,
-                  launch.attached === true,
-                  () => {
-                    workspaceShown = true;
-                    pushSessions();
-                  },
-                );
-          return {
-            ...opened,
-            session: {
-              ensureStarted: () => claudeCall(() => opened.session.ensureStarted()),
-            },
-            prompts: {
-              sendPrompt: (text) => claudeCall(() => opened.prompts.sendPrompt(text)),
-              interrupt: () => claudeCall(() => opened.prompts.interrupt()),
-            },
-            stop: () => (isDetached() ? Promise.resolve() : opened.stop()),
-          };
-        },
-        ...(launch.actions === undefined ? {} : { actions: launch.actions }),
-      },
-    )
-      .then(
-        () => undefined,
-        (error: unknown) => {
-          console.log(`engine: run ${runId} error ${messageOf(error)}`);
-          if (eventsFailed && continuesEarlierRun) return;
-          if (runs.findRun(runId)?.status === "running") store.finishRun(runId, "failed");
-        },
-      )
-      .catch((error: unknown) => {
-        console.log(`engine: run ${runId} finish error ${messageOf(error)}`);
-      })
-      .finally(async () => {
-        if (isDetached()) return;
-        options.waits?.drop(runId);
-        if (active.get(run.buildId) === run) active.delete(run.buildId);
-        try {
-          console.log(`engine: run ${runId} ${runs.findRun(runId)?.status ?? "unknown"}`);
-        } catch (error) {
-          console.log(`engine: run ${runId} unknown (${messageOf(error)})`);
-        }
-        await recordAfter(launch.stores.runs, runId);
-        if (run.untold !== true) void narrate(launch.stores.runs, runId);
-      });
-    active.set(run.buildId, run);
-    console.log(`engine: run ${runId} started`);
-    return { kind: "started", runId };
-  };
-
-  const sessionOptions = (
-    manifest: LoadedBuild,
-    buildDir: string,
-    session: { sessionName: string; socketPath: string; cwd: string; claudeSessionId: string },
-    hooks: Extract<HooksResult, { kind: "ok" }>,
-    model = workspaceOf(manifest).model,
-  ) => ({
-    ...session,
-    workspaceFolder: workspaceFolder(buildDir),
-    model,
-    hooks: { nodePath: hooks.nodePath, hookScriptPath: hooks.hookScriptPath },
-  });
-
-  type RunBuildOptions = Omit<z.infer<typeof runBuildPayload>, "buildId">;
-
-  const runBuild = (buildId: string, choices: RunBuildOptions): Promise<StartRunResult> =>
-    oneAtATime(buildId, () => withStores((stores) => launchBuild(stores, buildId, choices)));
-
-  const launchBuild = async (
-    stores: EngineStores,
-    buildId: string,
-    choices: RunBuildOptions,
-  ): Promise<StartRunResult> => {
-    const { runs } = stores;
-    const built = runs.findBuild(buildId);
-    if (built === undefined) return failure(`No build ${buildId}`);
-    if (runs.listRuns().some((run) => run.buildId === buildId && run.status === "running")) {
-      return failure("This build has a run left going. Stop or resume it first.");
-    }
-    const loaded = await loadBuild(buildId, { fs: options.fs, store: runs });
-    if (loaded.kind === "error") return failure(loaded.message);
-    const manifest = loaded.build;
-    const { cwd } = manifest;
-    if (!options.isFolder(cwd)) return failure(`Working folder not found: ${cwd}`);
-    const hooks = options.prepareHooks();
-    if (hooks.kind === "error") return failure(hooks.message);
-    const sessionName = newSessionName();
-    const socket = runSocketPath(options.home, sessionName);
-    if (socket.kind === "error") return failure(socket.message);
-    const claudeSessionId = randomUUID();
-    const workspace = workspaceOf(manifest);
-    const sessions = sessionContainersOf(manifest).flatMap((container) =>
-      container.worktree === undefined
-        ? []
-        : [
-            {
-              tmuxName: newSessionName(),
-              cwd: container.worktree,
-              claudeSessionId: randomUUID(),
-              nodeIds: container.nodes.map((node) => node.id),
-            },
-          ],
-    );
-    const nodeIds = [workspace, ...sessionContainersOf(manifest)].flatMap((container) =>
-      container.nodes.map((node) => node.id),
-    );
-    const stored = storedOptions({
-      auto: choices.auto ?? false,
-      ...(choices.variables === undefined ? {} : { variables: choices.variables }),
-    });
-    const { id: runId } = runs.createRun({
-      buildDir: built.dir,
-      inputs: stored,
-      nodeIds,
-      session: { tmuxName: sessionName, cwd, claudeSessionId },
-      sessions,
-      buildId,
-    });
-    options.publish({
-      push: "run-state",
-      value: runSnapshot({ runId, status: "running", nodeIds, events: [] }),
-    });
-    const session = { sessionName, socketPath: socket.path, cwd, claudeSessionId };
-    const recordedBefore = recordBefore(runs, runId, ownFolders(manifest)[0] ?? cwd);
-    return startExecution({
-      stores,
-      runId,
-      buildId,
-      manifest,
-      nodeIds,
-      cwd,
-      socketPath: socket.path,
-      sessionName,
-      claudeSessionId,
-      stored,
-      open: async () => {
-        await recordedBefore;
-        return needsClaude(workspace)
-          ? options.run.openSession({
-              ...sessionOptions(manifest, built.dir, session, hooks),
-              env: sessionEnv(manifest, sessions, stored),
-              ...(sessions.length === 0
-                ? {}
-                : { sessionStatesPath: sessionStatesPath(options.home, runId) }),
-            })
-          : noClaude;
-      },
-    });
-  };
-
-  const continueRun = async (runId: string, how: Continuation): Promise<StartRunResult> => {
-    let buildId: string | undefined;
-    try {
-      buildId = storesOrThrow().runs.findRun(runId)?.buildId;
-    } catch (error) {
-      return failure(messageOf(error));
-    }
-    if (buildId === undefined) return failure(`No run ${runId}`);
-    const ofBuild = buildId;
-    return oneAtATime(ofBuild, () =>
-      withStores((stores) => launchContinuation(stores, runId, ofBuild, how)),
-    );
-  };
-
-  const launchContinuation = async (
-    stores: EngineStores,
-    runId: string,
-    buildId: string,
-    how: Continuation,
-  ): Promise<StartRunResult> => {
-    const { runs } = stores;
-    const record = runs.findRun(runId);
-    const summary = runs.findRunSummary(runId);
-    if (record === undefined || summary === undefined) return failure(`No run ${runId}`);
-    const status = listed(summary).status;
-    if (how.kind === "resume" && status !== "stopped" && status !== "interrupted") {
-      return failure("Only a stopped or interrupted run can be resumed");
-    }
-    const loaded = await loadBuild(buildId, { fs: options.fs, store: runs });
-    if (loaded.kind === "error") return failure(loaded.message);
-    const manifest = loaded.build;
-    const workspace = workspaceOf(manifest);
-    const events = runs.events(runId);
-    let entries: EventEntry[];
-    try {
-      entries = how.kind === "retry" ? retryEntries(workspace, events, how.nodeId) : [];
-    } catch (error) {
-      return failure(messageOf(error));
-    }
-    const { tmuxName: sessionName, cwd, claudeSessionId } = record.session;
-    const sentBefore = needsClaude(workspace) && events.some((event) => event.kind === "sent");
-    const restart = sentBefore && !(await sessionAlive(sessionName));
-    const decide = async (after: readonly StoredEvent[]) =>
-      decideResume({
-        manifest: { ...workspace, hash: manifest.hash },
-        events: after,
-        turns: await options.transcriptTurns(claudeSessionId),
-        sessionRestarted: restart,
-      });
-    const pending = entries.map(({ nodeId, event }, index): StoredEvent => ({
-      ...event,
-      nodeId,
-      seq: -index,
-      time: "",
-    }));
-    try {
-      await decide([...events, ...pending]);
-    } catch (error) {
-      return failure(messageOf(error));
-    }
-    const sessions = runs.runSessions(runId).filter((row) => row.parent !== null);
-    const reopening: ContainerSession[] = [];
-    for (const started of startedIn(manifest, sessions, events)) {
-      if (reachedStop(started.container, events)) continue;
-      if (await sessionAlive(started.session.tmuxName)) continue;
-      const cutOff = started.container.nodes.filter(
-        (node) =>
-          node.type === "agent" &&
-          ["running", "needs-you"].includes(
-            nodeStatus(events.filter((event) => event.nodeId === node.id)),
-          ),
-      );
-      if (cutOff.length === 0) {
-        reopening.push(started);
-        continue;
-      }
-      for (const node of cutOff) {
-        entries.push({
-          nodeId: node.id,
-          event: { kind: "failed", payload: { message: cutOffMessage(node.id) } },
-        });
-      }
-    }
-    const hooks = options.prepareHooks();
-    if (hooks.kind === "error") return failure(hooks.message);
-    const socket = runSocketPath(options.home, sessionName);
-    if (socket.kind === "error") return failure(socket.message);
-    let opened: OpenedSession = noClaude;
-    const attach = sentBefore && !restart;
-    if (needsClaude(workspace)) {
-      try {
-        opened = await options.run.openSession({
-          ...sessionOptions(
-            manifest,
-            record.buildDir,
-            { sessionName, socketPath: socket.path, cwd, claudeSessionId },
-            hooks,
-          ),
-          env: sessionEnv(manifest, sessions, record.inputs),
-          ...(sessions.length === 0
-            ? {}
-            : { sessionStatesPath: sessionStatesPath(options.home, runId) }),
-          ...(attach ? { attach: true } : {}),
-          ...(restart ? { resume: true } : {}),
-        });
-      } catch (error) {
-        return failure(error instanceof SessionGoneError ? sessionGone : messageOf(error));
-      }
-    }
-    const reopen = async (
-      failNode: (claudeSessionId: string, nodeId: string, message: string) => void,
-    ) => {
-      for (const { container, session } of reopening) {
-        try {
-          const resumed = await options.run.openSession({
-            ...sessionOptions(
-              manifest,
-              record.buildDir,
-              {
-                sessionName: session.tmuxName,
-                socketPath: socket.path,
-                cwd: session.cwd,
-                claudeSessionId: session.claudeSessionId,
-              },
-              hooks,
-              container.model,
-            ),
-            env: choicesEnv(manifest, record.inputs),
-            resume: true,
-          });
-          await resumed.session.ensureStarted();
-          await resumed.prompts.sendPrompt(
-            sessionContinuePrompt(
-              container,
-              events,
-              runChoicesText(record.inputs, manifest.values),
-            ),
-          );
-        } catch (error) {
-          const carryOn = carryOnNode(container, events);
-          if (carryOn !== undefined)
-            failNode(session.claudeSessionId, carryOn.id, messageOf(error));
-        }
-      }
-    };
-    if (entries.length > 0) runs.appendAll(runId, entries);
-    runs.reopenRun(runId);
-    notes.delete(runId);
-    options.publish({
-      push: "run-state",
-      value: runSnapshot(
-        {
-          runId,
-          status: "running",
-          nodeIds: record.nodeIds,
-          events: runs.events(runId),
-        },
-        sessionGroupsOf(manifest),
-      ),
-    });
-    return startExecution({
-      stores,
-      runId,
-      buildId,
-      manifest,
-      nodeIds: record.nodeIds,
-      cwd,
-      socketPath: socket.path,
-      sessionName,
-      claudeSessionId,
-      stored: record.inputs,
-      open: async (failNode) => {
-        await reopen(failNode);
-        return opened;
-      },
-      attached: attach,
-      actions: () => decide(runs.events(runId)),
-    });
   };
 
   const holdsHome = async () => options.homeLock === undefined || options.homeLock.acquire();
@@ -1598,6 +753,24 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
     );
     await clearWorktreesOfHome(found);
     await endSessionsOfHome(await sessionsAtStart);
+  };
+
+  const sweepOldWorkspacesOnce = async (sessionsAtStart: Promise<string[]>): Promise<void> => {
+    const result = openStoresOnce();
+    if (result.kind === "error") return;
+    const { migrations } = result.stores;
+    if (migrations === undefined || !sweepsOldWorkspaces(migrations)) return;
+    if (!(await holdsHome())) return;
+    await sweepOldWorkspaces({
+      home: options.home,
+      fs: options.fs,
+      worktree: options.worktree,
+      migrations,
+      sessionsAtStart: await sessionsAtStart,
+      sessionSocketPath: async (name) => options.sessionSocketPath?.(name),
+      endSession: async (name) => options.endSession?.(name),
+      log: (line) => console.log(line),
+    });
   };
 
   const worktreesOfHome = async (): Promise<WorktreeCheckout[]> => {
@@ -1695,20 +868,7 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
     }
     const result = openStoresOnce();
     if (result.kind === "error") return;
-    const { runs } = result.stores;
-    const left = runs
-      .listRuns()
-      .filter((run) => run.status === "running" && !isActive(run.id))
-      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-    for (const { id: runId } of left) {
-      try {
-        await reattachRun(runs, runId);
-      } catch (error) {
-        console.log(`engine: run ${runId} not reattached (${messageOf(error)})`);
-        notes.set(runId, `${closedNote} It could not be picked up again: ${messageOf(error)}`);
-      }
-    }
-    for (const pending of runs.listPendingBuilds()) {
+    for (const pending of progress.listPendingBuilds()) {
       try {
         await reattachBuild(result.stores, pending);
       } catch (error) {
@@ -1717,446 +877,164 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
     }
   };
 
-  const reattachRun = async (runs: Store, runId: string): Promise<void> => {
-    const record = runs.findRun(runId);
-    if (record?.buildId === undefined) return;
-    const loaded = await loadBuild(record.buildId, { fs: options.fs, store: runs });
-    if (loaded.kind === "error") {
-      notes.set(runId, `${closedNote} Its build cannot be read: ${loaded.message}`);
-      return;
-    }
-    const sent = runs.events(runId).some((event) => event.kind === "sent");
-    const workspace = workspaceOf(loaded.build);
-    if (needsClaude(workspace) && sent && !(await sessionAlive(record.session.tmuxName))) {
-      console.log(`engine: run ${runId} interrupted, its session has ended`);
-      notes.set(runId, sessionEndedNote);
-      return;
-    }
-    const picked = await continueRun(runId, { kind: "resume" });
-    if (picked.kind === "error") {
-      console.log(`engine: run ${runId} not reattached (${picked.message})`);
-      notes.set(runId, `${closedNote} It could not be picked up again: ${picked.message}`);
-      return;
-    }
-    console.log(`engine: run ${runId} reattached`);
-  };
-
-  const claudeCallsSettled = async ({ runId, claudeCalls }: ActiveRun): Promise<void> => {
-    if (claudeCalls.size === 0) return;
-    console.log(
-      `engine: run ${runId} detach waits up to ${detachWaitMs} ms for ${claudeCalls.size} Claude call(s)`,
-    );
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const settled = await Promise.race([
-      Promise.allSettled(claudeCalls).then(() => true),
-      new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), detachWaitMs))),
-    ]);
-    clearTimeout(timer);
-    if (!settled) {
-      console.log(`engine: run ${runId} detach gave up after ${detachWaitMs} ms on Claude calls`);
-    }
-  };
-
-  const detach = async (): Promise<void> => {
-    closeNarrations();
-    await startsSettled();
-    await Promise.all(
-      [...active.values()].map(async (run) => {
-        run.detached = true;
-        await claudeCallsSettled(run);
-        await run.eventsStarted;
-        await run.stopEvents?.();
-      }),
-    );
-    await writesSettled();
-  };
-
-  const readRepoState = (folder: string): Promise<RepoState> =>
-    options.gitState.repoState(folder).catch(() => ({ kind: "unreadable" }) as const);
-
-  const recordBefore = async (runs: Store, runId: string, cwd: string): Promise<void> => {
-    try {
-      runs.appendRepoState(runId, "before", await readRepoState(cwd), []);
-    } catch (error) {
-      console.log(`engine: run ${runId} before state not recorded (${messageOf(error)})`);
-    }
-  };
-
-  const repoGateOf = (runs: Store, runId: string, manifest: LoadedBuild) => {
-    const repo = runs.findRun(runId)?.repo ?? null;
-    return createRepoGate({
-      own: [...ownFolders(manifest), ...(repo === null ? [] : [repo])],
-      sessions: runs.runSessions(runId),
-      seen: runs
-        .repoStates(runId)
-        .otherRepos.filter((other) => other.before !== undefined)
-        .map((other) => other.path),
-      ...(options.userHome === undefined ? {} : { home: options.userHome }),
-      gitState: options.gitState,
-      readState: readRepoState,
-      record: (path, state) => {
-        runs.appendOtherRepoBefore(runId, path, state);
-      },
-      log: (line) => console.log(`engine: run ${runId} ${line}`),
-    });
-  };
-
-  const otherReposOf = async (runs: Store, record: RunRecord): Promise<OtherRepo[]> => {
-    const { gitState, userHome } = options;
-    const manifest = manifestOf(record);
-    const own = [
-      record.session.cwd,
-      ...ownFolders(manifest),
-      ...(record.repo === null ? [] : [record.repo]),
-    ];
-    const skipped = new Set(own);
-    for (const path of own) skipped.add((await gitState.topLevel(path)) ?? path);
-    const befores = new Map(
-      runs
-        .repoStates(record.id)
-        .otherRepos.flatMap((other) =>
-          other.before === undefined ? [] : [[other.path, other.before] as const],
-        ),
-    );
-    const tops = new Set(befores.keys());
-    for (const path of candidatePaths(
-      runs.activity(record.id),
-      userHome === undefined ? {} : { home: userHome },
-    )) {
-      const top = await gitState.topLevel(path);
-      if (top !== null && !skipped.has(top)) tops.add(top);
-    }
-    const repos: OtherRepo[] = [];
-    for (const path of [...tops].sort()) {
-      const after = await readRepoState(path);
-      const before = befores.get(path);
-      const branch =
-        branchOf(after) ??
-        (before === undefined ? undefined : (branchOf(before) ?? "not recorded"));
-      if (branch !== undefined) repos.push({ path, branch, after });
-    }
-    return repos;
-  };
-
-  const recordAfter = async (runs: Store, runId: string): Promise<void> => {
-    try {
-      const record = runs.findRun(runId);
-      if (record === undefined) return;
-      const manifest = manifestOf(record);
-      const folder = ownFolders(manifest)[0] ?? record.session.cwd;
-      const state = await readRepoState(folder);
-      const otherRepos = await otherReposOf(runs, record).catch((error: unknown) => {
-        console.log(`engine: run ${runId} other repos not read (${messageOf(error)})`);
-        return [];
-      });
-      runs.appendRepoState(runId, "after", state, otherRepos);
-    } catch (error) {
-      console.log(`engine: run ${runId} after state not recorded (${messageOf(error)})`);
-    }
-  };
-
-  const stopActive = async (run: ActiveRun): Promise<void> => {
-    if (run.interrupt === undefined) run.stopRequested = 143;
-    else run.interrupt(143);
-    await run.done;
-  };
-
-  const halt = async (
-    runId: string,
-    { tell }: { tell: boolean },
-  ): Promise<{ stopped: boolean }> => {
-    await startsSettled();
-    const run = activeRun(runId);
-    if (run !== undefined) {
-      if (!tell) run.untold = true;
-      await stopActive(run);
-      return { stopped: true };
-    }
-    const { runs } = storesOrThrow();
-    const record = runs.findRun(runId);
-    if (record?.status !== "running") return { stopped: false };
-    runs.stopRun(runId);
-    await recordAfter(runs, runId);
-    if (tell) void narrate(runs, runId);
-    const children = runs
-      .runSessions(runId)
-      .filter((row) => row.parent !== null)
-      .map(({ tmuxName }) => tmuxName);
-    const { endSession } = options;
-    for (const tmuxName of [record.session.tmuxName, ...children]) {
-      if (tmuxName.startsWith("fd-") && endSession !== undefined) {
-        await endIfStillThere({ has: sessionAlive, stop: endSession }, tmuxName);
-      }
-    }
-    return { stopped: true };
-  };
-
-  const stopRun = (runId: string) => halt(runId, { tell: true });
-
   let startingUp: Promise<void> = Promise.resolve();
 
-  const goingRuns = async (): Promise<string[]> => {
-    const driven = [...active.values()].map((run) => run.runId);
-    const { runs } = storesOrThrow();
-    const left = runs.listRuns().filter((run) => run.status === "running" && !isActive(run.id));
-    const leftAlive: string[] = [];
-    for (const { id } of left) {
-      const record = runs.findRun(id);
-      if (record !== undefined && (await sessionAlive(record.session.tmuxName))) leftAlive.push(id);
-    }
-    return [...driven, ...leftAlive];
-  };
-
   const goingBuilds = async (): Promise<string[]> => {
-    const { runs } = storesOrThrow();
+    storesOrThrow();
     const leftAlive: string[] = [];
-    for (const pending of runs.listPendingBuilds()) {
+    for (const pending of progress.listPendingBuilds()) {
       if (buildStops.has(pending.id)) continue;
-      const session = lastSession(runs, pending.id);
+      const session = lastSession(pending.id);
       if (session !== undefined && (await options.buildAgents.alive(session.name)))
         leftAlive.push(pending.id);
     }
     return [...buildStops.keys(), ...leftAlive];
   };
 
-  const going = async () => ({ runIds: await goingRuns(), pendingIds: await goingBuilds() });
+  const going = async () => ({ pendingIds: await goingBuilds() });
 
   const stopGoingBuild = async (pendingId: string): Promise<void> => {
     if (buildStops.has(pendingId)) return stopBuild(pendingId);
-    const { runs } = storesOrThrow();
-    const pending = runs.pendingBuild(pendingId);
-    if (pending !== null) await endLeftBuild(runs, pending, "stopped");
+    const pending = progress.pendingBuild(pendingId);
+    if (pending !== null) await endLeftBuild(pending, "stopped");
   };
 
-  const stopGoingRuns = async (): Promise<{ runIds: string[]; pendingIds: string[] }> => {
+  const stopGoingRuns = async (): Promise<{ pendingIds: string[] }> => {
     await startingUp.catch(() => undefined);
-    const { runIds, pendingIds } = await going();
-    await Promise.allSettled([
-      ...runIds.map((runId) => halt(runId, { tell: false })),
-      ...pendingIds.map(stopGoingBuild),
-    ]);
-    return { runIds, pendingIds };
+    const { pendingIds } = await going();
+    await Promise.allSettled(pendingIds.map(stopGoingBuild));
+    return { pendingIds };
   };
 
-  const stopForDelete = async (runId: string): Promise<void> => {
-    await halt(runId, { tell: false });
+  const diskBuild = async (buildId: string): Promise<WorkspaceBuildSummary> => {
+    const builds = await listBuildSummaries(options.fs, options.home);
+    const build = builds.find((known) => known.id === buildId);
+    if (build === undefined) throw new Error(`No build ${buildId}`);
+    return build;
+  };
+
+  const recordedFiles = async (buildId: string) => {
+    const dir = workspaceDir(options.home, (await diskBuild(buildId)).id);
+    return { dir, files: manifestFiles(await options.fs.readFile(`${dir}/manifest.json`)) };
+  };
+
+  const buildFiles = async (buildId: string): Promise<BuildFileContent[]> => {
+    const { dir, files } = await recordedFiles(buildId);
+    return Promise.all(
+      files.map(async (file) => ({
+        ...file,
+        content: await options.fs.readFile(`${dir}/${file.path}`),
+      })),
+    );
+  };
+
+  const refuseWhileRunning = async (buildId: string): Promise<void> => {
+    const running = await runningRunOf(options.fs, options.home, buildId);
+    if (running !== undefined) {
+      throw new Error(`Run ${running} is in progress; stop it before deleting`);
+    }
+  };
+
+  type WorkspaceRun = { ws: string; name: string; dir: string };
+
+  const workspaceRunOrRefuse = async (runId: string): Promise<WorkspaceRun> => {
+    const parts = parseRunId(runId);
+    const ws = parts === undefined ? undefined : workspaceDir(options.home, parts.workspaceId);
+    if (parts === undefined || ws === undefined || !(await options.fs.exists(ws))) {
+      throw new Error(`No run ${runId}`);
+    }
+    return { ws, name: parts.name, dir: workspaceRunFolder(ws, parts.name) };
+  };
+
+  const loadRun = async (runId: string) => {
+    await workspaceRunOrRefuse(runId);
+    const detail = await readRunDetail(options.fs, options.home, runId);
+    if (detail === undefined) throw new Error(`No run ${runId}`);
+    return detail;
+  };
+
+  const stateOfRun = async (run: WorkspaceRun) => {
+    const path = `${run.dir}/state.json`;
+    if (!(await options.fs.exists(path))) throw new Error(`No run ${run.name}`);
+    return runStateSchema.parse(JSON.parse(await options.fs.readFile(path)));
+  };
+
+  const stopRun = async (runId: string) => {
+    const run = await workspaceRunOrRefuse(runId);
+    return options.runLock.withLock(run.dir, async () => {
+      const active = await activeWorkspaceRun(options.fs, run.ws).catch(() => undefined);
+      if (active?.ticket !== run.name || active.status !== "running") {
+        throw new Error(`Run ${run.name} is not in progress`);
+      }
+      const stopped = await stopWorkspaceRun(options.fs, run.ws);
+      if (stopped.kind === "refused") throw new Error(stopped.reason);
+      return { stopped: true };
+    });
   };
 
   const removeRun = async (runId: string): Promise<void> => {
-    await stopForDelete(runId);
-    await runWritesSettled(runId);
-    storesOrThrow().runs.deleteRun(runId);
-    await options.fs.removeTree(runFolder(options.home, runId));
-  };
-
-  const choicesOf = async ({ runs }: EngineStores, buildId: string): Promise<RunChoices> => {
-    const loaded = await loadBuild(buildId, { fs: options.fs, store: runs });
-    if (loaded.kind === "error") return { kind: "error", message: loaded.message };
-    return { kind: "choices", variables: runVariables(loaded.build.values) };
-  };
-
-  const manifestOf = (run: RunRecord): ParsedManifest => parseManifest(run.manifestJson);
-
-  type StoredNode = ManifestContainer["nodes"][number];
-
-  const questionOf = (node: StoredNode): string | undefined =>
-    node.type === "gate" ? gateSettings.safeParse(node.settings).data?.instruction : undefined;
-
-  const instructionsOf = (node: StoredNode): string | undefined =>
-    node.type === "agent"
-      ? z.object({ instructions: agentSettings.shape.instructions }).safeParse(node.settings).data
-          ?.instructions
-      : undefined;
-
-  const digestStagesOf = (manifest: ParsedManifest) => {
-    const instructions = new Map(
-      allNodes(manifest).flatMap((node) => {
-        const text = instructionsOf(node);
-        return text === undefined ? [] : [[node.id, text] as const];
-      }),
-    );
-    return stageSourcesOf(manifest).map((group) => ({
-      ...group,
-      nodes: group.nodes.map((stage) => {
-        const text = instructions.get(stage.id);
-        return text === undefined ? stage : { ...stage, instructions: text };
-      }),
-    }));
-  };
-
-  const questionsOf = (manifest: ParsedManifest): Record<string, string> =>
-    Object.fromEntries(
-      allNodes(manifest).flatMap((node) => {
-        const question = questionOf(node);
-        return question === undefined ? [] : [[node.id, question]];
-      }),
-    );
-
-  const digestOf = (runs: Store, runId: string): RunDigest => {
-    const record = runs.findRun(runId);
-    const summary = runs.findRunSummary(runId);
-    if (record === undefined || summary === undefined) throw new Error(`No run ${runId}`);
-    const manifest = manifestOf(record);
-    const events = runs.events(runId);
-    const last = events.at(-1);
-    const now = isActive(runId) || last === undefined ? options.run.now() : Date.parse(last.time);
-    return runDigest(
-      {
-        build: {
-          name: record.buildName,
-          hash: record.buildHash,
-          blueprintName: record.blueprintName,
-          blueprintVersion: record.source?.version ?? null,
-          repo: record.repo,
-          branch: record.branch,
-          values: record.buildValues === null ? null : runValues(record.buildValues, record.inputs),
-        },
-        stages: digestStagesOf(manifest),
-        events,
-        activity: runs.activity(runId),
-        cost: costReport({ nodeIds: record.nodeIds, events, pending: [], now }),
-        createdAt: summary.createdAt,
-        endedAt: summary.endedAt,
-        status: record.status,
-        questions: questionsOf(manifest),
-        repoStates: runs.repoStates(runId),
-      },
-      sessionOverlayOf(sessionGroupsOf(manifest), events),
-    );
-  };
-
-  const narrations = new Set<AbortController>();
-  let narrationsClosed = false;
-
-  const closeNarrations = () => {
-    narrationsClosed = true;
-    for (const narration of narrations) narration.abort(new Error("Flowdeck is closing"));
-  };
-
-  const narrating = new Map<string, number>();
-
-  const tell = async (
-    runs: Store,
-    runId: string,
-    narrator: RunNarrator,
-    runStatus: Exclude<RunStatus, "running">,
-  ): Promise<void> => {
-    const controller = new AbortController();
-    narrations.add(controller);
-    narrating.set(runId, (narrating.get(runId) ?? 0) + 1);
-    try {
-      const digest = digestOf(runs, runId);
-      const seen = runs.events(runId).length;
-      const told = await narrator.narrate(digest.text, controller.signal);
-      if (runs.findRun(runId)?.status !== runStatus || runs.events(runId).length !== seen) {
-        throw new Error("the run has moved on since it ended");
+    const run = await workspaceRunOrRefuse(runId);
+    await options.runLock.withLock(run.dir, async () => {
+      if ((await stateOfRun(run)).status === "running") {
+        throw new Error(`Run ${run.name} is in progress; stop it before deleting`);
       }
-      runs.appendRunStory({
-        runId,
-        at: new Date(options.run.now()).toISOString(),
-        runStatus,
-        text: told.text,
-        cost: told.cost,
-      });
-      options.publish({ push: "story", runId });
-    } finally {
-      narrations.delete(controller);
-      const left = (narrating.get(runId) ?? 1) - 1;
-      if (left === 0) narrating.delete(runId);
-      else narrating.set(runId, left);
+      await options.fs.removeTree(run.dir);
+      const active = activeRunPath(run.ws);
+      if (
+        (await options.fs.exists(active)) &&
+        (await options.fs.readFile(active)).trim() === run.name
+      ) {
+        await options.fs.remove(active);
+      }
+    });
+  };
+
+  const followedRuns = new Map<string, () => void>();
+  let unfollowRunList: (() => void) | undefined;
+
+  const pushRunDetail = async (runId: string): Promise<void> => {
+    const detail = await readRunDetail(options.fs, options.home, runId).catch(() => undefined);
+    if (detail !== undefined && followedRuns.has(runId)) {
+      options.publish({ push: "run-state", value: { runId, ...detail } });
     }
   };
 
-  const narrate = async (runs: Store, runId: string): Promise<void> => {
-    const { narrator } = options;
-    if (narrator === undefined || narrationsClosed) return;
-    try {
-      const runStatus = runs.findRun(runId)?.status;
-      if (runStatus === undefined || runStatus === "running") return;
-      await tell(runs, runId, narrator, runStatus);
-    } catch (error) {
-      console.log(`engine: run ${runId} story not written (${messageOf(error)})`);
-    }
+  const latestFollow = new Map<string, symbol>();
+
+  const stopFollowing = (runId: string): void => {
+    followedRuns.get(runId)?.();
+    followedRuns.delete(runId);
   };
 
-  const writeStory = async (runs: Store, runId: string): Promise<WriteStoryResult> => {
-    const refused = (error: string): WriteStoryResult => ({ ok: false, error });
-    const { narrator } = options;
-    const runStatus = runs.findRun(runId)?.status;
-    if (narrator === undefined || narrationsClosed) return refused("Stories cannot be written now");
-    if (runStatus === undefined) return refused(`No run ${runId}`);
-    if (runStatus === "running") return refused("The run has not ended");
-    if (narrating.has(runId)) return refused("The run's story is being written");
-    if (runs.latestRunStory(runId) !== undefined) return refused("The run already has a story");
-    try {
-      await tell(runs, runId, narrator, runStatus);
-      return { ok: true };
-    } catch (error) {
-      return { ok: false, error: messageOf(error) };
-    }
+  const unfollowRun = (runId: string): void => {
+    latestFollow.delete(runId);
+    stopFollowing(runId);
   };
 
-  const pendingUsage = async (
-    runs: Store,
-    run: RunRecord,
-    events: StoredEvent[],
-    usage: UsageReader,
-  ) => {
-    const manifest = manifestOf(run);
-    const sessions = runs.runSessions(run.id).filter((row) => row.parent !== null);
-    const charged = [
-      { container: workspaceOf(manifest), session: run.session },
-      ...startedIn(manifest, sessions, events),
-    ];
-    const charges = await Promise.all(
-      charged.map(async ({ container, session }) =>
-        chargeUsage({
-          events,
-          entries: await usage.entries(session.claudeSessionId),
-          turnNodes: turnNodeIds(container),
-          owners: usageOwners(container, events),
-          parents: parentsOf(container),
-        }),
-      ),
-    );
-    return charges.flat();
-  };
-
-  const runCost = async ({ runs }: EngineStores, runId: string): Promise<CostReport> => {
-    const record = runs.findRun(runId);
-    if (record?.buildId === undefined) throw new Error(`No run ${runId}`);
-    const events = runs.events(runId);
-    const live = isActive(runId);
-    const usage = options.run.usage;
-    const pending =
-      live && usage !== undefined ? await pendingUsage(runs, record, events, usage) : [];
-    const last = events.at(-1);
-    const now = live || last === undefined ? options.run.now() : Date.parse(last.time);
-    return costReport({ nodeIds: record.nodeIds, events, pending, now });
-  };
-
-  const runPipeline = async (stores: EngineStores, runId: string): Promise<PipelineGroup[]> => {
-    const { runs } = stores;
-    const record = runs.findRun(runId);
-    const summary = runs.findRunSummary(runId);
-    if (record === undefined || summary === undefined) throw new Error(`No run ${runId}`);
-    return pipelineOf(
-      stageSourcesOf(manifestOf(record)),
-      runs.events(runId),
-      [],
-      await runCost(stores, runId),
-      listed(summary).status,
+  const followRun = async (runId: string): Promise<void> => {
+    const follow = Symbol(runId);
+    latestFollow.set(runId, follow);
+    const run = await workspaceRunOrRefuse(runId);
+    if (latestFollow.get(runId) !== follow) return;
+    stopFollowing(runId);
+    let pushing = Promise.resolve();
+    followedRuns.set(
+      runId,
+      options.runFollower.followRun(run.dir, () => {
+        pushing = pushing.then(() => pushRunDetail(runId));
+      }),
     );
   };
 
-  const buildFiles = async (stores: EngineStores, buildId: string): Promise<BuildFileContent[]> => {
-    const built = stores.runs.findBuild(buildId);
-    if (built === undefined) throw new Error(`No build ${buildId}`);
-    return Promise.all(
-      stores.runs.buildFiles(buildId).map(async (file) => ({
-        ...file,
-        content: await options.fs.readFile(`${built.dir}/${file.path}`),
-      })),
+  const unfollowRuns = (): void => {
+    unfollowRunList?.();
+    unfollowRunList = undefined;
+  };
+
+  const followRuns = (): void => {
+    unfollowRuns();
+    unfollowRunList = options.runFollower.followRuns(options.home, () =>
+      options.publish({ push: "runs-changed" }),
     );
   };
 
@@ -2190,15 +1068,12 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
     }
   };
 
-  const isActive = (runId: string) => activeRun(runId) !== undefined;
-
-  const readWorktree = async (
-    runs: Store,
-    build: BuildRecord,
-  ): Promise<AssistantReadBuild["worktree"]> => {
-    const [row] = hasProject(build) ? runs.buildWorktrees(build.id) : [];
-    if (row === undefined) return null;
-    const { path, repo, branch, base } = row;
+  const readWorktree = async ({
+    worktree: path,
+    repo,
+    branch,
+    base,
+  }: BuildContainer): Promise<NonNullable<AssistantReadBuild["worktree"]>> => {
     if (!(await options.fs.exists(path)))
       return { path, exists: false, dirty: null, unpushed: null };
     return {
@@ -2209,49 +1084,43 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
     };
   };
 
-  const buildTree = (runs: Store, buildId: string): BuildTree => {
-    const build = runs.findBuild(buildId);
-    if (build === undefined) throw new Error(`No build ${buildId}`);
-    return buildTreeSchema.parse({ paths: runs.buildFiles(buildId).map(({ path }) => path) });
+  const buildTree = async (buildId: string): Promise<BuildTree> => {
+    const { files } = await recordedFiles(buildId);
+    return buildTreeSchema.parse({ paths: files.map(({ path }) => path) });
   };
 
-  const buildProject = async (runs: Store, buildId: string): Promise<BuildProject | null> => {
-    const build = runs.findBuild(buildId);
-    if (build === undefined) throw new Error(`No build ${buildId}`);
-    if (!hasProject(build)) return null;
-    const worktree = await readWorktree(runs, build);
-    if (worktree === null) return null;
-    const { branch, create } = storedBranch(build, build.name);
+  const buildProject = async (buildId: string): Promise<BuildProject | null> => {
+    const [first] = (await diskBuild(buildId)).containers;
+    if (first === undefined) return null;
     return buildProjectSchema.parse({
-      repoFolder: repoFolder(build.repo),
-      branch,
-      branchCreated: create,
-      base: build.base,
-      ...worktree,
+      repoFolder: repoFolder(first.repo),
+      branch: first.branch,
+      branchCreated: first.branchCreated,
+      base: first.base,
+      ...(await readWorktree(first)),
     });
   };
 
-  const buildEntries = async (
-    runs: Store,
-    { buildId, path }: { buildId: string; path: string },
-  ): Promise<BuildEntry[]> => {
-    const build = runs.findBuild(buildId);
-    if (build === undefined) throw new Error(`No build ${buildId}`);
-    if (!hasProject(build)) throw new Error(`Build ${buildId} has no project`);
-    const target = join(build.dir, path);
-    const underCheckout = runs
-      .buildWorktrees(build.id)
-      .some((row) => target === normalize(row.path) || isInside(row.path, target));
-    if (!isInside(build.dir, target) || !underCheckout)
+  const buildEntries = async ({
+    buildId,
+    path,
+  }: {
+    buildId: string;
+    path: string;
+  }): Promise<BuildEntry[]> => {
+    const build = await diskBuild(buildId);
+    const dir = workspaceDir(options.home, build.id);
+    const target = join(dir, path);
+    const underCheckout = build.containers.some(
+      ({ worktree }) => target === normalize(worktree) || isInside(worktree, target),
+    );
+    if (!isInside(dir, target) || !underCheckout)
       throw new Error(`${path} is outside the build's project`);
-    return buildEntriesSchema.parse(await options.fs.entries(target, { inside: build.dir }));
+    return buildEntriesSchema.parse(await options.fs.entries(target, { inside: dir }));
   };
 
-  const pendingBuildTree = async (
-    runs: Store,
-    pendingId: string,
-  ): Promise<PendingBuildTree | null> => {
-    const laidDown = runs
+  const pendingBuildTree = async (pendingId: string): Promise<PendingBuildTree | null> => {
+    const laidDown = progress
       .buildEvents(pendingId)
       .flatMap((event) => (event.type === "worktree" ? [normalize(event.path)] : []));
     const latest = laidDown.at(-1);
@@ -2267,88 +1136,88 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
     });
   };
 
-  const readBuild = async (runs: Store, id: string): Promise<AssistantReadBuild> => {
-    const build = runs.findBuild(id);
-    if (build === undefined) throw new Error(`No build ${id}`);
-    const exists = await options.fs.exists(build.dir);
-    const worktree = await readWorktree(runs, build);
-    const checkouts = runs.buildWorktrees(build.id).map((row) => row.path);
+  const readBuild = async (id: string): Promise<AssistantReadBuild> => {
+    const build = await diskBuild(id);
+    const dir = workspaceDir(options.home, build.id);
+    const [first] = build.containers;
+    const exists = await options.fs.exists(dir);
+    const checkouts = build.containers.map(({ worktree }) => worktree);
     return {
-      repo: build.repo,
-      base: build.base,
-      values: build.values,
+      repo: first?.repo ?? null,
+      base: first?.base ?? null,
+      values: null,
       workspace: {
-        path: build.dir,
+        path: dir,
         exists,
         tree: exists
-          ? await options.fs.list(build.dir, checkouts.length === 0 ? {} : { skip: checkouts })
+          ? await options.fs.list(dir, checkouts.length === 0 ? {} : { skip: checkouts })
           : [],
       },
-      worktree,
+      worktree: first === undefined ? null : await readWorktree(first),
     };
   };
 
-  const sessionFolderOf = (runs: Store, buildId: string): { sessionFolder?: string } => {
-    const pendingId = runs.buildSnapshot({ buildId })?.pendingId;
+  const sessionFolderOf = (buildId: string): { sessionFolder?: string } => {
+    const pendingId = progress.buildSnapshot({ buildId })?.pendingId;
     if (pendingId == null) return {};
-    const session = runs
+    const session = progress
       .buildEvents(pendingId)
       .findLast((event): event is BuildSessionEvent & StoredBuildEvent => event.type === "session");
     return session === undefined ? {} : { sessionFolder: buildSessionFolder(session.name) };
   };
 
-  const removeBuild = async (
-    { runs }: EngineStores,
-    buildId: string,
-  ): Promise<DeleteBuildResult> => {
-    deleting.add(buildId);
-    try {
-      await startsSettled();
-      return await deleteBuild(
-        {
-          store: runs,
-          worktree: options.worktree,
-          fs: options.fs,
-          home: options.home,
-          pullRequests: options.pullRequests,
-          claudeConfig: options.claudeConfig,
-          ...sessionFolderOf(runs, buildId),
-        },
-        buildId,
-      );
-    } finally {
-      deleting.delete(buildId);
-    }
+  const removeBuild = async (buildId: string): Promise<DeleteBuildResult> => {
+    const build = await diskBuild(buildId);
+    await refuseWhileRunning(build.id);
+    const session = sessionFolderOf(build.id);
+    const kept = await deleteWorkspace(
+      {
+        worktree: options.worktree,
+        fs: options.fs,
+        pullRequests: options.pullRequests,
+        claudeConfig: options.claudeConfig,
+        ...session,
+      },
+      workspaceDir(options.home, build.id),
+      build.containers.map(containerWorktree),
+    );
+    const pendingId = progress.buildSnapshot({ buildId: build.id })?.pendingId;
+    if (pendingId != null) progress.deletePendingBuild(pendingId);
+    return kept.length === 0 ? { ok: true } : { ok: true, kept };
   };
 
-  const previewDelete = async (runs: Store, buildId: string) => {
-    const build = runs.findBuild(buildId);
-    if (build === undefined) throw new Error(`No build ${buildId}`);
-    return deletePreview({ worktree: options.worktree, fs: options.fs, store: runs }, build);
+  const previewDelete = async (buildId: string) => {
+    const build = await diskBuild(buildId);
+    await refuseWhileRunning(build.id);
+    return worktreePreview(
+      { worktree: options.worktree, fs: options.fs },
+      build.containers.map(containerWorktree),
+    );
   };
 
-  const previewPendingDelete = async (runs: Store, id: string) => {
-    const pending = runs.pendingBuild(id);
+  const previewPendingDelete = async (id: string) => {
+    const pending = progress.pendingBuild(id);
     if (pending === null) throw new Error(`No pending build ${id}`);
-    const session = lastSession(runs, id);
-    const left = session === undefined ? undefined : await sessionWorkspace(runs, session);
+    const session = lastSession(id);
+    const left = session === undefined ? undefined : await sessionWorkspace(id, session);
     return worktreePreview({ worktree: options.worktree, fs: options.fs }, left?.worktrees ?? []);
   };
 
-  const removePendingBuild = async (runs: Store, id: string): Promise<void> => {
+  const removePendingBuild = async (id: string): Promise<void> => {
+    if (progress.pendingBuild(id) === null) throw new Error(`No pending build ${id}`);
     if (buildStops.has(id)) await stopBuild(id);
-    const pending = runs.pendingBuild(id);
-    const session = lastSession(runs, id);
+    const pending = progress.pendingBuild(id);
+    const session = lastSession(id);
     if (pending !== null && session !== undefined) {
       await options.fs.removeTree(buildSessionFolder(session.name));
-      const left = await sessionWorkspace(runs, session);
+      const left = await sessionWorkspace(id, session);
       if (await options.fs.exists(left.dir))
         await teardownWorkspace(
           { fs: options.fs, worktree: options.worktree },
           { ...left, force: true },
         );
     }
-    runs.deletePendingBuild(id);
+    progress.deletePendingBuild(id);
   };
 
   const leftWorktrees = async (): Promise<string[]> => {
@@ -2365,107 +1234,9 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
     };
   };
 
-  const listed = (summary: RunSummary): ListedRun =>
-    summary.status === "running" && !isActive(summary.id)
-      ? { ...summary, status: "interrupted" }
-      : summary;
-
-  const doneIn = (snapshot: RunSnapshot) =>
-    Object.values(snapshot.nodes).filter((state) => state === "done").length;
-
-  const runShapes = new Map<string, { nodeIds: readonly string[]; groups: StageGroup[] }>();
-  const shapeOf = (runs: Store, runId: string) => {
-    const known = runShapes.get(runId);
-    if (known !== undefined) return known;
-    const record = runs.findRun(runId);
-    const shape = {
-      nodeIds: record?.nodeIds ?? [],
-      groups: record === undefined ? [] : sessionGroupsOf(manifestOf(record)),
-    };
-    runShapes.set(runId, shape);
-    return shape;
-  };
-
-  const doneCounts = new Map<string, { key: string; count: number }>();
-  const withDoneCount = (runs: Store, run: ListedRun): ListedRun => {
-    if (isActive(run.id)) return run;
-    const { nodeIds, groups } = shapeOf(runs, run.id);
-    if (groups.length === 0) return run;
-    const key = `${run.status}|${run.endedAt}`;
-    const cached = doneCounts.get(run.id);
-    if (cached?.key === key) return { ...run, doneCount: cached.count };
-    const count = doneIn(
-      runSnapshot(
-        { runId: run.id, status: run.status, nodeIds, events: runs.events(run.id) },
-        groups,
-      ),
-    );
-    doneCounts.set(run.id, { key, count });
-    return { ...run, doneCount: count };
-  };
-
-  const listRuns = (runs: Store): ListedRun[] => {
-    const all = runs.listRuns().map((summary) => withDoneCount(runs, listed(summary)));
-    const rest = all
-      .filter((run) => !isActive(run.id))
-      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-    return [...all.filter((run) => isActive(run.id)), ...rest];
-  };
-
-  const loadRun = ({ runs }: EngineStores, runId: string): LoadedRun => {
-    const record = runs.findRun(runId);
-    const summary = runs.findRunSummary(runId);
-    if (record === undefined || summary === undefined) throw new Error(`No run ${runId}`);
-    const listedRun = listed(summary);
-    const manifest = manifestOf(record);
-    const groups = sessionGroupsOf(manifest);
-    const snapshot = runSnapshot(
-      {
-        runId,
-        status: listedRun.status,
-        nodeIds: record.nodeIds,
-        events: runs.events(runId),
-      },
-      groups,
-    );
-    const run = { ...listedRun, doneCount: doneIn(snapshot) };
-    const digest = digestOf(runs, runId);
-    const written = runs.latestRunStory(runId);
-    return {
-      ...(run.status === "interrupted" ? { note: notes.get(runId) ?? closedNote } : {}),
-      story: {
-        header: digest.header,
-        digest: digest.text,
-        written:
-          written === undefined
-            ? null
-            : {
-                text: written.text,
-                at: written.at,
-                runStatus: written.runStatus,
-                cost: written.cost,
-              },
-      },
-      run,
-      name: run.buildName,
-      stages: flatStages(stageSourcesOf(manifest).slice(0, 1)),
-      snapshot,
-      activity: runs.activity(runId),
-    };
-  };
-
-  const stepFullText = ({ runs }: EngineStores, runId: string, entryId: number): StepFullText => {
-    if (runs.findRunSummary(runId) === undefined) throw new Error(`No run ${runId}`);
-    return fullTextOf(runs.stepTexts(runId, entryId));
-  };
-
-  const buildStepFullText = (
-    { runs }: EngineStores,
-    pendingId: string,
-    entryId: number,
-  ): StepFullText => {
-    if (runs.pendingBuild(pendingId) === null) throw new Error(`No pending build ${pendingId}`);
-    return fullTextOf(runs.buildStepTexts(pendingId, entryId));
+  const buildStepFullText = (pendingId: string, entryId: number): StepFullText => {
+    if (progress.pendingBuild(pendingId) === null) throw new Error(`No pending build ${pendingId}`);
+    return fullTextOf(progress.buildStepTexts(pendingId, entryId));
   };
 
   const blueprintOrThrow = () => {
@@ -2548,9 +1319,6 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
   };
 
   const shutDown = async (): Promise<void> => {
-    await detach().catch((error: unknown) => {
-      console.log(`engine: detach error ${messageOf(error)}`);
-    });
     await sweepBlueprintSessions();
   };
 
@@ -2562,23 +1330,19 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
     await sweepAfterCleanStart(sessionsAtStart).catch((error: unknown) => {
       console.log(`engine: clean start sweep error ${messageOf(error)}`);
     });
+    await sweepOldWorkspacesOnce(sessionsAtStart).catch((error: unknown) => {
+      console.log(`engine: old workspace sweep error ${messageOf(error)}`);
+    });
     await reattach();
   };
 
   return {
-    detach,
     reattach,
     sweepBlueprintSessions,
     shutDown,
     startUp() {
       startingUp = startUp();
       return startingUp;
-    },
-    async stop() {
-      closeNarrations();
-      await startsSettled();
-      await Promise.all([...active.values()].map(stopActive));
-      await writesSettled();
     },
     async handle(request) {
       switch (request.type) {
@@ -2601,7 +1365,7 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
         case "delete-flow":
           return parsedAnswer(request, flowIdPayload, async ({ flowId }) => {
             const stores = storesOrThrow();
-            const building = stores.runs
+            const building = progress
               .listPendingBuilds()
               .some((pending) => pending.flowId === flowId && pending.endedAt === undefined);
             if (building)
@@ -2625,19 +1389,22 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
             expandFlow(storesOrThrow(), parseFlow(flow)),
           );
         case "list-runs":
-          return answer(request.id, () => listRuns(storesOrThrow().runs));
+          return answer(request.id, () => listRunSummaries(options.fs, options.home));
         case "load-run":
-          return parsedAnswer(request, loadRunPayload, ({ runId }) =>
-            loadRun(storesOrThrow(), runId),
-          );
-        case "step-full-text":
-          return parsedAnswer(request, stepFullTextPayload, ({ runId, entryId }) =>
-            stepFullText(storesOrThrow(), runId, entryId),
-          );
+          return parsedAnswer(request, runIdPayload, ({ runId }) => loadRun(runId));
+        case "follow-run":
+          return parsedAnswer(request, runIdPayload, ({ runId }) => followRun(runId));
+        case "unfollow-run":
+          return parsedAnswer(request, runIdPayload, ({ runId }) => unfollowRun(runId));
+        case "follow-runs":
+          return answer(request.id, followRuns);
+        case "unfollow-runs":
+          return answer(request.id, unfollowRuns);
         case "build-step-full-text":
-          return parsedAnswer(request, buildStepFullTextPayload, ({ pendingId, entryId }) =>
-            buildStepFullText(storesOrThrow(), pendingId, entryId),
-          );
+          return parsedAnswer(request, buildStepFullTextPayload, ({ pendingId, entryId }) => {
+            storesOrThrow();
+            return buildStepFullText(pendingId, entryId);
+          });
         case "doctor":
           return answer(request.id, doctor);
         case "build-version": {
@@ -2654,95 +1421,52 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
           return parsedAnswer(request, pendingIdPayload, ({ pendingId }) => stopBuild(pendingId));
         case "build-activity":
           return parsedAnswer(request, pendingIdPayload, ({ pendingId }) =>
-            storesOrThrow().runs.buildActivity(pendingId),
+            progress.buildActivity(pendingId),
           );
         case "build-progress-list":
-          return answer(request.id, () => buildProgressList(storesOrThrow().runs));
+          return answer(request.id, () => {
+            storesOrThrow();
+            return buildProgressList();
+          });
         case "list-builds":
-          return answer(request.id, () => storesOrThrow().runs.listBuilds());
+          return answer(request.id, () => listBuildSummaries(options.fs, options.home));
         case "assistant-list-builds":
-          return answer(request.id, () =>
-            storesOrThrow().runs.listBuilds().map(assistantListedBuild),
+          return answer(request.id, async () =>
+            (await listBuildSummaries(options.fs, options.home)).map(({ id, name }) => ({
+              id,
+              name,
+            })),
           );
         case "assistant-read-build":
-          return parsedAnswer(request, assistantReadBuildPayload, ({ id }) =>
-            readBuild(storesOrThrow().runs, id),
-          );
+          return parsedAnswer(request, assistantReadBuildPayload, ({ id }) => readBuild(id));
         case "build-files":
-          return parsedAnswer(request, buildIdPayload, ({ buildId }) =>
-            buildFiles(storesOrThrow(), buildId),
-          );
+          return parsedAnswer(request, buildIdPayload, ({ buildId }) => buildFiles(buildId));
         case "build-tree":
-          return parsedAnswer(request, buildIdPayload, ({ buildId }) =>
-            buildTree(storesOrThrow().runs, buildId),
-          );
+          return parsedAnswer(request, buildIdPayload, ({ buildId }) => buildTree(buildId));
         case "build-project":
-          return parsedAnswer(request, buildIdPayload, ({ buildId }) =>
-            buildProject(storesOrThrow().runs, buildId),
-          );
+          return parsedAnswer(request, buildIdPayload, ({ buildId }) => buildProject(buildId));
         case "build-entries":
-          return parsedAnswer(request, buildEntriesPayload, (payload) =>
-            buildEntries(storesOrThrow().runs, payload),
-          );
+          return parsedAnswer(request, buildEntriesPayload, (payload) => buildEntries(payload));
         case "pending-build-tree":
           return parsedAnswer(request, pendingIdPayload, ({ pendingId }) =>
-            pendingBuildTree(storesOrThrow().runs, pendingId),
+            pendingBuildTree(pendingId),
           );
         case "build-picture":
           return parsedAnswer(request, snapshotKeySchema, (key) => ({
-            svg: storesOrThrow().runs.buildSnapshot(key)?.svg ?? null,
+            svg: progress.buildSnapshot(key)?.svg ?? null,
           }));
         case "delete-build":
-          return parsedAnswer(request, buildIdPayload, ({ buildId }) =>
-            removeBuild(storesOrThrow(), buildId),
-          );
+          return parsedAnswer(request, buildIdPayload, ({ buildId }) => removeBuild(buildId));
         case "delete-run":
           return parsedAnswer(request, runIdPayload, ({ runId }) => removeRun(runId));
         case "delete-pending-build":
-          return parsedAnswer(request, pendingRowPayload, ({ id }) =>
-            removePendingBuild(storesOrThrow().runs, id),
-          );
+          return parsedAnswer(request, pendingRowPayload, ({ id }) => removePendingBuild(id));
         case "delete-preview":
-          return parsedAnswer(request, buildIdPayload, ({ buildId }) =>
-            previewDelete(storesOrThrow().runs, buildId),
-          );
+          return parsedAnswer(request, buildIdPayload, ({ buildId }) => previewDelete(buildId));
         case "delete-pending-preview":
-          return parsedAnswer(request, pendingRowPayload, ({ id }) =>
-            previewPendingDelete(storesOrThrow().runs, id),
-          );
-        case "write-story":
-          return parsedAnswer(request, runIdPayload, ({ runId }) =>
-            writeStory(storesOrThrow().runs, runId),
-          );
-        case "run-build": {
-          const parsed = runBuildPayload.safeParse(request.payload);
-          if (!parsed.success) return { id: request.id, ok: false, error: parsed.error.message };
-          const { buildId, ...choices } = parsed.data;
-          const value = await runBuild(buildId, choices);
-          return { id: request.id, ok: true, value };
-        }
-        case "run-options":
-          return parsedAnswer(request, buildIdPayload, ({ buildId }) =>
-            choicesOf(storesOrThrow(), buildId),
-          );
+          return parsedAnswer(request, pendingRowPayload, ({ id }) => previewPendingDelete(id));
         case "stop-run":
           return parsedAnswer(request, runIdPayload, ({ runId }) => stopRun(runId));
-        case "retry-node":
-          return parsedAnswer(request, retryPayload, ({ runId, nodeId }) =>
-            continueRun(runId, { kind: "retry", nodeId }),
-          );
-        case "resume-run":
-          return parsedAnswer(request, runIdPayload, ({ runId }) =>
-            continueRun(runId, { kind: "resume" }),
-          );
-        case "run-cost":
-          return parsedAnswer(request, runIdPayload, ({ runId }) =>
-            runCost(storesOrThrow(), runId),
-          );
-        case "run-pipeline":
-          return parsedAnswer(request, runIdPayload, ({ runId }) =>
-            runPipeline(storesOrThrow(), runId),
-          );
         case "list-branches":
           return parsedAnswer(request, repoPayload, ({ repo }) => options.gitState.branches(repo));
         case "checked-out-branches":
@@ -2773,15 +1497,6 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
           return answer(request.id, going);
         case "stop-going-runs":
           return answer(request.id, stopGoingRuns);
-        case "answer-wait": {
-          const parsed = waitAnswerSchema.safeParse(request.payload);
-          if (!parsed.success) return { id: request.id, ok: false, error: parsed.error.message };
-          return {
-            id: request.id,
-            ok: true,
-            value: { accepted: options.waits?.answer(parsed.data) ?? false },
-          };
-        }
       }
     },
   };

@@ -1,21 +1,27 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  activityFeedSchema,
-  activityUpdateSchema,
+  activityEntrySchema,
   feedOf,
   foldHookEvent,
-  foldNodeEvent,
   isCut,
   previewOf,
   type ActivityEntry,
   type ActivityFeed,
   type ActivityHookEvent,
 } from "../../../src/core/run/activity.js";
-import { trackWindow, type NodeWindow } from "../../../src/core/run/attribution.js";
+import type { NodeWindow } from "../../../src/core/run/attribution.js";
 import { subagent as storedSubagent, tool as storedTool } from "../../fixtures/activity-entries.js";
 
 const emptyFeed: ActivityFeed = { nextId: 1, entries: [] };
+
+const windowOn = (windows: NodeWindow[], nodeId: string, kind: string, at: number) => {
+  if (kind === "sent") return [...windows, { nodeId, sentAt: at }];
+  const open = windows.findLastIndex(
+    (window) => window.nodeId === nodeId && window.endedAt === undefined,
+  );
+  return windows.map((window, index) => (index === open ? { ...window, endedAt: at } : window));
+};
 
 type HookInput = ActivityHookEvent;
 
@@ -34,7 +40,7 @@ const marks: [nodeId: string, kind: string, at: number][] = [
   ["p2", "done", 400],
 ];
 const windows = marks.reduce<NodeWindow[]>(
-  (all, [nodeId, kind, at]) => trackWindow(all, nodeId, kind, at),
+  (all, [nodeId, kind, at]) => windowOn(all, nodeId, kind, at),
   [],
 );
 
@@ -251,7 +257,7 @@ describe("foldHookEvent", () => {
 
 describe("foldHookEvent in a parallel section", () => {
   const sectionWindows = (["f", "a1", "a2"] as const).reduce<NodeWindow[]>(
-    (all, nodeId) => trackWindow(all, nodeId, "sent", 1000),
+    (all, nodeId) => windowOn(all, nodeId, "sent", 1000),
     [],
   );
   const inSection = (fields: Record<string, unknown>) =>
@@ -337,7 +343,7 @@ describe("Activity by node", () => {
         ["a2", "sent", 300],
         ["a2", "done", 400],
       ] as const
-    ).reduce<NodeWindow[]>((all, [nodeId, kind, at]) => trackWindow(all, nodeId, kind, at), []);
+    ).reduce<NodeWindow[]>((all, [nodeId, kind, at]) => windowOn(all, nodeId, kind, at), []);
     const bash = (at: number): HookInput => ({
       kind: "PreToolUse",
       payload: { ...preToolUse, flowdeck_hook_at: at },
@@ -374,7 +380,7 @@ describe("Activity by node", () => {
 
   describe("two parallel calls of one piece", () => {
     const section = (["f", "b1", "b2"] as const).reduce<NodeWindow[]>(
-      (all, nodeId) => trackWindow(all, nodeId, "sent", 1000),
+      (all, nodeId) => windowOn(all, nodeId, "sent", 1000),
       [],
     );
 
@@ -644,7 +650,7 @@ describe("a tool step's input, output, result and duration", () => {
 
 describe("a subagent's steps credited to its stage", () => {
   const lanes = (["l1", "l2"] as const).reduce<NodeWindow[]>(
-    (all, nodeId) => trackWindow(all, nodeId, "sent", 1000),
+    (all, nodeId) => windowOn(all, nodeId, "sent", 1000),
     [],
   );
   const postToolUseAgent = fixture("post-tool-use-agent");
@@ -870,7 +876,7 @@ describe("a subagent's steps credited to its stage", () => {
           ["l1", "done", 1250],
           ["l2", "skipped", 1250],
         ] as const
-      ).reduce<NodeWindow[]>((all, [nodeId, kind, at]) => trackWindow(all, nodeId, kind, at), []);
+      ).reduce<NodeWindow[]>((all, [nodeId, kind, at]) => windowOn(all, nodeId, kind, at), []);
       const afterJoin = (step: HookInput) =>
         [laneCall("l1", "h:a1"), laneCall("l2", "h:a2"), laneDone("l1", "agent-x"), step].reduce(
           (feed, input) => foldHookEvent(feed, closed, input).feed,
@@ -1013,7 +1019,7 @@ describe("entry summary", () => {
   });
 });
 
-describe("activity schemas", () => {
+describe("the activity entry schema", () => {
   const tool: ActivityEntry = {
     id: 1,
     nodeId: "p2",
@@ -1032,24 +1038,19 @@ describe("activity schemas", () => {
     state: "running",
   };
 
-  it("round-trips an update and a feed", () => {
-    const update = { runId: "run-1", entry: subagent };
-    const feed = { runId: "run-1", entries: [tool, subagent] };
-
-    expect(activityUpdateSchema.parse(update)).toEqual(update);
-    expect(activityFeedSchema.parse(feed)).toEqual(feed);
+  it("round-trips a tool entry and a subagent entry", () => {
+    expect(activityEntrySchema.parse(tool)).toEqual(tool);
+    expect(activityEntrySchema.parse(subagent)).toEqual(subagent);
   });
 
-  it("rejects an update whose entry has an unknown kind", () => {
-    expect(
-      activityUpdateSchema.safeParse({ runId: "run-1", entry: { ...tool, kind: "file" } }).success,
-    ).toBe(false);
+  it("rejects an entry of an unknown kind", () => {
+    expect(activityEntrySchema.safeParse({ ...tool, kind: "file" }).success).toBe(false);
   });
 
   it("still parses entries stored before steps carried input and output", () => {
     const stored = [storedTool(1), storedSubagent(2, "running"), storedSubagent(3, "finished")];
 
-    expect(activityFeedSchema.parse({ runId: "run-1", entries: stored }).entries).toEqual(stored);
+    expect(stored.map((entry) => activityEntrySchema.parse(entry))).toEqual(stored);
   });
 
   it("keeps a tool step's input, output, result, duration, agents and call id", () => {
@@ -1064,20 +1065,17 @@ describe("activity schemas", () => {
       toolUseId: "toolu_1",
     };
 
-    expect(activityUpdateSchema.parse({ runId: "run-1", entry: traced }).entry).toEqual(traced);
+    expect(activityEntrySchema.parse(traced)).toEqual(traced);
   });
 
   it("keeps a subagent's id and report", () => {
     const reported = { ...subagent, agentId: "agent-1", report: "Found two files." };
 
-    expect(activityUpdateSchema.parse({ runId: "run-1", entry: reported }).entry).toEqual(reported);
+    expect(activityEntrySchema.parse(reported)).toEqual(reported);
   });
 
   it("rejects a tool step whose result is neither ok nor error", () => {
-    expect(
-      activityUpdateSchema.safeParse({ runId: "run-1", entry: { ...tool, result: "partial" } })
-        .success,
-    ).toBe(false);
+    expect(activityEntrySchema.safeParse({ ...tool, result: "partial" }).success).toBe(false);
   });
 });
 
@@ -1251,82 +1249,6 @@ describe("a pull request gh pr create did not open", () => {
 
     expect(changed).toMatchObject([
       { kind: "pr", url: "https://github.acme.corp/team/app/pull/7" },
-    ]);
-  });
-});
-
-describe("node events in the feed", () => {
-  const turnNodes = new Set(["p1"]);
-
-  it("adds a turn entry with the turn's last message when a turn node is done", () => {
-    const { changed } = foldNodeEvent(
-      emptyFeed,
-      { nodeId: "p1", at: 5, turnNodes },
-      { kind: "done", payload: { stopMessage: "Wrote the plan." } },
-    );
-
-    expect(changed).toEqual([
-      {
-        id: 1,
-        nodeId: "p1",
-        at: 5,
-        kind: "turn",
-        summary: "Wrote the plan.",
-      },
-    ]);
-  });
-
-  it("says the turn ended when it ended without a message", () => {
-    const { changed } = foldNodeEvent(
-      emptyFeed,
-      { nodeId: "p1", at: 5, turnNodes },
-      { kind: "done" },
-    );
-
-    expect(changed).toMatchObject([{ kind: "turn", summary: "Turn ended" }]);
-  });
-
-  it("adds no turn entry for a node that takes no turn", () => {
-    expect(
-      foldNodeEvent(emptyFeed, { nodeId: "s1", at: 5, turnNodes }, { kind: "done" }).changed,
-    ).toEqual([]);
-  });
-
-  it("adds a failure entry in plain words for any failed node", () => {
-    const { changed } = foldNodeEvent(
-      emptyFeed,
-      { nodeId: "s1", at: 9, turnNodes },
-      { kind: "failed", payload: { message: "s1 failed: rejected: wrong scope" } },
-    );
-
-    expect(changed).toEqual([
-      {
-        id: 1,
-        nodeId: "s1",
-        at: 9,
-        kind: "failure",
-        summary: "Rejected: wrong scope",
-      },
-    ]);
-  });
-});
-
-describe("context compaction in the feed", () => {
-  it("adds a context entry with the size the context was compacted at", () => {
-    const { changed } = foldNodeEvent(
-      emptyFeed,
-      { nodeId: "p2", at: 7, turnNodes: new Set(["p2"]) },
-      { kind: "compacted", payload: { tokens: 162_400 } },
-    );
-
-    expect(changed).toEqual([
-      {
-        id: 1,
-        nodeId: "p2",
-        at: 7,
-        kind: "context",
-        summary: "Context compacted at 162k tokens",
-      },
     ]);
   });
 });

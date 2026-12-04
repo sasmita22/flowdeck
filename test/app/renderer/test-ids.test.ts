@@ -8,7 +8,6 @@ import {
   buildDialogTestIds,
   containerTestIds,
   controlTestIds,
-  dialogTestIds,
   pageTestIds,
   paletteTestId,
   produceRowTestIds,
@@ -41,6 +40,7 @@ describe("test ids", () => {
       "flow-title",
       "menu-more",
       "menu-builds-live",
+      "menu-runs-live",
       "session-settings-open",
       "terminal-open",
       "menu-terminal-close",
@@ -98,8 +98,17 @@ describe("test ids", () => {
       refusal: "build-dialog-refusal",
     });
     expect(buildDialogTestIds.variable("ticket")).toBe("build-dialog-variable-ticket");
-    expect(dialogTestIds.variable("approved")).toBe("run-dialog-variable-approved");
     expect(buildDialogTestIds.existingBranch("feat-y")).toBe("build-dialog-existing-branch-feat-y");
+  });
+
+  it.each(["buildRun", "buildDetailRun", "runAgain"])("names no %s button", (name) => {
+    expect(pageTestIds).not.toHaveProperty(name);
+  });
+
+  it("names no run dialog", async () => {
+    expect(await import("../../../src/app/renderer/test-ids.js")).not.toHaveProperty(
+      "dialogTestIds",
+    );
   });
 
   it("names each build card's controls by the build's id", () => {
@@ -108,16 +117,12 @@ describe("test ids", () => {
     expect([
       pageTestIds.buildCard(id),
       pageTestIds.buildOpen(id),
-      pageTestIds.buildRun(id),
-      pageTestIds.buildResume(id),
       pageTestIds.buildStop(id),
       pageTestIds.buildDelete(id),
       pageTestIds.buildKept(id),
     ]).toEqual([
       `build-card-${id}`,
       `build-open-${id}`,
-      `build-run-${id}`,
-      `build-resume-${id}`,
       `build-stop-${id}`,
       `build-delete-${id}`,
       `build-kept-${id}`,
@@ -261,54 +266,6 @@ describe("test ids", () => {
     expect(pageTestIds).not.toHaveProperty("runBlueprintDeleted");
   });
 
-  it("gives each run stage's dot, status, detail, reason, Retry and reply its own id per run, node and round", () => {
-    const stageIds = [
-      pageTestIds.runStage,
-      pageTestIds.runStageStatus,
-      pageTestIds.runStageDetail,
-      pageTestIds.runStageReason,
-      pageTestIds.runStageRetry,
-      pageTestIds.runStageReply,
-    ];
-    const ids = stageIds.flatMap((id) => [
-      id("run-1", "s1"),
-      id("run-1", "s2"),
-      id("run-2", "s1"),
-      id("run-1", "s1", 1),
-      id("run-1", "s1", 2),
-    ]);
-
-    expect(ids.every((id) => typeof id === "string" && id !== "")).toBe(true);
-    expect(new Set(ids).size).toBe(ids.length);
-  });
-
-  it("gives each round header's cost its own id per run, container and round, apart from the round's stages", () => {
-    const ids = [
-      pageTestIds.runRoundCost("run-1", "loop", 1),
-      pageTestIds.runRoundCost("run-1", "loop", 2),
-      pageTestIds.runRoundCost("run-1", "each", 1),
-      pageTestIds.runRoundCost("run-2", "loop", 1),
-    ];
-
-    expect(new Set(ids).size).toBe(ids.length);
-    expect(ids).not.toContain(pageTestIds.runStage("run-1", "loop", 1));
-  });
-
-  it("names a run stage apart from a build stage given the same arguments", () => {
-    const stageIds = [
-      pageTestIds.runStage,
-      pageTestIds.runStageStatus,
-      pageTestIds.runStageDetail,
-      pageTestIds.runStageReason,
-      pageTestIds.runStageRetry,
-      pageTestIds.runStageReply,
-    ];
-
-    for (const id of stageIds) {
-      expect(id("pb-1", "3", 2)).not.toBe(pageTestIds.buildStage("pb-1", 3, 2));
-    }
-  });
-
   it("names the Branch variable picker and the Doctor's worktree list", () => {
     expect(branchVariableTestId).toBe("node-setting-variable");
     expect(branchVariableExistingTestId).toBe("node-setting-variable-existing");
@@ -327,7 +284,6 @@ describe("test ids", () => {
       controlTestIds,
       readoutTestIds,
       pageTestIds,
-      dialogTestIds,
       buildDialogTestIds,
       {
         branchVariableTestId,

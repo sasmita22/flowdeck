@@ -64,6 +64,7 @@ export function AppMenu({
             <>
               <span
                 className="fd-live-dot"
+                data-testid={controlTestIds.menuRunsLive}
                 title={running === 1 ? "A run is running" : `${running} runs are running`}
                 aria-hidden="true"
               />

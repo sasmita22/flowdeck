@@ -10,6 +10,7 @@ export const controlTestIds = {
   title: "flow-title",
   more: "menu-more",
   menuBuildsLive: "menu-builds-live",
+  menuRunsLive: "menu-runs-live",
   sessionSettings: "session-settings-open",
   terminalOpen: "terminal-open",
   terminalClose: "menu-terminal-close",
@@ -75,9 +76,6 @@ export const readoutTestIds = {
   wires: "canvas-selected-wires",
 } as const;
 
-const stageKey = (runId: string, nodeId: string, round?: number) =>
-  round === undefined ? `${runId}-${nodeId}` : `${runId}-${nodeId}-${round}`;
-
 export type UsedByScope = "settings" | "card" | "delete";
 
 export const pageTestIds = {
@@ -108,8 +106,6 @@ export const pageTestIds = {
   buildDisabledReason: "build-disabled-reason",
   buildCard: (buildId: string) => `build-card-${buildId}`,
   buildOpen: (buildId: string) => `build-open-${buildId}`,
-  buildRun: (buildId: string) => `build-run-${buildId}`,
-  buildResume: (buildId: string) => `build-resume-${buildId}`,
   buildStop: (buildId: string) => `build-stop-${buildId}`,
   buildMenu: (buildId: string) => `build-menu-${buildId}`,
   buildDelete: (buildId: string) => `build-delete-${buildId}`,
@@ -129,7 +125,6 @@ export const pageTestIds = {
   buildProjectEntry: (path: string) => `build-project-entry-${path}`,
   pipelineTree: "pipeline-tree",
   buildBack: "build-back",
-  buildDetailRun: "build-detail-run",
   buildingCard: (pendingId: string) => `building-card-${pendingId}`,
   buildProgress: (pendingId: string) => `build-progress-${pendingId}`,
   buildStage: (pendingId: string, step: number, round: number) =>
@@ -149,50 +144,23 @@ export const pageTestIds = {
   buildCost: (pendingId: string) => `build-cost-${pendingId}`,
   runsBuildFilter: "runs-build-filter",
   runCard: (runId: string) => `run-card-${runId}`,
-  runCardStages: (runId: string) => `run-card-stages-${runId}`,
   buildRuns: "build-runs",
   runOpen: (runId: string) => `run-open-${runId}`,
   runResult: (runId: string) => `run-result-${runId}`,
   runBack: "run-back",
-  runAgain: "run-again",
-  runStage: (runId: string, nodeId: string, round?: number) =>
-    `run-stage-${stageKey(runId, nodeId, round)}`,
-  runStageStatus: (runId: string, nodeId: string, round?: number) =>
-    `run-stage-status-${stageKey(runId, nodeId, round)}`,
-  runStageDetail: (runId: string, nodeId: string, round?: number) =>
-    `run-stage-detail-${stageKey(runId, nodeId, round)}`,
-  runStageReason: (runId: string, nodeId: string, round?: number) =>
-    `run-stage-reason-${stageKey(runId, nodeId, round)}`,
-  runStageRetry: (runId: string, nodeId: string, round?: number) =>
-    `run-stage-retry-${stageKey(runId, nodeId, round)}`,
-  runStageReply: (runId: string, nodeId: string, round?: number) =>
-    `run-stage-reply-${stageKey(runId, nodeId, round)}`,
-  runRoundCost: (runId: string, containerId: string, round: number) =>
-    `run-round-cost-${runId}-${containerId}-${round}`,
   runStory: "run-story",
   runPageMenu: "run-page-menu",
   runPageDelete: "run-page-delete",
-  runBuildTag: "run-build-tag",
-  runStoryWrite: "run-story-write",
-  runStoryWriteError: "run-story-write-error",
-  runStoryHeader: "run-story-header",
-  runStoryOtherRepos: "run-story-other-repos",
-  runStoryAccount: "run-story-account",
-  runStoryContext: "story-context",
-  runStoryGoal: "story-goal",
-  runStoryResult: "story-result",
-  runStoryDigest: "run-story-digest",
-  runStoryDigestToggle: "run-story-digest-toggle",
-  runRowStoryLine: "run-row-story-line",
   runPageStatus: "run-page-status",
-  runPageNote: "run-page-note",
   runStop: "run-stop",
+  runBrief: "run-brief",
+  runSteps: "run-steps",
+  runStep: (node: string) => `run-step-${node}`,
+  runEvents: "run-events",
+  runResumeCommand: "run-resume-command",
+  runResumeCopy: "run-resume-copy",
+  runCardStep: (runId: string) => `run-card-step-${runId}`,
   runResume: "run-resume",
-  runContainerGroup: (name: string) => `run-container-group-${name}`,
-  runContainerStatus: (name: string) => `run-container-status-${name}`,
-  runSessionFailure: "run-session-failure",
-  terminalSessionPicker: "terminal-session-picker",
-  terminalSessionOption: (name: string) => `terminal-session-option-${name}`,
   doctorScopeBanner: "doctor-scope-banner",
   doctorRecheck: "doctor-recheck",
   doctorInstalled: (name: string) => `doctor-installed-${name}`,
@@ -218,14 +186,6 @@ export const pageTestIds = {
   deletePromptWarning: "delete-prompt-warning",
   deletePromptWorktrees: "delete-prompt-worktrees",
   deletePromptWorktree: (path: string) => `delete-prompt-worktree-${path}`,
-} as const;
-
-export const dialogTestIds = {
-  dialog: "run-dialog",
-  auto: "run-dialog-auto",
-  start: "run-dialog-start",
-  cancel: "run-dialog-cancel",
-  variable: (name: string) => `run-dialog-variable-${name}`,
 } as const;
 
 export const buildDialogTestIds = {

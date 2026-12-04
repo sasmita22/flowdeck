@@ -1,6 +1,4 @@
-import Database from "better-sqlite3";
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
 import { realpath, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -61,22 +59,6 @@ const listHome = async (
   return { found, failures, unanswered };
 };
 
-const recordedSessionNames = (home: string): string[] => {
-  const path = join(home, "flowdeck.db");
-  if (!existsSync(path)) return [];
-  const db = new Database(path, { readonly: true });
-  try {
-    return (db.prepare("SELECT tmux_name FROM run_sessions").all() as { tmux_name: string }[]).map(
-      ({ tmux_name }) => tmux_name,
-    );
-  } catch (error) {
-    if (error instanceof Error && error.message === "no such table: run_sessions") return [];
-    throw error;
-  } finally {
-    db.close();
-  }
-};
-
 const answers = (name: string) =>
   run("tmux", ["-L", name, "list-sessions"]).then(
     () => true,
@@ -113,7 +95,7 @@ export const endSessionsOfHome = async (home: string, { timeoutMs = 5_000 }: Opt
       failures.push(error.message),
     );
   }
-  const ours = new Set([...recordedSessionNames(home), ...listed.found]);
+  const ours = new Set(listed.found);
   failures.push(...(await removeDeadSockets(ours, timeoutMs)));
   const relisted = await listHome(home, timeoutMs, listed.unanswered);
   failures.push(...relisted.failures);

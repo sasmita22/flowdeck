@@ -1,12 +1,10 @@
 import { mkdir, readdir, readFile } from "node:fs/promises";
-import { statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { vi } from "vitest";
 import { ClaudeBuildAgents } from "../../src/adapters/claude/claude-build-agents.js";
 import { ClaudeCli } from "../../src/adapters/claude/claude-cli.js";
-import { openClaudeSession } from "../../src/adapters/claude/claude-session.js";
 import { parseTranscriptTurns } from "../../src/adapters/claude/transcript-turns.js";
 import { TranscriptUsage } from "../../src/adapters/claude/transcript-usage.js";
 import { GitFolderState } from "../../src/adapters/git/git-state.js";
@@ -15,9 +13,7 @@ import { HookSocketServer } from "../../src/adapters/hook-socket/hook-socket-ser
 import { NodeFileSystem } from "../../src/adapters/node-fs/node-file-system.js";
 import { SqliteFlowStore } from "../../src/adapters/sqlite/flows.js";
 import { openDatabase } from "../../src/adapters/sqlite/open-database.js";
-import { SqliteStore } from "../../src/adapters/sqlite/sqlite-store.js";
 import { TmuxSessionHost } from "../../src/adapters/tmux/tmux-session-host.js";
-import { createAppWaiter, type AppWaiter } from "../../src/app/engine/app-waiter.js";
 import {
   createEngineHandler,
   type EngineHandler,
@@ -26,17 +22,20 @@ import {
 import type { EnginePush, EngineRequest } from "../../src/app/engine/protocol.js";
 import type { Flow } from "../../src/core/flow/schema.js";
 import type { VariableValues } from "../../src/core/flow/variables.js";
-import type { RunEnvironment } from "../../src/core/run/execute.js";
-import type { PendingBuildEnd, RunStatus } from "../../src/core/run/store.js";
+import type { PendingBuildEnd } from "../../src/core/run/build-progress.js";
+import { listBuildSummaries } from "../../src/core/run/workspace-reader.js";
+import { workspaceDir as workspaceDirOf } from "../../src/core/compiler/build.js";
+import type { BuildProgressStore } from "../../src/ports/build-progress-store.js";
 import { workspaceFolder } from "../../src/core/run/workspace.js";
-import type { HumanWaiter } from "../../src/core/run/wait.js";
 import type { BuildAgents, BuildAgentsOpenSpec } from "../../src/ports/build-agents.js";
-import type { RunNarrator } from "../../src/ports/run-narrator.js";
 import { FakeConnectorSource } from "../fakes/fake-connector-source.js";
 import { FakePullRequests } from "../fakes/fake-pull-requests.js";
 import { fakeEngineBuildOptions } from "./fake-build-deps.js";
 import { claudeConfigDir } from "./claude-config.js";
 import { killTmuxServer, removeClaudeSessions } from "./live-claude.js";
+import { createDiskBuildProgressStore } from "../../src/adapters/node-fs/disk-build-progress-store.js";
+import { createNodeRunLock } from "../../src/adapters/node-fs/node-run-lock.js";
+import { createPollingRunFollower } from "../../src/adapters/node-fs/polling-run-follower.js";
 
 export const draftsOnly = process.env.FLOWDECK_LIVE_DRAFTS === "1";
 
@@ -47,27 +46,14 @@ export const guardScriptPath = fileURLToPath(
   new URL("../../bin/flowdeck-build-guard.ts", import.meta.url),
 );
 
-type LiveRun = EngineHandlerOptions["run"];
-type OpenSession = RunEnvironment["openSession"];
-type StartEvents = RunEnvironment["startEvents"];
-
-export function liveEnvironment(fs: NodeFileSystem): Omit<LiveRun, "waiter"> {
+function liveRunEnvironment(): EngineHandlerOptions["run"] {
   return {
-    fs,
     now: Date.now,
     startEvents: async (socketPath) => {
       await mkdir(dirname(socketPath), { recursive: true });
       const server = new HookSocketServer({ socketPath });
       await server.start();
-      return { events: server, permissions: server, stop: () => server.stop() };
-    },
-    openSession: async (options) => {
-      const sessions = new TmuxSessionHost({ socketName: options.sessionName });
-      return openClaudeSession(options, {
-        sessions,
-        claude: new ClaudeCli({ sessions }),
-        sessionId: options.claudeSessionId,
-      });
+      return { events: server, stop: () => server.stop() };
     },
   };
 }
@@ -128,22 +114,27 @@ async function readWorkspace(dir: string): Promise<Map<string, string>> {
 }
 
 export type LiveStores = {
-  runs: SqliteStore;
   flows: SqliteFlowStore;
+  progress: BuildProgressStore;
   ends: Map<string, PendingBuildEnd>;
   close(): void;
 };
 
 export function openLiveStores(home: string): LiveStores {
   const db = openDatabase({ path: join(home, "flowdeck.db") });
-  const runs = new SqliteStore({ db });
+  const progress = createDiskBuildProgressStore(home);
   const ends = new Map<string, PendingBuildEnd>();
-  const end = runs.endPendingBuild.bind(runs);
-  runs.endPendingBuild = (pendingId, value) => {
+  const end = progress.endPendingBuild.bind(progress);
+  progress.endPendingBuild = (pendingId, value) => {
     ends.set(pendingId, value);
     end(pendingId, value);
   };
-  return { runs, flows: new SqliteFlowStore({ db }), ends, close: () => db.close() };
+  return {
+    flows: new SqliteFlowStore({ db }),
+    progress,
+    ends,
+    close: () => db.close(),
+  };
 }
 
 const transcriptReaderIn = (configDir: string | undefined) =>
@@ -156,17 +147,10 @@ export type LiveEngineOptions = {
   home: string;
   repo: string;
   stores?: LiveStores;
-  sessionName?: string;
   publish?: (push: EnginePush) => void;
-  waiter?: HumanWaiter;
-  waits?: AppWaiter;
   buildAgents?: BuildAgents;
   kit?: EngineHandlerOptions["kit"];
-  openSession?: (open: OpenSession) => OpenSession;
-  startEvents?: (start: StartEvents) => StartEvents;
-  sessionAlive?: (sessionName: string) => Promise<boolean>;
   buildTimeoutMs?: number;
-  narrator?: RunNarrator;
   configDir?: string;
 };
 
@@ -193,15 +177,9 @@ export type LiveBuild = EndedBuild & {
 export type LiveEngine = {
   handler: EngineHandler;
   stores: LiveStores;
-  waits: AppWaiter | undefined;
-  sessionIds: string[];
   ask<T>(type: EngineRequest["type"], payload?: unknown): Promise<T>;
   saveAndEndBuild(flow: Flow, request: BuildRequestOptions): Promise<EndedBuild>;
   saveAndBuild(flow: Flow, request: BuildRequestOptions): Promise<LiveBuild>;
-  runBuild(buildId: string, choices?: { auto?: boolean }): Promise<string>;
-  waitForRunEnd(runId: string, timeoutMs: number): Promise<RunStatus>;
-  stopRun(runId: string): Promise<void>;
-  detach(): Promise<void>;
   cleanup(): Promise<void>;
 };
 
@@ -213,32 +191,18 @@ export function liveEngine(options: LiveEngineOptions): LiveEngine {
   const stores = options.stores ?? openLiveStores(home);
   const fs = new NodeFileSystem();
   const publish = options.publish ?? (() => undefined);
-  const waits =
-    options.waiter === undefined
-      ? (options.waits ?? createAppWaiter({ push: publish }))
-      : undefined;
-  const sessionIds: string[] = [];
-  const sessionNames = new Set<string>();
-  const workFolders = new Set<string>();
   const opened: BuildAgentsOpenSpec[] = [];
   const closedFiles = new Map<string, Map<string, string>>();
   const fakeBuild = fakeEngineBuildOptions(fs);
   const agents = options.buildAgents ?? fakeBuild.buildAgents;
-  const base = liveEnvironment(fs);
-  const recordedOpen: OpenSession = async (open) => {
-    sessionNames.add(open.sessionName);
-    workFolders.add(open.cwd);
-    const session = await (options.openSession ?? ((inner: OpenSession) => inner))(
-      base.openSession,
-    )(open);
-    sessionIds.push(session.sessionId);
-    return session;
-  };
   const configDir = options.configDir ?? (process.env.CLAUDE_CONFIG_DIR || undefined);
   const transcriptOf = (id: string) => transcriptReaderIn(configDir).findTranscript(id);
   const handler = createEngineHandler({
     version: "live",
     openStores: () => stores,
+    buildProgress: stores.progress,
+    runLock: createNodeRunLock(),
+    runFollower: createPollingRunFollower(),
     home,
     publish,
     prepareHooks: () => ({
@@ -267,23 +231,13 @@ export function liveEngine(options: LiveEngineOptions): LiveEngine {
     runLogScript,
     workspaceRunScript: "flowdeck-workspace-run",
     connectors: new FakeConnectorSource(),
-    isFolder: (folder) => statSync(folder, { throwIfNoEntry: false })?.isDirectory() === true,
     fs,
     run: {
-      ...base,
-      startEvents: (options.startEvents ?? ((inner: StartEvents) => inner))(base.startEvents),
-      openSession: recordedOpen,
-      ...(options.waiter === undefined ? {} : { waiter: options.waiter }),
+      ...liveRunEnvironment(),
       ...(options.configDir === undefined
         ? {}
         : { usage: new TranscriptUsage({ findTranscript: transcriptOf }) }),
     },
-    ...(waits === undefined ? {} : { waits }),
-    ...(options.sessionAlive === undefined ? {} : { sessionAlive: options.sessionAlive }),
-    ...(options.narrator === undefined ? {} : { narrator: options.narrator }),
-    ...(options.sessionName === undefined
-      ? {}
-      : { newSessionName: () => options.sessionName ?? "" }),
     worktree: new GitWorktree(),
     gitState: new GitFolderState(),
     pullRequests: new FakePullRequests(),
@@ -342,48 +296,27 @@ export function liveEngine(options: LiveEngineOptions): LiveEngine {
 
   const saveAndBuild = async (flow: Flow, request: BuildRequestOptions): Promise<LiveBuild> => {
     const ended = await saveAndEndBuild(flow, request);
-    const record = stores.runs.findBuildByName(request.name);
-    if (record === undefined) {
+    const built = (await listBuildSummaries(new NodeFileSystem(), home)).find(
+      (build) => build.name === request.name,
+    );
+    if (built === undefined) {
       throw new Error(`build ${request.name} ended ${JSON.stringify(ended.outcome)}, not built`);
     }
-    const workFolder = workspaceFolder(record.dir);
-    workFolders.add(workFolder);
-    return { ...ended, buildId: record.id, hash: record.hash, dir: record.dir, workFolder };
-  };
-
-  const runBuild = async (buildId: string, choices: { auto?: boolean } = {}) => {
-    const started = await ask<{ kind: string; runId?: string; message?: string }>("run-build", {
-      buildId,
-      ...choices,
-    });
-    if (started.kind !== "started" || started.runId === undefined) {
-      throw new Error(`run of ${buildId} did not start: ${JSON.stringify(started)}`);
-    }
-    return started.runId;
-  };
-
-  const waitForRunEnd = async (runId: string, timeoutMs: number): Promise<RunStatus> => {
-    await vi.waitFor(
-      () => {
-        if (stores.runs.findRun(runId)?.status === "running") throw new Error("still running");
-      },
-      { timeout: timeoutMs, interval: 500 },
-    );
-    const status = stores.runs.findRun(runId)?.status;
-    if (status === undefined) throw new Error(`no run ${runId}`);
-    return status;
+    const dir = workspaceDirOf(home, built.id);
+    const { hash } = JSON.parse(await readFile(join(dir, "manifest.json"), "utf8")) as {
+      hash: string;
+    };
+    const workFolder = workspaceFolder(dir);
+    return { ...ended, buildId: built.id, hash, dir, workFolder };
   };
 
   const cleanup = async () => {
-    await handler.stop().catch(() => undefined);
     if (options.stores === undefined) stores.close();
-    for (const name of sessionNames) await killTmuxServer(name);
     for (const spec of opened) {
       await agents.close(spec.sessionName).catch(() => undefined);
       await killTmuxServer(spec.sessionName);
       await removeClaudeSessions(spec.workspaceDir, [spec.claudeSessionId]);
     }
-    for (const folder of workFolders) await removeClaudeSessions(folder, sessionIds);
     for (const [key, value] of Object.entries(savedTmux)) {
       if (value !== undefined) process.env[key] = value;
     }
@@ -392,17 +325,9 @@ export function liveEngine(options: LiveEngineOptions): LiveEngine {
   return {
     handler,
     stores,
-    waits,
-    sessionIds,
     ask,
     saveAndEndBuild,
     saveAndBuild,
-    runBuild,
-    waitForRunEnd,
-    stopRun: async (runId) => {
-      await ask("stop-run", { runId });
-    },
-    detach: () => handler.detach(),
     cleanup,
   };
 }

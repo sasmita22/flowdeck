@@ -4,95 +4,67 @@ import { createRunRelay, stopEngine } from "../../../src/app/main/run.js";
 
 const runState = (status: "running" | "done", runId = "run-1"): EnginePush => ({
   push: "run-state",
-  value: { runId, status, nodes: { p1: status === "done" ? "done" : "running" } },
+  value: {
+    runId,
+    status,
+    brief: "",
+    sessionId: null,
+    resumeCommand: null,
+    events: [],
+    steps: [{ node: "p1", state: status === "done" ? "done" : "next" }],
+  },
 });
 
-const snapshotOf = (push: EnginePush) => (push.push === "run-state" ? push.value : null);
+const stateOf = (push: EnginePush) => (push.push === "run-state" ? push.value : null);
 
 describe("createRunRelay", () => {
-  it("has no snapshot for a run before its first push", () => {
-    const relay = createRunRelay({ send: () => undefined });
-
-    expect(relay.latest("run-1")).toBeNull();
-  });
-
-  it("sends each pushed snapshot once and keeps the run's latest", () => {
+  it("sends each pushed run state once, in order", () => {
     const sent: unknown[] = [];
-    const relay = createRunRelay({ send: (snapshot) => sent.push(snapshot) });
-
-    relay.onPush(runState("running"));
-
-    expect(sent).toEqual([snapshotOf(runState("running"))]);
-    expect(relay.latest("run-1")).toEqual(snapshotOf(runState("running")));
-
-    relay.onPush(runState("done"));
-
-    expect(sent).toEqual([snapshotOf(runState("running")), snapshotOf(runState("done"))]);
-    expect(relay.latest("run-1")).toEqual(snapshotOf(runState("done")));
-  });
-
-  it("keeps each run's latest snapshot when two runs push in turn", () => {
-    const sent: unknown[] = [];
-    const relay = createRunRelay({ send: (snapshot) => sent.push(snapshot) });
+    const relay = createRunRelay({ send: (state) => sent.push(state) });
 
     relay.onPush(runState("running", "run-1"));
     relay.onPush(runState("running", "run-2"));
     relay.onPush(runState("done", "run-1"));
 
-    expect(relay.latest("run-1")).toEqual(snapshotOf(runState("done", "run-1")));
-    expect(relay.latest("run-2")).toEqual(snapshotOf(runState("running", "run-2")));
-    expect(relay.latest("run-3")).toBeNull();
-    expect(sent).toHaveLength(3);
+    expect(sent).toEqual([
+      stateOf(runState("running", "run-1")),
+      stateOf(runState("running", "run-2")),
+      stateOf(runState("done", "run-1")),
+    ]);
   });
 
-  it("ignores a session push, sending nothing and keeping the latest snapshot", () => {
+  it("ignores a session push, sending nothing", () => {
     const sent: unknown[] = [];
-    const relay = createRunRelay({ send: (snapshot) => sent.push(snapshot) });
+    const relay = createRunRelay({ send: (state) => sent.push(state) });
 
-    relay.onPush(runState("running"));
     relay.onPush({ push: "session", runId: "run-1", value: "fd-run-x" });
 
-    expect(sent).toEqual([snapshotOf(runState("running"))]);
-    expect(relay.latest("run-1")).toEqual(snapshotOf(runState("running")));
+    expect(sent).toEqual([]);
   });
 
-  it("hands each story push's run id on, without touching the run's snapshot", () => {
+  it("tells the window of each runs-changed push, without sending a run state", () => {
     const sent: unknown[] = [];
-    const stories: string[] = [];
+    let changes = 0;
     const relay = createRunRelay({
-      send: (snapshot) => sent.push(snapshot),
-      sendStory: (runId) => stories.push(runId),
+      send: (state) => sent.push(state),
+      sendRunsChanged: () => changes++,
     });
 
-    relay.onPush(runState("done"));
-    relay.onPush({ push: "story", runId: "run-1" });
-    relay.onPush({ push: "story", runId: "run-2" });
+    relay.onPush(runState("running"));
+    relay.onPush({ push: "runs-changed" });
+    relay.onPush({ push: "runs-changed" });
 
-    expect(stories).toEqual(["run-1", "run-2"]);
-    expect(sent).toEqual([snapshotOf(runState("done"))]);
-    expect(relay.latest("run-1")).toEqual(snapshotOf(runState("done")));
+    expect(changes).toBe(2);
+    expect(sent).toEqual([stateOf(runState("running"))]);
   });
 
-  it("drops a story push when nothing takes stories, still relaying snapshots", () => {
-    const sent: unknown[] = [];
-    const relay = createRunRelay({ send: (snapshot) => sent.push(snapshot) });
-
-    relay.onPush({ push: "story", runId: "run-1" });
-    relay.onPush(runState("done"));
-
-    expect(sent).toEqual([snapshotOf(runState("done"))]);
-  });
-
-  it("hands no story on for a run-state push", () => {
-    const stories: string[] = [];
-    const relay = createRunRelay({
-      send: () => undefined,
-      sendStory: (runId) => stories.push(runId),
-    });
+  it("tells nothing of a runs change for a run-state push", () => {
+    let changes = 0;
+    const relay = createRunRelay({ send: () => undefined, sendRunsChanged: () => changes++ });
 
     relay.onPush(runState("done"));
 
-    expect(stories).toEqual([]);
+    expect(changes).toBe(0);
   });
 });
 
