@@ -1,7 +1,7 @@
 import { useState, type CSSProperties } from "react";
 import { useStore } from "zustand";
 import type { StoreApi } from "zustand/vanilla";
-import type { SnapshotKey } from "../../../core/run/store.js";
+import type { SnapshotKey } from "../../../core/run/build-progress.js";
 import { selectPicture, type LibraryState } from "../library-store.js";
 import { pageTestIds } from "../test-ids.js";
 

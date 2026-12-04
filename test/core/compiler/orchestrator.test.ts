@@ -113,10 +113,12 @@ describe("orchestratorSkill", () => {
     expect(String(fields.description).startsWith(scopeLine(scope))).toBe(true);
   });
 
-  it("says in its description that a Flowdeck run's start command types it, not only a person without the app", () => {
+  it("says in its description that a session container's start command types it, not only a person", () => {
     const description = String(frontmatter(skill().content).description);
 
-    expect(description).toContain("by a Flowdeck run's start command");
+    expect(description).toContain(
+      "by the start command the workspace's CLAUDE.md lists for a session container",
+    );
     expect(description).not.toContain("without the Flowdeck app");
   });
 

@@ -1,5 +1,4 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import Database from "better-sqlite3";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +23,8 @@ import {
 import { seedBlueprint } from "../test/fixtures/seed-flow.js";
 import { createTmpRepo, type TmpRepo } from "../test/fixtures/tmp-repo.js";
 import { type LaunchedApp } from "../scripts/drive.js";
+import { readFileSync } from "node:fs";
+import { workspaceDir } from "../src/core/compiler/build.js";
 import { buildOnCanvas } from "./build-run.js";
 import { launchWithFakeClaude } from "./fake-claude.js";
 import { endSessionsOfHome } from "./own-sessions.js";
@@ -31,15 +32,6 @@ import { endSessionsOfHome } from "./own-sessions.js";
 let home: string;
 let launched: LaunchedApp | undefined;
 let repo: TmpRepo | undefined;
-
-const rows = <T>(sql: string, ...params: string[]): T[] => {
-  const db = new Database(join(home, "flowdeck.db"), { readonly: true });
-  try {
-    return db.prepare(sql).all(...params) as T[];
-  } finally {
-    db.close();
-  }
-};
 
 test.beforeEach(async () => {
   launched = undefined;
@@ -122,14 +114,11 @@ const connectPorts = async (window: Page, from: string, to: string) => {
 type ManifestNode = { id: string; type: string; piece?: string; file?: string };
 
 const builtAgents = (buildId: string): ManifestNode[] =>
-  rows<{ manifest_json: string }>(
-    "SELECT manifest_json FROM build_manifests WHERE build_id = ?",
-    buildId,
-  )
-    .flatMap(
-      (row) =>
-        (JSON.parse(row.manifest_json) as { containers: { nodes: ManifestNode[] }[] }).containers,
-    )
+  (
+    JSON.parse(readFileSync(join(workspaceDir(home, buildId), "manifest.json"), "utf8")) as {
+      containers: { nodes: ManifestNode[] }[];
+    }
+  ).containers
     .flatMap(({ nodes }) => nodes)
     .filter((node) => node.type === "agent");
 

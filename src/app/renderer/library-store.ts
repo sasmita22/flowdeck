@@ -7,25 +7,23 @@ import {
   buildFileContentSchema,
   buildPictureSchema,
   buildProjectSchema,
-  buildRecordSchema,
   buildTreeSchema,
-  loadedRunSchema,
   pendingBuildTreeSchema,
-  runSummarySchema,
+  workspaceBuildSummarySchema,
   type BuildEntry,
   type BuildFileContent,
   type BuildProject,
   type BuildTree,
-  type LoadedRun,
+  type WorkspaceBuildSummary,
+  type WorkspaceRunSummary,
 } from "../../core/run/listing.js";
-import type { SnapshotKey } from "../../core/run/store.js";
+import type { SnapshotKey } from "../../core/run/build-progress.js";
 import type { FlowdeckBridge } from "../preload/bridge.js";
 
 export type LibraryBridge = Pick<
   FlowdeckBridge,
   | "listFlows"
   | "listBuilds"
-  | "listRuns"
   | "renameFlow"
   | "pinFlow"
   | "deleteFlow"
@@ -36,12 +34,8 @@ export type LibraryBridge = Pick<
   | "buildEntries"
   | "pendingBuildTree"
   | "doctor"
-  | "loadRun"
   | "doctorWorktrees"
 >;
-
-type BuildRecord = z.infer<typeof buildRecordSchema>;
-type RunSummary = z.infer<typeof runSummarySchema>;
 
 type DeleteQuestion = Pick<FlowSummary, "flowId" | "name">;
 
@@ -60,8 +54,7 @@ type OpenProject = BuildProject & { buildId: string };
 
 export type LibraryState = {
   flows: FlowSummary[];
-  builds: BuildRecord[];
-  runs: RunSummary[];
+  builds: WorkspaceBuildSummary[];
   loaded: boolean;
   error: string | null;
   files: BuildFiles | null;
@@ -71,11 +64,9 @@ export type LibraryState = {
   pendingTrees: Record<string, string[] | null>;
   doctor: DoctorReport | null;
   worktrees: string[] | null;
-  viewedRun: LoadedRun | null;
   pictures: Record<string, string | null>;
   confirmingDelete: DeleteQuestion | null;
   refresh(): Promise<void>;
-  openRun(runId: string): Promise<void>;
   rename(flowId: string, name: string): Promise<boolean>;
   pin(flowId: string, pinned: boolean): Promise<void>;
   askDelete(flow: DeleteQuestion): void;
@@ -90,17 +81,12 @@ export type LibraryState = {
   listWorktrees(): Promise<void>;
 };
 
-export type BuildCard = {
-  id: string;
-  name: string;
-  blueprint: string;
-  version: number | null;
-  createdAt: number;
-  flowId: string | null;
-  run: Pick<RunSummary, "id" | "status"> | null;
+export type BuildCard = Pick<WorkspaceBuildSummary, "id" | "name" | "createdAt" | "containers"> & {
+  run: Pick<WorkspaceRunSummary, "id" | "ticket" | "status"> | null;
 };
 
-export type RunCard = RunSummary & { name: string; version: number | null };
+export const buildDeleteRefusal = (card: Pick<BuildCard, "run">): string | null =>
+  card.run?.status === "running" ? `Stop run ${card.run.ticket} first` : null;
 
 const pictureKey = (key: SnapshotKey) =>
   "buildId" in key ? `build:${key.buildId}` : `pending:${key.pendingId}`;
@@ -110,44 +96,24 @@ export const selectPicture = (
   key: SnapshotKey,
 ): string | null | undefined => state.pictures[pictureKey(key)];
 
-const latestRun = (runs: readonly RunSummary[], buildId: string) => {
-  const run = runs.find((listed) => listed.buildId === buildId);
-  return run === undefined ? null : { id: run.id, status: run.status };
+const runningRun = (runs: readonly WorkspaceRunSummary[], buildId: string) => {
+  const run = runs.find(
+    (listed) => listed.id.startsWith(`${buildId}/`) && listed.status === "running",
+  );
+  return run === undefined ? null : { id: run.id, ticket: run.ticket, status: run.status };
 };
 
-export const selectBuildCards = (state: Pick<LibraryState, "builds" | "runs">): BuildCard[] =>
-  state.builds.map((build) => ({
-    id: build.id,
-    name: build.name ?? build.blueprintName ?? build.id,
-    blueprint: build.blueprintName ?? "",
-    version: build.blueprintVersion,
-    createdAt: build.createdAt,
-    flowId: build.source?.flowId ?? null,
-    run: latestRun(state.runs, build.id),
+export const selectBuildCards = (state: {
+  builds: readonly WorkspaceBuildSummary[];
+  runs: readonly WorkspaceRunSummary[];
+}): BuildCard[] =>
+  state.builds.map(({ id, name, createdAt, containers }) => ({
+    id,
+    name,
+    createdAt,
+    containers,
+    run: runningRun(state.runs, id),
   }));
-
-export const selectRunCards = (state: Pick<LibraryState, "runs">): RunCard[] =>
-  state.runs.map((run) => ({
-    ...run,
-    name: run.buildName ?? run.blueprintName ?? run.buildId ?? run.id,
-    version: run.blueprintVersion,
-  }));
-
-type RunBuildOption = { buildId: string; label: string };
-
-export const selectRunBuildOptions = (runs: readonly RunSummary[]): RunBuildOption[] => {
-  const options = new Map<string, RunBuildOption>();
-  for (const run of runs) {
-    if (run.buildId === undefined || options.has(run.buildId)) continue;
-    options.set(run.buildId, { buildId: run.buildId, label: run.buildName ?? run.buildId });
-  }
-  return [...options.values()];
-};
-
-export const filterRunsByBuild = <T extends Pick<RunSummary, "buildId">>(
-  cards: readonly T[],
-  buildId: string | undefined,
-): T[] => (buildId === undefined ? [...cards] : cards.filter((card) => card.buildId === buildId));
 
 export const pinnedFirst = <T extends Pick<FlowSummary, "pinned">>(flows: readonly T[]): T[] => [
   ...flows.filter((flow) => flow.pinned),
@@ -164,7 +130,6 @@ export const createLibraryStore = ({ bridge }: { bridge: LibraryBridge }): Store
   createStore<LibraryState>()((set, get) => ({
     flows: [],
     builds: [],
-    runs: [],
     loaded: false,
     error: null,
     files: null,
@@ -174,29 +139,15 @@ export const createLibraryStore = ({ bridge }: { bridge: LibraryBridge }): Store
     pendingTrees: {},
     doctor: null,
     worktrees: null,
-    viewedRun: null,
     pictures: {},
     confirmingDelete: null,
 
-    openRun: async (runId) => {
-      try {
-        set({ viewedRun: loadedRunSchema.parse(await bridge.loadRun({ runId })), error: null });
-      } catch (error) {
-        set({ viewedRun: null, error: messageOf(error) });
-      }
-    },
-
     refresh: async () => {
       try {
-        const [flows, builds, runs] = await Promise.all([
-          bridge.listFlows(),
-          bridge.listBuilds(),
-          bridge.listRuns(),
-        ]);
+        const [flows, builds] = await Promise.all([bridge.listFlows(), bridge.listBuilds()]);
         set({
           flows: z.array(flowSummarySchema).parse(flows),
-          builds: z.array(buildRecordSchema).parse(builds),
-          runs: z.array(runSummarySchema).parse(runs),
+          builds: z.array(workspaceBuildSummarySchema).parse(builds),
           loaded: true,
           error: null,
         });

@@ -28,16 +28,12 @@ export function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-export type HookPaths = { nodePath: string; hookScriptPath: string };
+type HookPaths = { nodePath: string; hookScriptPath: string };
 
 const nodeVariable = "FLOWDECK_HOOK_NODE";
 const scriptVariable = "FLOWDECK_HOOK_SCRIPT";
 
 export const buildHookCommand = `[ -z "$${nodeVariable}" ] || [ -z "$${scriptVariable}" ] || "$${nodeVariable}" "$${scriptVariable}"`;
-
-export function hookEnvironment(paths: HookPaths): Record<string, string> {
-  return { [nodeVariable]: paths.nodePath, [scriptVariable]: paths.hookScriptPath };
-}
 
 export function hookCommand(paths: HookPaths): string {
   return `${shellQuote(paths.nodePath)} ${shellQuote(paths.hookScriptPath)}`;
@@ -50,8 +46,6 @@ const guard = (matcher: string, script: string): HookEntry[number] => ({
 
 export const runLogScriptPath = "plugin/hooks/flowdeck-run-log.cjs";
 
-export const appSessionRunLogFlag = "--app-session";
-
 const workspaceUp: Record<ManifestContainer["kind"], string> = {
   workspace: "../..",
   session: "../../..",
@@ -59,7 +53,7 @@ const workspaceUp: Record<ManifestContainer["kind"], string> = {
 
 export function runLogCommand(kind: ManifestContainer["kind"]): string {
   const script = runLogScriptPath.replace(/^plugin\//, "");
-  return `node "\${CLAUDE_PLUGIN_ROOT}/${script}" "\${CLAUDE_PLUGIN_ROOT}/${workspaceUp[kind]}" ${appSessionRunLogFlag}`;
+  return `node "\${CLAUDE_PLUGIN_ROOT}/${script}" "\${CLAUDE_PLUGIN_ROOT}/${workspaceUp[kind]}"`;
 }
 
 export function hookSettings(command: string, runLog?: string): HookSettings {

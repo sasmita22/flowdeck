@@ -10,7 +10,7 @@ import { seedBlueprint } from "../test/fixtures/seed-flow.js";
 import { createTmpRepo, type TmpRepo } from "../test/fixtures/tmp-repo.js";
 import { type LaunchedApp } from "../scripts/drive.js";
 import { launchWithFakeClaude } from "./fake-claude.js";
-import { buildOnCanvas, runFromDetail } from "./build-run.js";
+import { buildOnCanvas } from "./build-run.js";
 import { endSessionsOfHome } from "./own-sessions.js";
 
 let home: string;
@@ -72,7 +72,7 @@ test.afterEach(async () => {
   }
 });
 
-test("The build page and the run page show the blueprint as it was built, not as it is now", async () => {
+test("The build page shows the blueprint as it was built, not as it is now", async () => {
   const { flowId } = seedBlueprint(home, "Fixer", oneAgent(), repo.path);
   launched = await launchWithFakeClaude({ home, logPath: test.info().outputPath("app.log") });
   const { window } = launched;
@@ -91,10 +91,6 @@ test("The build page and the run page show the blueprint as it was built, not as
   await window.getByTestId(controlTestIds.back).click();
   await window.getByTestId("menu-builds").click();
   await window.getByTestId(pageTestIds.buildOpen(buildId)).click();
-  await expect(window.getByTestId(pageTestIds.buildDetailRun)).toBeVisible();
-  await expectPictureWithOldLabel(window, buildId);
-
-  await runFromDetail(window);
-  await expect(window.getByTestId(pageTestIds.runPageStatus)).toBeVisible();
+  await expect(window.getByTestId(pageTestIds.buildRuns)).toBeVisible();
   await expectPictureWithOldLabel(window, buildId);
 });

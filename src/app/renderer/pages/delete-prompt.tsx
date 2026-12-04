@@ -12,6 +12,7 @@ import {
   type RunState,
 } from "../run-store.js";
 import { pageTestIds } from "../test-ids.js";
+import { runNameOf } from "./run-page.js";
 
 const questionText = (question: ConfirmingDelete, name: string) =>
   question.kind === "run"
@@ -32,13 +33,17 @@ export function DeletePrompt({
   actions: Actions;
 }) {
   const question = useStore(run, (state) => state.confirmingDelete);
-  const name = useStore(library, (state) => {
-    if (question?.kind === "build")
-      return state.builds.find((build) => build.id === question.id)?.name ?? null;
+  const buildName = useStore(library, (state) =>
+    question?.kind === "build"
+      ? (state.builds.find((build) => build.id === question.id)?.name ?? null)
+      : null,
+  );
+  const runName = useStore(run, (state) => {
     if (question?.kind !== "run") return null;
     const found = state.runs.find((summary) => summary.id === question.id);
-    return found === undefined ? null : `#${found.number} ${found.buildName ?? ""}`.trim();
+    return found === undefined ? runNameOf(question.id) : `${found.ticket} ${found.buildName}`;
   });
+  const name = buildName ?? runName;
   const pendingName = useStore(buildProgress, (state) =>
     question?.kind === "pending" ? state.entries[question.id]?.name : undefined,
   );

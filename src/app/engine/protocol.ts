@@ -1,8 +1,7 @@
 import type { VariableValues } from "../../core/flow/variables.js";
 import type { ActivityEntry } from "../../core/run/activity.js";
 import type { BuildProgressEntry } from "../../core/run/build-progress.js";
-import type { RunSnapshot } from "../../core/run/snapshot.js";
-import type { PendingWait } from "../../core/run/wait.js";
+import type { WorkspaceRunDetail } from "../../core/run/listing.js";
 
 export type EngineRequest = {
   id: number;
@@ -18,7 +17,10 @@ export type EngineRequest = {
     | "expand-flow"
     | "list-runs"
     | "load-run"
-    | "step-full-text"
+    | "follow-run"
+    | "unfollow-run"
+    | "follow-runs"
+    | "unfollow-runs"
     | "build-step-full-text"
     | "doctor"
     | "build-version"
@@ -33,14 +35,7 @@ export type EngineRequest = {
     | "build-entries"
     | "pending-build-tree"
     | "build-picture"
-    | "run-build"
-    | "run-options"
     | "stop-run"
-    | "retry-node"
-    | "resume-run"
-    | "run-cost"
-    | "run-pipeline"
-    | "answer-wait"
     | "workspace-info"
     | "list-branches"
     | "checked-out-branches"
@@ -49,7 +44,6 @@ export type EngineRequest = {
     | "delete-pending-build"
     | "delete-preview"
     | "delete-pending-preview"
-    | "write-story"
     | "doctor-worktrees"
     | "default-branch"
     | "blueprint-session-start"
@@ -65,24 +59,16 @@ export type EngineRequest = {
 export type EngineResponse =
   { id: number; ok: true; value: unknown } | { id: number; ok: false; error: string };
 
+export type WorkspaceRunState = WorkspaceRunDetail & { runId: string };
+
 export type EnginePush =
-  | { push: "run-state"; value: RunSnapshot }
+  | { push: "run-state"; value: WorkspaceRunState }
+  | { push: "runs-changed" }
   | { push: "session"; runId: string; value: string | null }
-  | { push: "run-sessions"; runId: string; sessions: { container: string; tmuxName: string }[] }
-  | { push: "activity"; value: { runId: string; entry: ActivityEntry } }
   | { push: "build-activity"; pendingId: string; entry: ActivityEntry }
-  | { push: "wait"; runId: string; value: PendingWait | null }
-  | { push: "story"; runId: string }
   | ({ push: "build-progress" } & BuildProgressEntry);
 
 export type EngineMessage = EngineResponse | EnginePush;
-
-export type AssistantListedBuild = {
-  id: string;
-  name: string | null;
-  blueprint: string | null;
-  version: number | null;
-};
 
 export type AssistantReadBuild = {
   repo: string | null;

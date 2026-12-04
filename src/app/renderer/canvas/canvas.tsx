@@ -20,7 +20,6 @@ import { useStore } from "zustand";
 import type { StoreApi } from "zustand/vanilla";
 import { nodeTypes } from "../nodes/node-types.js";
 import { PanelToggle } from "../panel-toggle.js";
-import type { RunView } from "../run-store.js";
 import { emptyCanvasHint, selectInspectorOpen, type ShellState } from "../shell-store.js";
 import { controlTestIds, readoutTestIds } from "../test-ids.js";
 import { AlignedEdge } from "./aligned-edge.js";
@@ -121,19 +120,16 @@ function ZoomControls() {
 
 function PanelShowButtons({
   shell,
-  run,
   toolbar,
   readOnly,
 }: {
   shell: StoreApi<ShellState>;
-  run: StoreApi<RunView>;
   toolbar: ReactNode;
   readOnly: boolean;
 }) {
   const sidebarOpen = useStore(shell, (state) => state.sidebarOpen);
   const inspectorShown = useStore(shell, (state) => state.inspectorShown);
-  const snapshot = useStore(run, (state) => state.snapshot);
-  const inspectorOpen = selectInspectorOpen({ inspectorShown }, { snapshot });
+  const inspectorOpen = selectInspectorOpen({ inspectorShown });
   return (
     <>
       <div className="fd-canvas-top fd-canvas-top-left">
@@ -155,7 +151,7 @@ function PanelShowButtons({
             label="Show inspector"
             testId={controlTestIds.inspectorShow}
             shell={shell}
-            onClick={() => shell.getState().toggleInspector(run.getState())}
+            onClick={() => shell.getState().toggleInspector()}
           />
         </div>
       )}
@@ -301,13 +297,11 @@ const renameOnDoubleClick = (store: StoreApi<CanvasState>) => (event: MouseEvent
 function Board({
   store,
   shell,
-  run,
   readOnly,
   onSave,
 }: {
   store: StoreApi<CanvasState>;
   shell: StoreApi<ShellState>;
-  run: StoreApi<RunView>;
   readOnly: boolean;
   onSave: (() => void) | undefined;
 }) {
@@ -450,7 +444,6 @@ function Board({
       </CanvasStoreContext.Provider>
       <PanelShowButtons
         shell={shell}
-        run={run}
         toolbar={readOnly ? null : <Toolbar store={store} />}
         readOnly={readOnly}
       />
@@ -500,22 +493,20 @@ function Readout({ store }: { store: StoreApi<CanvasState> }) {
 export function Canvas({
   store,
   shell,
-  run,
   onSave,
   readOnly = false,
   below,
 }: {
   store: StoreApi<CanvasState>;
   shell: StoreApi<ShellState>;
-  run: StoreApi<RunView>;
   onSave?: () => void;
   readOnly?: boolean;
   below?: ReactNode;
 }) {
-  const board = <Board store={store} shell={shell} run={run} readOnly={readOnly} onSave={onSave} />;
+  const board = <Board store={store} shell={shell} readOnly={readOnly} onSave={onSave} />;
   return (
     <ReactFlowProvider>
-      {!readOnly && <Palette canvas={store} shell={shell} run={run} />}
+      {!readOnly && <Palette canvas={store} shell={shell} />}
       {below === undefined ? (
         board
       ) : (

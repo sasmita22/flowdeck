@@ -1,4 +1,3 @@
-import type Database from "better-sqlite3";
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -7,21 +6,17 @@ import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GitWorktree } from "../../../src/adapters/git/worktree.js";
 import { NodeFileSystem } from "../../../src/adapters/node-fs/node-file-system.js";
-import { openDatabase } from "../../../src/adapters/sqlite/open-database.js";
-import { SqliteStore } from "../../../src/adapters/sqlite/sqlite-store.js";
 import {
   claudeProjectFolder,
-  deleteBuild,
   deleteBuildResultSchema,
-  deletePreview,
-  storedBranch,
+  deleteWorkspace,
   teardownWorkspace,
+  worktreePreview,
 } from "../../../src/core/run/delete-build.js";
+import type { RunWorktree } from "../../../src/core/run/workspace.js";
 import type { PullRequestState } from "../../../src/ports/pull-requests.js";
-import type { BuildRecord, NewBuild, NewRun } from "../../../src/ports/store.js";
 import { FakeFileSystem } from "../../fakes/fake-file-system.js";
 import { FakePullRequests } from "../../fakes/fake-pull-requests.js";
-import { FakeStore } from "../../fakes/fake-store.js";
 import { FakeWorktree } from "../../fakes/fake-worktree.js";
 import { createTmpRepo, type TmpRepo } from "../../fixtures/tmp-repo.js";
 
@@ -62,39 +57,24 @@ async function exists(path: string): Promise<boolean> {
 const buildId = "0f3a9c2e-1111-2222-3333-444455556666";
 const branch = "flowdeck/fix-login-0f3a9c2e";
 
-const namedBuild = (home: string, repo: string, id = buildId): NewBuild => ({
-  id,
-  hash: "abc",
-  name: "fix-login",
-  repo,
-  base: "main",
-  branch,
-  branchCreated: true,
-  values: { ticket: "FD-1" },
-  dir: `${home}/workspaces/${id}`,
-  files: [],
-  nodes: [{ nodeId: "s1", type: "script", config: {} }],
-  manifest: "{}",
-});
+type BuildBranch = { repo: string; base: string; branch: string; branchCreated: boolean };
 
-const worktreeRow = (build: NewBuild, path: string) => ({
-  container: "main",
-  repo: build.repo ?? "",
-  base: build.base ?? "",
-  branch: build.branch ?? "",
-  branchCreated: build.branchCreated ?? true,
-  path,
-});
+const worktreeOf = (
+  path: string,
+  over: Partial<BuildBranch> = {},
+  repo = "/work/carousell-web",
+): RunWorktree => {
+  const made: BuildBranch = { repo, base: "main", branch, branchCreated: true, ...over };
+  return {
+    repo: made.repo,
+    base: made.base,
+    branch: made.branch,
+    create: made.branchCreated,
+    path,
+  };
+};
 
-const runOf = (build: { id: string; dir: string }): NewRun => ({
-  buildDir: build.dir,
-  inputs: {},
-  nodeIds: ["s1"],
-  session: { tmuxName: "fd-run", cwd: build.dir, claudeSessionId: "c1" },
-  buildId: build.id,
-});
-
-describe("deleteBuild", () => {
+describe("deleteWorkspace", () => {
   const home = "/fd-home";
   const workspace = `${home}/workspaces/${buildId}`;
   const worktreePath = `${workspace}/carousell-web`;
@@ -104,7 +84,6 @@ describe("deleteBuild", () => {
     claudeJson: "/claude-config/.claude.json",
   };
   const slug = "-fd-home-workspaces-0f3a9c2e-1111-2222-3333-444455556666";
-  const runningMessage = "This build has a run left going. Stop or resume it first.";
 
   const seededFiles = (runId: string): Record<string, string> => ({
     [`${workspace}/CLAUDE.md`]: "# fix-login",
@@ -128,49 +107,25 @@ describe("deleteBuild", () => {
     }),
   });
 
+  const runId = "r1";
+
   const setUp = (
-    over: Partial<NewBuild> = {},
+    over: Partial<BuildBranch> = {},
     prStates: Record<string, PullRequestState> = {},
-    runStatus: "running" | "done" = "done",
   ) => {
-    const store = new FakeStore();
-    const build = { ...namedBuild(home, "/work/carousell-web"), ...over };
-    store.recordBuild(build);
-    store.addBuildWorktree(build.id, worktreeRow(build, worktreePath));
-    const run = store.createRun(runOf(build));
-    if (runStatus === "done") store.finishRun(run.id, "done");
-    const fs = new FakeFileSystem(seededFiles(run.id));
+    const fs = new FakeFileSystem(seededFiles(runId));
     const worktree = new FakeWorktree();
     const pullRequests = new FakePullRequests(prStates);
-    const deps = { store, worktree, fs, home, pullRequests, claudeConfig, sessionFolder };
-    return { deps, store, fs, worktree, pullRequests, runId: run.id };
+    const deps = { worktree, fs, pullRequests, claudeConfig, sessionFolder };
+    const remove = () => deleteWorkspace(deps, workspace, [worktreeOf(worktreePath, over)]);
+    return { remove, fs, worktree, pullRequests };
   };
-
-  describe("while the build has a running run", () => {
-    it("refuses, stops nothing and removes nothing", async () => {
-      const { deps, store, fs, worktree, pullRequests, runId } = setUp({}, {}, "running");
-      const before = seededFiles(runId);
-
-      const result = await deleteBuild(deps, buildId);
-
-      expect(result).toEqual({ ok: false, message: runningMessage });
-      expect(store.findBuild(buildId)).toBeDefined();
-      expect(store.findRun(runId)?.status).toBe("running");
-      expect(worktree.removed).toEqual([]);
-      expect(worktree.deletedBranches).toEqual([]);
-      expect(worktree.deletedRemoteBranches).toEqual([]);
-      expect(pullRequests.calls).toEqual([]);
-      for (const [path, content] of Object.entries(before)) {
-        expect(await fs.readFile(path)).toBe(content);
-      }
-    });
-  });
 
   describe("removing its folders", () => {
     it("removes the workspace, the build-session folder and the workspace's Claude projects", async () => {
-      const { deps, fs, worktree } = setUp();
+      const { remove, fs, worktree } = setUp();
 
-      await deleteBuild(deps, buildId);
+      await remove();
 
       expect(worktree.removed.map((removed) => removed.path)).toEqual([worktreePath]);
       expect(await fs.exists(workspace)).toBe(false);
@@ -193,11 +148,11 @@ describe("deleteBuild", () => {
     ])(
       "drops only the .claude.json projects at or inside the workspace, replacing the file and keeping it %s",
       async (mode, arrange) => {
-        const { deps, fs } = setUp();
+        const { remove, fs } = setUp();
         await arrange(fs, await fs.readFile(claudeConfig.claudeJson));
         const callsBefore = fs.calls.length;
 
-        await deleteBuild(deps, buildId);
+        await remove();
 
         expect(JSON.parse(await fs.readFile(claudeConfig.claudeJson))).toEqual({
           numStartups: 3,
@@ -236,15 +191,15 @@ describe("deleteBuild", () => {
           fs.writeFile(claudeConfig.claudeJson, '{"projects":{"/work/carousell-web":{}}}'),
       ],
     ])("leaves .claude.json unwritten when it %s", async (_label, arrange) => {
-      const { deps, fs } = setUp();
+      const { remove, fs } = setUp();
       await arrange(fs);
       const before = (await fs.exists(claudeConfig.claudeJson))
         ? await fs.readFile(claudeConfig.claudeJson)
         : undefined;
 
-      const result = await deleteBuild(deps, buildId);
+      const result = await remove();
 
-      expect(result).toEqual({ ok: true });
+      expect(result).toEqual([]);
       expect(fs.calls).not.toContainEqual({
         method: "replaceFile",
         path: claudeConfig.claudeJson,
@@ -257,9 +212,9 @@ describe("deleteBuild", () => {
     });
 
     it("keeps the run's folder and other build sessions", async () => {
-      const { deps, fs, runId } = setUp();
+      const { remove, fs } = setUp();
 
-      await deleteBuild(deps, buildId);
+      await remove();
 
       expect(await fs.readFile(`${home}/runs/${runId}/output.log`)).toBe("ran");
       expect(await fs.readFile(`${home}/build-sessions/fd-build-other/notes.md`)).toBe("other");
@@ -268,11 +223,11 @@ describe("deleteBuild", () => {
 
   describe("for a branch it did not create", () => {
     it("never asks about a PR and leaves the branch locally and on the remote", async () => {
-      const { deps, worktree, pullRequests } = setUp({ branch: "feat-y", branchCreated: false });
+      const { remove, worktree, pullRequests } = setUp({ branch: "feat-y", branchCreated: false });
 
-      const result = await deleteBuild(deps, buildId);
+      const result = await remove();
 
-      expect(result).toEqual({ ok: true });
+      expect(result).toEqual([]);
       expect(pullRequests.calls).toEqual([]);
       expect(worktree.removed).toEqual([
         {
@@ -291,11 +246,11 @@ describe("deleteBuild", () => {
 
   describe("for a branch it created", () => {
     it("with no PR, deletes the branch locally and on the remote", async () => {
-      const { deps, worktree, pullRequests } = setUp({ base: "release" });
+      const { remove, worktree, pullRequests } = setUp({ base: "release" });
 
-      const result = await deleteBuild(deps, buildId);
+      const result = await remove();
 
-      expect(result).toEqual({ ok: true });
+      expect(result).toEqual([]);
       expect(pullRequests.calls).toEqual([{ repo: "/work/carousell-web", branch }]);
       expect(worktree.removed).toEqual([
         {
@@ -313,43 +268,36 @@ describe("deleteBuild", () => {
     });
 
     it("keeps the branch on a remote where it points at work this build didn't make, and says where", async () => {
-      const { deps, store, worktree } = setUp();
+      const { remove, worktree } = setUp();
       vi.spyOn(worktree, "deleteRemoteBranch").mockResolvedValue(["origin"]);
 
-      const result = await deleteBuild(deps, buildId);
+      const result = await remove();
 
-      expect(result).toEqual({
-        ok: true,
-        kept: [{ kind: "branch", branch, reason: "remote-moved", remotes: ["origin"] }],
-      });
-      expect(store.findBuild(buildId)).toBeUndefined();
+      expect(result).toEqual([
+        { kind: "branch", branch, reason: "remote-moved", remotes: ["origin"] },
+      ]);
     });
 
     it("finishes the delete and says the branch was kept when the remote delete fails", async () => {
-      const { deps, store, fs, worktree } = setUp();
+      const { remove, fs, worktree } = setUp();
       vi.spyOn(worktree, "deleteRemoteBranch").mockRejectedValue(new Error("network down"));
 
-      const result = await deleteBuild(deps, buildId);
+      const result = await remove();
 
-      expect(result).toEqual({
-        ok: true,
-        kept: [{ kind: "branch", branch, reason: "remote-delete-failed" }],
-      });
-      expect(store.findBuild(buildId)).toBeUndefined();
+      expect(result).toEqual([{ kind: "branch", branch, reason: "remote-delete-failed" }]);
       expect(await fs.exists(sessionFolder)).toBe(false);
       expect(await fs.exists(`${claudeConfig.projectsDir}/${slug}`)).toBe(false);
       expect(fs.calls).toContainEqual({ method: "replaceFile", path: claudeConfig.claudeJson });
     });
 
     it("leaves every remote alone when the branch has no local tip to match", async () => {
-      const { deps, store, worktree } = setUp();
+      const { remove, worktree } = setUp();
       vi.spyOn(worktree, "branchTip").mockResolvedValue(undefined);
 
-      const result = await deleteBuild(deps, buildId);
+      const result = await remove();
 
-      expect(result).toEqual({ ok: true });
+      expect(result).toEqual([]);
       expect(worktree.deletedRemoteBranches).toEqual([]);
-      expect(store.findBuild(buildId)).toBeUndefined();
     });
 
     it.each([
@@ -358,11 +306,11 @@ describe("deleteBuild", () => {
     ] as const)(
       "with PR state %s, keeps the branch locally and on the remote and says why",
       async (state, reason) => {
-        const { deps, worktree } = setUp({}, { [branch]: state });
+        const { remove, worktree } = setUp({}, { [branch]: state });
 
-        const result = await deleteBuild(deps, buildId);
+        const result = await remove();
 
-        expect(result).toEqual({ ok: true, kept: [{ kind: "branch", branch, reason }] });
+        expect(result).toEqual([{ kind: "branch", branch, reason }]);
         expect(worktree.removed).toEqual([
           {
             repo: "/work/carousell-web",
@@ -381,60 +329,21 @@ describe("deleteBuild", () => {
     it.each(["none", "open"] as const)(
       "with PR state %s, says the worktree was kept when its removal leaves it, and touches no remote",
       async (state) => {
-        const { deps, store, worktree } = setUp({}, { [branch]: state });
+        const { remove, worktree } = setUp({}, { [branch]: state });
         vi.spyOn(worktree, "remove").mockResolvedValue({ worktree: "kept", branch: "kept" });
 
-        const result = await deleteBuild(deps, buildId);
+        const result = await remove();
 
-        expect(result).toEqual({ ok: true, kept: [{ kind: "worktree", path: worktreePath }] });
+        expect(result).toEqual([{ kind: "worktree", path: worktreePath }]);
         expect(worktree.deletedRemoteBranches).toEqual([]);
-        expect(store.findBuild(buildId)).toBeUndefined();
       },
     );
   });
 
-  it("deletes the build from the store once, after the cleanup", async () => {
-    const { deps, store, fs, worktree } = setUp();
-    const removed = (path: string) =>
-      fs.calls.some(
-        (call) => call.path === path && (call.method === "removeTree" || call.method === "remove"),
-      );
-    const seen: unknown[] = [];
-    const deleteFromStore = vi.spyOn(store, "deleteBuild").mockImplementation(() => {
-      seen.push({
-        worktrees: worktree.removed.length,
-        remoteDeletes: worktree.deletedRemoteBranches.length,
-        workspace: removed(workspace),
-        sessionFolder: removed(sessionFolder),
-        claudeJsonWritten: fs.calls.some(
-          (call) => call.method === "replaceFile" && call.path === claudeConfig.claudeJson,
-        ),
-        claudeProject: removed(`${claudeConfig.projectsDir}/${slug}`),
-      });
-    });
-
-    await deleteBuild(deps, buildId);
-
-    expect(deleteFromStore).toHaveBeenCalledTimes(1);
-    expect(deleteFromStore).toHaveBeenCalledWith(buildId);
-    expect(seen).toEqual([
-      {
-        worktrees: 1,
-        remoteDeletes: 1,
-        workspace: true,
-        sessionFolder: true,
-        claudeJsonWritten: true,
-        claudeProject: true,
-      },
-    ]);
-  });
-
-  describe("on real git, SQLite and files", () => {
+  describe("on real git and files", () => {
     let repo: TmpRepo;
     let home: string;
     let elsewhere: string;
-    let db: Database.Database;
-    let store: SqliteStore;
     const fs = new NodeFileSystem();
     const worktree = new GitWorktree();
 
@@ -443,23 +352,18 @@ describe("deleteBuild", () => {
       home = await realpath(await mkdtemp(join(tmpdir(), "fd-delete-home-")));
       elsewhere = `${home}-elsewhere`;
       await mkdir(elsewhere);
-      db = openDatabase({ path: join(home, "flowdeck.db") });
-      store = new SqliteStore({ db });
       await fs.writePrivateFile(join(home, "claude", ".claude.json"), '{"projects":{}}\n');
     });
 
     afterEach(async () => {
-      db.close();
       await repo.cleanup();
       await rm(home, { recursive: true, force: true });
       await rm(elsewhere, { recursive: true, force: true });
     });
 
     const deps = () => ({
-      store,
       worktree,
       fs,
-      home,
       pullRequests: new FakePullRequests(),
       claudeConfig: {
         projectsDir: join(home, "claude", "projects"),
@@ -468,7 +372,7 @@ describe("deleteBuild", () => {
     });
 
     const makeBuild = async () => {
-      const build = namedBuild(home, repo.path);
+      const build = { dir: `${home}/workspaces/${buildId}` };
       const worktreePath = join(build.dir, basename(repo.path));
       await fs.writeFile(join(build.dir, "CLAUDE.md"), "# fix-login\n");
       await fs.writeFile(join(build.dir, "manifest.json"), "{}\n");
@@ -480,35 +384,20 @@ describe("deleteBuild", () => {
         path: worktreePath,
         create: true,
       });
-      store.recordBuild(build);
-      store.addBuildWorktree(build.id, worktreeRow(build, worktreePath));
-      const finished = store.createRun(runOf(build));
-      store.finishRun(finished.id, "done");
-      return { build, worktreePath, runId: finished.id };
+      const remove = () =>
+        deleteWorkspace(deps(), build.dir, [worktreeOf(worktreePath, {}, repo.path)]);
+      return { build, worktreePath, remove };
     };
 
-    const expectGone = (runId: string) => {
-      expect(store.findBuild(buildId)).toBeUndefined();
-      expect(store.listBuilds().map((known) => known.id)).not.toContain(buildId);
-      expect(store.listRuns()).toEqual([
-        expect.objectContaining({ id: runId, buildId, buildGone: true }),
-      ]);
-      expect(store.findBuildByName("fix-login")).toBeUndefined();
-    };
+    it("removes a clean build's workspace and its branch", async () => {
+      const { build, worktreePath, remove } = await makeBuild();
 
-    it("removes a clean build's workspace, branch and row, keeps its runs listed and frees its name", async () => {
-      const { build, worktreePath, runId } = await makeBuild();
+      const result = await remove();
 
-      const result = await deleteBuild(deps(), buildId);
-
-      expect(result).toEqual({ ok: true });
+      expect(result).toEqual([]);
       expect(await exists(build.dir)).toBe(false);
       expect(await worktreePaths(repo.path)).not.toContain(worktreePath);
       expect(await branches(repo.path)).not.toContain(branch);
-      expectGone(runId);
-      expect(() =>
-        store.recordBuild({ ...namedBuild(home, repo.path, "second-id"), name: "fix-login" }),
-      ).not.toThrow();
     });
 
     it.each([
@@ -529,42 +418,36 @@ describe("deleteBuild", () => {
     ])(
       "removes a worktree holding %s work with its branch, and keeps nothing",
       async (_label, work) => {
-        const { build, worktreePath, runId } = await makeBuild();
+        const { build, worktreePath, remove } = await makeBuild();
         await work(worktreePath);
 
-        const result = await deleteBuild(deps(), buildId);
+        const result = await remove();
 
-        expect(result).toEqual({ ok: true });
+        expect(result).toEqual([]);
         expect(await exists(worktreePath)).toBe(false);
         expect(await worktreePaths(repo.path)).not.toContain(worktreePath);
         expect(await branches(repo.path)).not.toContain(branch);
         expect(await exists(build.dir)).toBe(false);
-        expectGone(runId);
       },
     );
 
     it("deletes a branch holding commits whose worktree folder is gone, and keeps nothing", async () => {
-      const { build, worktreePath, runId } = await makeBuild();
+      const { build, worktreePath, remove } = await makeBuild();
       await writeFile(join(worktreePath, "notes.txt"), "work in progress\n");
       await git(worktreePath, "add", "notes.txt");
       await git(worktreePath, ...committer, "commit", "--quiet", "-m", "wip");
       await rm(worktreePath, { recursive: true, force: true });
 
-      const result = await deleteBuild(deps(), buildId);
+      const result = await remove();
 
-      expect(result).toEqual({ ok: true });
+      expect(result).toEqual([]);
       expect(await branches(repo.path)).not.toContain(branch);
       expect(await exists(build.dir)).toBe(false);
-      expectGone(runId);
     });
 
     const makeBuildOnExistingBranch = async () => {
       await git(repo.path, "branch", "feat-y");
-      const build: NewBuild = {
-        ...namedBuild(home, repo.path),
-        branch: "feat-y",
-        branchCreated: false,
-      };
+      const build = { dir: `${home}/workspaces/${buildId}` };
       const worktreePath = join(build.dir, basename(repo.path));
       await fs.writeFile(join(build.dir, "CLAUDE.md"), "# fix-login\n");
       await worktree.add({
@@ -574,126 +457,49 @@ describe("deleteBuild", () => {
         path: worktreePath,
         create: false,
       });
-      store.recordBuild(build);
-      store.addBuildWorktree(build.id, worktreeRow(build, worktreePath));
-      const finished = store.createRun(runOf(build));
-      store.finishRun(finished.id, "done");
-      return { build, worktreePath, runId: finished.id };
+      const remove = () =>
+        deleteWorkspace(deps(), build.dir, [
+          worktreeOf(worktreePath, { branch: "feat-y", branchCreated: false }, repo.path),
+        ]);
+      return { build, worktreePath, remove };
     };
 
     it("keeps a branch it did not create, though merged into the base with nothing unpushed, and says nothing kept", async () => {
-      const { build, worktreePath, runId } = await makeBuildOnExistingBranch();
+      const { build, worktreePath, remove } = await makeBuildOnExistingBranch();
 
-      const result = await deleteBuild(deps(), buildId);
+      const result = await remove();
 
-      expect(result).toEqual({ ok: true });
+      expect(result).toEqual([]);
       expect(await branches(repo.path)).toContain("feat-y");
       expect(await worktreePaths(repo.path)).not.toContain(worktreePath);
       expect(await exists(build.dir)).toBe(false);
-      expectGone(runId);
     });
 
     it("removes a dirty worktree on a branch it did not create, keeping the branch", async () => {
-      const { build, worktreePath, runId } = await makeBuildOnExistingBranch();
+      const { build, worktreePath, remove } = await makeBuildOnExistingBranch();
       await writeFile(join(worktreePath, "notes.txt"), "work in progress\n");
 
-      const result = await deleteBuild(deps(), buildId);
+      const result = await remove();
 
-      expect(result).toEqual({ ok: true });
+      expect(result).toEqual([]);
       expect(await worktreePaths(repo.path)).not.toContain(worktreePath);
       expect(await exists(build.dir)).toBe(false);
       expect(await branches(repo.path)).toContain("feat-y");
-      expectGone(runId);
     });
-
-    const recordOldBuild = (hash: string, dir: string) => {
-      db.prepare("INSERT INTO builds (id, hash, dir, created_at) VALUES (?, ?, ?, ?)").run(
-        hash,
-        hash,
-        dir,
-        1,
-      );
-    };
-
-    it("removes an old hash build's folder that sits under $FLOWDECK_HOME", async () => {
-      const dir = join(home, "builds", "oldhash1");
-      await mkdir(join(dir, "commands"), { recursive: true });
-      await writeFile(join(dir, "manifest.json"), "{}\n");
-      recordOldBuild("oldhash1", dir);
-
-      const result = await deleteBuild(deps(), "oldhash1");
-
-      expect(result).toEqual({ ok: true });
-      expect(await exists(dir)).toBe(false);
-      expect(store.findBuild("oldhash1")).toBeUndefined();
-      expect(store.listBuilds().map((known) => known.id)).not.toContain("oldhash1");
-    });
-
-    it("leaves an old hash build's folder outside $FLOWDECK_HOME, even one beside it, and returns it", async () => {
-      const dir = join(elsewhere, "oldhash2");
-      await mkdir(dir, { recursive: true });
-      await writeFile(join(dir, "manifest.json"), "{}\n");
-      recordOldBuild("oldhash2", dir);
-
-      const result = await deleteBuild(deps(), "oldhash2");
-
-      expect(result).toEqual({ ok: true, kept: [{ kind: "folder", path: dir }] });
-      expect(await readFile(join(dir, "manifest.json"), "utf8")).toBe("{}\n");
-      expect(store.findBuild("oldhash2")).toBeUndefined();
-    });
-
-    it.each([
-      [
-        "under $FLOWDECK_HOME, with its Claude projects",
-        () => join(home, "builds", "oldhash3"),
-        false,
-      ],
-      [
-        "outside $FLOWDECK_HOME, keeping its Claude projects",
-        () => join(elsewhere, "oldhash3"),
-        true,
-      ],
-    ])(
-      "removes an old hash build's build-session folder when its folder is %s",
-      async (_label, dirOf, claudeKept) => {
-        const dir = dirOf();
-        const sessionFolder = join(home, "build-sessions", "fd-build-old");
-        const project = join(deps().claudeConfig.projectsDir, claudeProjectFolder(dir));
-        const claudeJson = `${JSON.stringify({ projects: { [dir]: {} } }, null, 2)}\n`;
-        await fs.writeFile(join(dir, "manifest.json"), "{}\n");
-        await fs.writeFile(join(sessionFolder, "notes.md"), "plan\n");
-        await fs.writeFile(join(project, "s1.jsonl"), "{}\n");
-        await fs.replaceFile(deps().claudeConfig.claudeJson, claudeJson);
-        recordOldBuild("oldhash3", dir);
-
-        await deleteBuild({ ...deps(), sessionFolder }, "oldhash3");
-
-        expect(await exists(sessionFolder)).toBe(false);
-        expect(await exists(project)).toBe(claudeKept);
-        expect(await readFile(deps().claudeConfig.claudeJson, "utf8")).toBe(
-          claudeKept ? claudeJson : `${JSON.stringify({ projects: {} }, null, 2)}\n`,
-        );
-      },
-    );
   });
 });
 
 describe("teardownWorkspace", () => {
   let repo: TmpRepo;
   let home: string;
-  let db: Database.Database;
-  let store: SqliteStore;
   const fs = new NodeFileSystem();
 
   beforeEach(async () => {
     repo = await createTmpRepo({ commit: true });
     home = await realpath(await mkdtemp(join(tmpdir(), "fd-teardown-home-")));
-    db = openDatabase({ path: join(home, "flowdeck.db") });
-    store = new SqliteStore({ db });
   });
 
   afterEach(async () => {
-    db.close();
     await repo.cleanup();
     await rm(home, { recursive: true, force: true });
   });
@@ -717,7 +523,7 @@ describe("teardownWorkspace", () => {
     expect(worktree.deletedBranches).toEqual([]);
   });
 
-  it("removes the workspace, its worktree and its branch, with no build recorded", async () => {
+  it("removes the workspace, its worktree and its branch", async () => {
     const dir = await layDownWorkspace();
     const worktreePath = join(dir, basename(repo.path));
     const worktree = new GitWorktree();
@@ -729,7 +535,6 @@ describe("teardownWorkspace", () => {
       worktrees: [{ repo: repo.path, base: "main", branch, create: true, path: worktreePath }],
     });
 
-    expect(store.findBuild(buildId)).toBeUndefined();
     expect(await exists(dir)).toBe(false);
     expect(await worktreePaths(repo.path)).not.toContain(worktreePath);
     expect(await branches(repo.path)).not.toContain(branch);
@@ -863,39 +668,12 @@ describe("teardownWorkspace on a branch it did not create", () => {
   });
 });
 
-describe("deletePreview", () => {
+describe("worktreePreview", () => {
   const home = "/fd-home";
-  const build = (over: Partial<BuildRecord> = {}): BuildRecord => ({
-    id: buildId,
-    hash: "abc",
-    name: "fix-login",
-    repo: "/work/carousell-web",
-    base: "main",
-    branch,
-    branchCreated: true,
-    values: {},
-    deletedAt: null,
-    dir: `${home}/workspaces/${buildId}`,
-    createdAt: 1,
-    blueprintName: null,
-    blueprintVersion: null,
-    ...over,
-  });
   const worktreePath = `${home}/workspaces/${buildId}/carousell-web`;
   const presentWorktree = () =>
     new FakeFileSystem({ [`${worktreePath}/README.md`]: "# carousell-web" });
-  const storeWith = (row: { branch: string; branchCreated: boolean }) => {
-    const store = new FakeStore();
-    store.addBuildWorktree(buildId, {
-      container: "main",
-      repo: "/work/carousell-web",
-      base: "main",
-      path: worktreePath,
-      ...row,
-    });
-    return store;
-  };
-  const created = () => storeWith({ branch, branchCreated: true });
+  const created = () => [worktreeOf(worktreePath)];
   const preview = (dirtyWorktree: boolean, unpushedBranch: boolean, onBranch = branch) => ({
     dirtyWorktree,
     unpushedBranch,
@@ -905,51 +683,45 @@ describe("deletePreview", () => {
   it("reports a dirty present worktree", async () => {
     const worktree = new FakeWorktree({ dirty: [worktreePath] });
 
-    expect(
-      await deletePreview({ worktree, fs: presentWorktree(), store: created() }, build()),
-    ).toEqual(preview(true, false));
+    expect(await worktreePreview({ worktree, fs: presentWorktree() }, created())).toEqual(
+      preview(true, false),
+    );
   });
 
   it("reports a clean present worktree on a branch with nothing unpushed as losing nothing", async () => {
     const worktree = new FakeWorktree();
 
-    expect(
-      await deletePreview({ worktree, fs: presentWorktree(), store: created() }, build()),
-    ).toEqual(preview(false, false));
+    expect(await worktreePreview({ worktree, fs: presentWorktree() }, created())).toEqual(
+      preview(false, false),
+    );
   });
 
   it("reports unpushed commits on a branch Flowdeck made", async () => {
     const worktree = new FakeWorktree({ unpushed: [branch] });
 
-    expect(
-      await deletePreview({ worktree, fs: presentWorktree(), store: created() }, build()),
-    ).toEqual(preview(false, true));
+    expect(await worktreePreview({ worktree, fs: presentWorktree() }, created())).toEqual(
+      preview(false, true),
+    );
   });
 
   it("never reports unpushed commits on a branch Flowdeck did not make", async () => {
     const worktree = new FakeWorktree({ unpushed: ["feat-y"] });
 
     expect(
-      await deletePreview(
-        {
-          worktree,
-          fs: presentWorktree(),
-          store: storeWith({ branch: "feat-y", branchCreated: false }),
-        },
-        build({ branch: "feat-y", branchCreated: false }),
-      ),
+      await worktreePreview({ worktree, fs: presentWorktree() }, [
+        worktreeOf(worktreePath, { branch: "feat-y", branchCreated: false }),
+      ]),
     ).toEqual(preview(false, false, "feat-y"));
   });
 
   it("reports nothing for a build with no worktree", async () => {
     const worktree = new FakeWorktree({ dirty: [worktreePath], unpushed: [branch] });
 
-    expect(
-      await deletePreview(
-        { worktree, fs: new FakeFileSystem(), store: new FakeStore() },
-        build({ name: null, repo: null, base: null, branch: null, branchCreated: null }),
-      ),
-    ).toEqual({ dirtyWorktree: false, unpushedBranch: false, worktrees: [] });
+    expect(await worktreePreview({ worktree, fs: new FakeFileSystem() }, [])).toEqual({
+      dirtyWorktree: false,
+      unpushedBranch: false,
+      worktrees: [],
+    });
   });
 });
 
@@ -1003,58 +775,41 @@ describe("a build with a worktree per session container", () => {
     });
 
   const setUp = (worktree = new FakeWorktree()) => {
-    const store = new FakeStore();
-    store.recordBuild({
-      ...namedBuild(home, "/repos/android"),
-      repo: null,
-      base: null,
-      branch: null,
-      branchCreated: null,
-    } as unknown as NewBuild);
-    store.addBuildWorktree(buildId, android);
-    store.addBuildWorktree(buildId, ios);
     const fs = seeded();
-    const deps = {
-      store,
-      worktree,
-      fs,
-      home,
-      pullRequests: new FakePullRequests(),
-      claudeConfig,
-    };
-    return { deps, store, fs, worktree };
+    const deps = { worktree, fs, pullRequests: new FakePullRequests(), claudeConfig };
+    const remove = () => deleteWorkspace(deps, dir, [runWorktree(android), runWorktree(ios)]);
+    return { deps, remove, fs, worktree };
   };
 
-  it("deletes every worktree its rows name, though the build row names no repo, and the build's folder", async () => {
-    const { deps, store, fs, worktree } = setUp();
+  it("deletes every worktree it is given and the build's folder", async () => {
+    const { remove, fs, worktree } = setUp();
 
-    const result = await deleteBuild(deps, buildId);
+    const result = await remove();
 
     expect(worktree.removed.map((removed) => removed.path)).toEqual([android.path, ios.path]);
     expect(worktree.removed).toEqual([
       expect.objectContaining({ ...runWorktree(android), force: true }),
       expect.objectContaining({ ...runWorktree(ios), force: true }),
     ]);
-    expect(result).toEqual({ ok: true });
+    expect(result).toEqual([]);
     expect(await fs.exists(dir)).toBe(false);
-    expect(store.findBuild(buildId)).toBeUndefined();
   });
 
   it("reports every worktree it had to keep", async () => {
-    const { deps } = setUp();
+    const { deps, remove } = setUp();
     vi.spyOn(deps.worktree, "remove").mockResolvedValue({ worktree: "kept", branch: "kept" });
 
-    const result = await deleteBuild(deps, buildId);
+    const kept = await remove();
 
-    const reported = JSON.stringify(deleteBuildResultSchema.parse(result));
+    const reported = JSON.stringify(deleteBuildResultSchema.parse({ ok: true, kept }));
     expect(reported).toContain(android.path);
     expect(reported).toContain(ios.path);
   });
 
   it("still drops the .claude.json projects of every session folder under the build", async () => {
-    const { deps, fs } = setUp();
+    const { remove, fs } = setUp();
 
-    await deleteBuild(deps, buildId);
+    await remove();
 
     expect(JSON.parse(await fs.readFile(claudeConfig.claudeJson))).toEqual({
       projects: { "/repos/android": { trusted: true } },
@@ -1097,14 +852,14 @@ describe("a build with a worktree per session container", () => {
     },
   );
 
-  it("previews each worktree's dirty and unpushed state from its rows", async () => {
-    const { store, fs } = setUp();
+  it("previews each worktree's dirty and unpushed state", async () => {
+    const { fs } = setUp();
     const worktree = new FakeWorktree({ dirty: [android.path], unpushed: [ios.branch] });
 
-    const recorded = store.findBuild(buildId);
-    if (recorded === undefined) throw new Error("build not recorded");
-
-    const preview = await deletePreview({ worktree, fs, store }, recorded);
+    const preview = await worktreePreview({ worktree, fs }, [
+      runWorktree(android),
+      runWorktree(ios),
+    ]);
 
     expect(preview).toEqual({
       dirtyWorktree: true,
@@ -1113,35 +868,6 @@ describe("a build with a worktree per session container", () => {
         { path: android.path, branch: android.branch, dirtyWorktree: true, unpushedBranch: false },
         { path: ios.path, branch: ios.branch, dirtyWorktree: false, unpushedBranch: true },
       ],
-    });
-  });
-});
-
-describe("storedBranch", () => {
-  const record = (over: Partial<BuildRecord>): BuildRecord => ({
-    id: "0f3a9c2e5d",
-    hash: "h1",
-    name: "fix-login",
-    repo: "/work/shop",
-    base: "main",
-    branch: "feat-y",
-    branchCreated: false,
-    values: {},
-    deletedAt: null,
-    dir: "/fd-home/workspaces/0f3a9c2e5d",
-    createdAt: 1,
-    blueprintName: null,
-    blueprintVersion: null,
-    ...over,
-  });
-
-  it.each([
-    ["no branch", { branch: null, branchCreated: null }],
-    ["a branch but not who made it", { branchCreated: null }],
-  ])("gives a build recorded with %s the name Flowdeck derived and made", (_label, over) => {
-    expect(storedBranch(record(over), "fix-login")).toEqual({
-      branch: "flowdeck/fix-login-0f3a9c2e",
-      create: true,
     });
   });
 });

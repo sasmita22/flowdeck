@@ -340,3 +340,11 @@ describe("renderStateMd", () => {
     expect(renderStateMd({ ...state, sessionId: "abc-123" })).toContain("abc-123");
   });
 });
+
+describe("the run folder module", () => {
+  it("names no hand-off folder for app-driven sessions", async () => {
+    expect(await import("../../../src/core/run/run-folder.js")).not.toHaveProperty(
+      "appHandoffFolder",
+    );
+  });
+});

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const verdictKey = "done";
+const verdictKey = "done";
 
 export const produceRow = z
   .object({

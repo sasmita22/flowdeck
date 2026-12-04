@@ -1,4 +1,6 @@
 import { z } from "zod";
+import type { Flow } from "../flow/schema.js";
+import type { ActivityEntry } from "./activity.js";
 import { buildReportSchema, type BuildReport } from "../compiler/build-report.js";
 import { legacyBranchName } from "./branch-name.js";
 
@@ -59,6 +61,7 @@ export const buildEventSchema = z.discriminatedUnion("type", [
     type: z.literal("worktree"),
     status: z.enum(["done", "failed"]),
     path: z.string(),
+    repo: z.string().optional(),
     branch: z.string(),
     base: z.string(),
     branchCreated: z.boolean().optional(),
@@ -272,3 +275,50 @@ export const buildingCardOf = (entry: BuildProgressEntry): BuildingCard | undefi
     live: entry.outcome === undefined,
   };
 };
+
+export type StepTextField = "input" | "output" | "report";
+
+export type StepText = { field: StepTextField; text: string };
+
+export type NewBuildSnapshot = {
+  blueprintName: string;
+  version: number;
+  svg: string;
+  flow?: Flow;
+};
+
+export type BuildSnapshot = NewBuildSnapshot & { pendingId: string | null; buildId: string | null };
+
+export type SnapshotKey = { pendingId: string } | { buildId: string };
+
+export type NewPendingBuild = Pick<
+  PendingBuild,
+  "flowId" | "version" | "name" | "origin" | "startedAt"
+> & { snapshot?: NewBuildSnapshot };
+
+export type PendingBuildStart =
+  { kind: "started"; pendingId: string } | { kind: "busy"; reason: "name" };
+
+export type PendingBuildEnd = {
+  outcome: BuildOutcome;
+  endedAt: number;
+  buildId?: string;
+  report?: unknown;
+};
+
+export interface BuildProgressStore {
+  startPendingBuild(build: NewPendingBuild): PendingBuildStart;
+  appendBuildEvent(pendingId: string, event: BuildEvent): void;
+  buildEvents(pendingId: string): StoredBuildEvent[];
+  endPendingBuild(pendingId: string, end: PendingBuildEnd): void;
+  listPendingBuilds(): PendingBuild[];
+  listLatestEndedPendingBuildsByName(): PendingBuild[];
+  findPendingBuildByName(name: string): PendingBuild | undefined;
+  pendingBuild(id: string): PendingBuild | null;
+  deletePendingBuild(id: string): void;
+  appendBuildActivity(pendingId: string, entry: ActivityEntry): void;
+  buildActivity(pendingId: string): ActivityEntry[];
+  appendBuildStepText(pendingId: string, entryId: number, field: StepTextField, text: string): void;
+  buildStepTexts(pendingId: string, entryId: number): StepText[];
+  buildSnapshot(key: SnapshotKey): BuildSnapshot | null;
+}

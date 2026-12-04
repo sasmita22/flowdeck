@@ -1,85 +1,72 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   createEngineHandler,
   type EngineHandler,
   type EngineHandlerOptions,
 } from "../../../src/app/engine/engine-handler.js";
-import type { OpenedSession } from "../../../src/core/run/execute.js";
-import type { BuildRecord, NewBuild } from "../../../src/core/run/store.js";
+import { buildIdentityFile } from "../../../src/core/compiler/build-identity.js";
+import { flowDataPath } from "../../../src/core/compiler/flow-data.js";
 import { FakeConnectorSource } from "../../fakes/fake-connector-source.js";
 import { FakeEventSource } from "../../fakes/fake-event-source.js";
 import { FakeFileSystem } from "../../fakes/fake-file-system.js";
 import { FakeFlowStore } from "../../fakes/fake-flow-store.js";
 import { FakeGitState } from "../../fakes/fake-git-state.js";
 import { FakePullRequests } from "../../fakes/fake-pull-requests.js";
-import { FakeStore } from "../../fakes/fake-store.js";
-import { FakeWaiter } from "../../fakes/fake-waiter.js";
+import { FakeBuildProgressStore } from "../../fakes/fake-build-progress-store.js";
+import { FakeRunFollower } from "../../fakes/fake-run-follower.js";
+import { FakeRunLock } from "../../fakes/fake-run-lock.js";
 import { FakeWorktree } from "../../fakes/fake-worktree.js";
 import { fakeEngineBuildOptions } from "../../fixtures/fake-build-deps.js";
 
 const home = "/fd";
-const deletedAtTime = Date.UTC(2026, 0, 2);
+const runTime = Date.UTC(2026, 0, 2);
 
-const build = (id: string, name: string, version: number): NewBuild => ({
-  id,
-  hash: `hash-${id}`,
-  name,
-  repo: "/repos/app",
-  base: "main",
-  branch: `flowdeck/${name}-${id.slice(0, 8)}`,
-  branchCreated: true,
-  values: { ticket: "FD-1" },
-  dir: `${home}/workspaces/${id}`,
-  source: { flowId: "flow-1", version },
-  files: [],
-  nodes: [],
-  manifest: "{}",
-});
-
-const oldBuild: BuildRecord = {
-  id: "oldhash1",
-  hash: "oldhash1",
-  name: null,
-  repo: null,
-  base: null,
-  branch: null,
-  branchCreated: null,
-  values: null,
-  deletedAt: null,
-  dir: `${home}/builds/oldhash1`,
-  createdAt: 1,
-  blueprintName: null,
-  blueprintVersion: null,
+type DiskBuild = {
+  id: string;
+  name: string;
+  branch: string;
+  branchCreated: boolean;
+  worktree: string;
 };
 
-class StoreWithOldBuild extends FakeStore {
-  override listBuilds(): BuildRecord[] {
-    return [...super.listBuilds(), oldBuild];
-  }
+const diskBuild = (id: string, name: string): DiskBuild => ({
+  id,
+  name,
+  branch: `flowdeck/${name}-${id.slice(0, 8)}`,
+  branchCreated: true,
+  worktree: `${home}/workspaces/${id}/app`,
+});
 
-  override findBuild(id: string): BuildRecord | undefined {
-    return id === oldBuild.id ? oldBuild : super.findBuild(id);
-  }
-}
+const identityFiles = ({ id, name, branch, branchCreated, worktree }: DiskBuild) => ({
+  [`${home}/workspaces/${id}/${flowDataPath}`]: "{}",
+  [`${home}/workspaces/${id}/${buildIdentityFile}`]: JSON.stringify({
+    name,
+    createdAt: 1,
+    containers: [
+      { container: "main", repo: "/repos/app", base: "main", branch, branchCreated, worktree },
+    ],
+  }),
+});
 
-const lockedFiles = [
-  { path: "CLAUDE.md", sha256: "c" },
-  { path: "manifest.json", sha256: "m" },
-  { path: "plugin/agents/a.md", sha256: "a" },
-  { path: "plugin/templates/h.md", sha256: "h" },
-];
-const lockedPaths = lockedFiles.map(({ path }) => path).sort();
+const lockedPaths = [
+  "CLAUDE.md",
+  "manifest.json",
+  "plugin/agents/a.md",
+  "plugin/templates/h.md",
+].sort();
 
-const live = { ...build("live1234abcd", "keep", 2), files: lockedFiles };
-const gone = { ...build("gone1234abcd", "gone", 1), files: lockedFiles };
-const liveDir = live.dir;
-const liveWorktree = `${liveDir}/app`;
-const liveBranch = "flowdeck/keep-live1234";
+const live = diskBuild("live1234abcd", "keep");
+const liveDir = `${home}/workspaces/${live.id}`;
+const liveWorktree = live.worktree;
+const liveBranch = live.branch;
 
 const workspaceFiles = {
+  ...identityFiles(live),
   [`${liveDir}/CLAUDE.md`]: "# rules",
   [`${liveDir}/settings.json`]: "{}",
-  [`${liveDir}/manifest.json`]: "{}",
+  [`${liveDir}/manifest.json`]: JSON.stringify({
+    files: { "CLAUDE.md": "c", "plugin/agents/a.md": "a", "plugin/templates/h.md": "h" },
+  }),
   [`${liveDir}/plugin/.claude-plugin/plugin.json`]: "{}",
   [`${liveDir}/plugin/commands/p1.md`]: "do it",
   [`${liveWorktree}/.git`]: "gitdir: /repos/app/.git/worktrees/app",
@@ -88,37 +75,29 @@ const workspaceFiles = {
 
 const setup = ({
   files = workspaceFiles,
-  fs = new FakeFileSystem(files),
   worktree = new FakeWorktree({ dirty: [liveWorktree], unpushed: [liveBranch] }),
   builds = [],
-  prepare = () => undefined,
+  fs = new FakeFileSystem({
+    ...identityFiles(live),
+    ...Object.assign({}, ...builds.map(identityFiles)),
+    ...files,
+  }),
+  preparePending = () => undefined,
 }: {
   files?: Record<string, string>;
   fs?: FakeFileSystem;
   worktree?: FakeWorktree;
-  builds?: NewBuild[];
-  prepare?: (runs: FakeStore) => void;
+  builds?: DiskBuild[];
+  preparePending?: (progress: FakeBuildProgressStore) => void;
 } = {}) => {
-  const runs = new StoreWithOldBuild({ now: () => new Date(deletedAtTime) });
-  const record = (added: NewBuild) => {
-    runs.recordBuild(added);
-    runs.addBuildWorktree(added.id, {
-      container: "main",
-      repo: added.repo ?? "",
-      base: added.base ?? "",
-      branch: added.branch ?? "",
-      branchCreated: added.branchCreated ?? true,
-      path: `${added.dir}/app`,
-    });
-  };
-  record(live);
-  record(gone);
-  runs.deleteBuild(gone.id);
-  for (const added of builds) record(added);
-  prepare(runs);
+  const progress = new FakeBuildProgressStore();
+  preparePending(progress);
   const options: EngineHandlerOptions = {
     version: "1.2.3",
-    openStores: () => ({ runs, flows: new FakeFlowStore() }),
+    openStores: () => ({ flows: new FakeFlowStore() }),
+    buildProgress: progress,
+    runLock: new FakeRunLock(),
+    runFollower: new FakeRunFollower(),
     home,
     publish: () => undefined,
     prepareHooks: () => ({
@@ -129,17 +108,11 @@ const setup = ({
       webGuardScriptPath: `${home}/hooks/flowdeck-web-guard.cjs`,
     }),
     ...fakeEngineBuildOptions(fs),
-    isFolder: () => true,
     fs,
     connectors: new FakeConnectorSource(),
     run: {
-      fs,
-      now: () => deletedAtTime,
-      waiter: new FakeWaiter([]),
+      now: () => runTime,
       startEvents: async () => ({ events: new FakeEventSource(), stop: async () => undefined }),
-      openSession: async (): Promise<OpenedSession> => {
-        throw new Error("no run starts in these tests");
-      },
     } as EngineHandlerOptions["run"],
     worktree,
     gitState: new FakeGitState(),
@@ -169,62 +142,70 @@ const call = async (handler: EngineHandler, type: string, payload?: unknown) => 
 };
 
 describe("engine build tools", () => {
+  const onFeatY: DiskBuild = {
+    ...diskBuild("feat1234abcd", "feat"),
+    branch: "feat-y",
+    branchCreated: false,
+  };
+  const featSetup = () =>
+    setup({
+      files: {
+        ...workspaceFiles,
+        [`${onFeatY.worktree}/.git`]: "gitdir: /repos/app/.git/worktrees/app",
+      },
+      worktree: new FakeWorktree({ unpushed: ["feat-y"] }),
+      builds: [onFeatY],
+    });
+
   describe("assistant-list-builds", () => {
-    it("lists named and unnamed builds, and leaves a deleted build out", async () => {
-      const listed = (await call(setup(), "assistant-list-builds")) as unknown[];
+    it("lists every build on disk by id and name", async () => {
+      const listed = (await call(
+        setup({ builds: [onFeatY] }),
+        "assistant-list-builds",
+      )) as unknown[];
 
       expect(listed).toHaveLength(2);
       expect(listed).toEqual(
         expect.arrayContaining([
-          { id: live.id, name: "keep", blueprint: "flow-1", version: 2 },
-          { id: oldBuild.id, name: null, blueprint: null, version: null },
+          { id: live.id, name: "keep" },
+          { id: onFeatY.id, name: "feat" },
         ]),
       );
     });
 
-    it("never leaves out a build whose record carries a delete time", async () => {
-      const handler = setup({
-        prepare: (runs) => {
-          const records = runs.listBuilds();
-          vi.spyOn(runs, "listBuilds").mockReturnValue(
-            records.map((record) =>
-              record.id === live.id ? { ...record, deletedAt: deletedAtTime } : record,
-            ),
-          );
-        },
-      });
-
-      const listed = (await call(handler, "assistant-list-builds")) as { id: string }[];
-
-      expect(listed.map(({ id }) => id).sort()).toEqual([live.id, oldBuild.id].sort());
-    });
-
-    it("leaves the list-builds answer without deleted builds, in its own shape", async () => {
+    it("leaves the list-builds answer in its own shape", async () => {
       const listed = (await call(setup(), "list-builds")) as { id: string }[];
 
-      expect(listed.map(({ id }) => id).sort()).toEqual([live.id, oldBuild.id].sort());
-      expect(listed.find(({ id }) => id === live.id)).toMatchObject({ name: "keep" });
+      expect(listed.map(({ id }) => id)).toEqual([live.id]);
+      expect(listed.find(({ id }) => id === live.id)).toMatchObject({
+        name: "keep",
+        containers: [expect.objectContaining({ worktree: liveWorktree })],
+      });
     });
   });
 
   describe("assistant-read-build", () => {
-    it("reports the repo, base, values, workspace tree without the repo folder, and the worktree's state", async () => {
+    it("reports the repo, base, workspace tree without the repo folder, and the worktree's state", async () => {
       const read = (await call(setup(), "assistant-read-build", { id: live.id })) as {
         workspace: { tree: string[] };
       };
 
-      expect(read).toMatchObject({ repo: "/repos/app", base: "main", values: { ticket: "FD-1" } });
+      expect(read).toMatchObject({ repo: "/repos/app", base: "main" });
       expect(read).toMatchObject({
         workspace: { path: liveDir, exists: true },
         worktree: { path: liveWorktree, exists: true, dirty: true, unpushed: true },
       });
-      expect([...read.workspace.tree].sort()).toEqual([
-        "CLAUDE.md",
-        "manifest.json",
-        "plugin/.claude-plugin/plugin.json",
-        "plugin/commands/p1.md",
-        "settings.json",
-      ]);
+      expect([...read.workspace.tree].sort()).toEqual(
+        [
+          "CLAUDE.md",
+          buildIdentityFile,
+          flowDataPath,
+          "manifest.json",
+          "plugin/.claude-plugin/plugin.json",
+          "plugin/commands/p1.md",
+          "settings.json",
+        ].sort(),
+      );
     });
 
     it("lists the workspace without walking into the repo folder", async () => {
@@ -247,36 +228,21 @@ describe("engine build tools", () => {
       });
     });
 
-    it("reports a removed workspace as gone, with an empty tree and no git state", async () => {
+    it("reports a missing checkout as gone, with no git state", async () => {
       const read = await call(setup({ files: {} }), "assistant-read-build", { id: live.id });
 
       expect(read).toMatchObject({
         repo: "/repos/app",
-        workspace: { path: liveDir, exists: false, tree: [] },
+        workspace: { path: liveDir, exists: true },
         worktree: { path: liveWorktree, exists: false, dirty: null, unpushed: null },
       });
     });
 
     it("asks git about the branch the build stored, not one made from its name", async () => {
-      const onFeatY = {
-        ...build("feat1234abcd", "feat", 1),
-        branch: "feat-y",
-        branchCreated: false,
-      };
-      const featWorktree = `${onFeatY.dir}/app`;
-      const handler = setup({
-        files: {
-          ...workspaceFiles,
-          [`${featWorktree}/.git`]: "gitdir: /repos/app/.git/worktrees/app",
-        },
-        worktree: new FakeWorktree({ unpushed: ["feat-y"] }),
-        builds: [onFeatY],
-      });
-
-      const read = await call(handler, "assistant-read-build", { id: onFeatY.id });
+      const read = await call(featSetup(), "assistant-read-build", { id: onFeatY.id });
 
       expect(read).toMatchObject({
-        worktree: { path: featWorktree, exists: true, dirty: false, unpushed: true },
+        worktree: { path: onFeatY.worktree, exists: true, dirty: false, unpushed: true },
       });
     });
 
@@ -288,7 +254,7 @@ describe("engine build tools", () => {
   });
 
   describe("build-tree", () => {
-    it("answers a live build's locked paths from the database", async () => {
+    it("answers a build's locked paths from its manifest.json", async () => {
       const tree = (await call(setup(), "build-tree", { buildId: live.id })) as {
         paths: string[];
       };
@@ -297,18 +263,19 @@ describe("engine build tools", () => {
       expect([...tree.paths].sort()).toEqual(lockedPaths);
     });
 
-    it.each([
-      ["an unknown build", "nope"],
-      ["a deleted build", gone.id],
-    ])("refuses %s without touching the file system", async (_, buildId) => {
+    it("refuses an unknown build without listing a workspace", async () => {
       const fs = new FakeFileSystem(workspaceFiles);
       const handler = setup({ fs });
       const before = fs.calls.length;
 
-      const response = await send(handler, "build-tree", { buildId });
+      const response = await send(handler, "build-tree", { buildId: "nope" });
 
-      expect(response).toMatchObject({ ok: false, error: expect.stringContaining(buildId) });
-      expect(fs.calls.slice(before)).toEqual([]);
+      expect(response).toMatchObject({ ok: false, error: expect.stringContaining("nope") });
+      expect(
+        fs.calls
+          .slice(before)
+          .filter((call) => call.method === "list" || call.method === "entries"),
+      ).toEqual([]);
     });
   });
 
@@ -337,25 +304,10 @@ describe("engine build tools", () => {
     });
 
     it("reports an existing branch as not created, with unpushed as git reports it", async () => {
-      const onFeatY = {
-        ...build("feat1234abcd", "feat", 1),
-        branch: "feat-y",
-        branchCreated: false,
-      };
-      const featWorktree = `${onFeatY.dir}/app`;
-      const handler = setup({
-        files: {
-          ...workspaceFiles,
-          [`${featWorktree}/.git`]: "gitdir: /repos/app/.git/worktrees/app",
-        },
-        worktree: new FakeWorktree({ unpushed: ["feat-y"] }),
-        builds: [onFeatY],
-      });
-
-      const project = await call(handler, "build-project", { buildId: onFeatY.id });
+      const project = await call(featSetup(), "build-project", { buildId: onFeatY.id });
 
       expect(project).toMatchObject({
-        path: featWorktree,
+        path: onFeatY.worktree,
         branch: "feat-y",
         branchCreated: false,
         exists: true,
@@ -374,25 +326,16 @@ describe("engine build tools", () => {
       });
     });
 
-    it("answers null for an old build", async () => {
-      const response = await send(setup(), "build-project", { buildId: oldBuild.id });
-
-      expect(response).toMatchObject({ ok: true, value: null });
-    });
-
     it("gives a missing checkout no git state rather than clean and pushed", async () => {
       const project = await call(setup({ files: {} }), "build-project", { buildId: live.id });
 
       expect(project).toMatchObject({ exists: false, dirty: null, unpushed: null });
     });
 
-    it.each([
-      ["an unknown build", "nope"],
-      ["a deleted build", gone.id],
-    ])("refuses %s", async (_, buildId) => {
-      const response = await send(setup(), "build-project", { buildId });
+    it("refuses an unknown build", async () => {
+      const response = await send(setup(), "build-project", { buildId: "nope" });
 
-      expect(response).toMatchObject({ ok: false, error: expect.stringContaining(buildId) });
+      expect(response).toMatchObject({ ok: false, error: expect.stringContaining("nope") });
     });
   });
 
@@ -433,16 +376,18 @@ describe("engine build tools", () => {
       expect(fs.calls.filter((call) => call.method === "entries")).toEqual([]);
     });
 
-    it("lists the checkout's top level when the build folder has a doubled slash", async () => {
-      const doubled = {
-        ...build("dbl1234abcde", "dbl", 2),
-        dir: `${home}//workspaces/dbl1234abcde`,
+    it("lists the checkout's top level when the worktree path has a doubled slash", async () => {
+      const doubled: DiskBuild = {
+        ...diskBuild("dbl1234abcde", "dbl"),
+        worktree: `${home}//workspaces/dbl1234abcde/app`,
       };
       const fs = new FakeFileSystem({
+        ...identityFiles(live),
+        ...identityFiles(doubled),
         [`${home}/workspaces/dbl1234abcde/app/src/index.ts`]: "export {};",
       });
 
-      const entries = await call(setup({ fs, builds: [doubled] }), "build-entries", {
+      const entries = await call(setup({ fs }), "build-entries", {
         buildId: doubled.id,
         path: "app",
       });
@@ -450,14 +395,10 @@ describe("engine build tools", () => {
       expect(entries).toEqual([{ name: "src", kind: "folder" }]);
     });
 
-    it.each([
-      ["a deleted build", gone.id],
-      ["an old build", oldBuild.id],
-      ["an unknown build", "nope"],
-    ])("refuses %s without reading it", async (_, buildId) => {
+    it("refuses an unknown build without reading it", async () => {
       const fs = new FakeFileSystem(workspaceFiles);
 
-      const response = await send(setup({ fs }), "build-entries", { buildId, path: "app" });
+      const response = await send(setup({ fs }), "build-entries", { buildId: "nope", path: "app" });
 
       expect(response).toMatchObject({ ok: false });
       expect(fs.calls.filter((call) => call.method === "entries")).toEqual([]);
@@ -474,8 +415,8 @@ describe("engine build tools", () => {
       [`${pendingWorktree}/src/index.ts`]: "export {};",
     };
 
-    const startPending = (runs: FakeStore, laidDown: boolean) => {
-      const started = runs.startPendingBuild({
+    const startPending = (progress: FakeBuildProgressStore, laidDown: boolean) => {
+      const started = progress.startPendingBuild({
         flowId: "flow-1",
         version: 2,
         name: "pend",
@@ -484,7 +425,7 @@ describe("engine build tools", () => {
       });
       if (started.kind !== "started") throw new Error("pending build did not start");
       if (laidDown) {
-        runs.appendBuildEvent(started.pendingId, {
+        progress.appendBuildEvent(started.pendingId, {
           type: "worktree",
           status: "done",
           path: pendingWorktree,
@@ -499,8 +440,8 @@ describe("engine build tools", () => {
       let pendingId = "";
       const handler = setup({
         files,
-        prepare: (runs) => {
-          pendingId = startPending(runs, laidDown);
+        preparePending: (progress) => {
+          pendingId = startPending(progress, laidDown);
         },
       });
       return { handler, pendingId: () => pendingId };
@@ -526,8 +467,8 @@ describe("engine build tools", () => {
       let pendingId = "";
       const handler = setup({
         files: pendingFiles,
-        prepare: (runs) => {
-          const started = runs.startPendingBuild({
+        preparePending: (progress) => {
+          const started = progress.startPendingBuild({
             flowId: "flow-1",
             version: 2,
             name: "pend",
@@ -536,7 +477,7 @@ describe("engine build tools", () => {
           });
           if (started.kind !== "started") throw new Error("pending build did not start");
           pendingId = started.pendingId;
-          runs.appendBuildEvent(pendingId, {
+          progress.appendBuildEvent(pendingId, {
             type: "worktree",
             status: "done",
             path: `${home}//workspaces/pend1234abcd/app`,
@@ -560,9 +501,9 @@ describe("engine build tools", () => {
           [`${laterDir}/manifest.json`]: "{}",
           [`${laterDir}/app/src/index.ts`]: "export {};",
         },
-        prepare: (runs) => {
-          pendingId = startPending(runs, true);
-          runs.appendBuildEvent(pendingId, {
+        preparePending: (progress) => {
+          pendingId = startPending(progress, true);
+          progress.appendBuildEvent(pendingId, {
             type: "worktree",
             status: "done",
             path: `${laterDir}/app`,

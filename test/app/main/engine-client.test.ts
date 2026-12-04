@@ -160,7 +160,15 @@ describe("EngineClient", () => {
   describe("pushes", () => {
     const push = (runId: string): EnginePush => ({
       push: "run-state",
-      value: { runId, status: "running", nodes: { p1: "waiting" } },
+      value: {
+        runId,
+        status: "running",
+        brief: "",
+        sessionId: null,
+        resumeCommand: null,
+        events: [],
+        steps: [],
+      },
     });
 
     it("hands a push to every listener while no request is pending", () => {
@@ -220,11 +228,11 @@ describe("EngineClient", () => {
     });
   });
 
-  it("posts a run-build request and resolves with its matching reply", async () => {
-    const started = client.request("run-build");
+  it("posts a request and resolves with its matching reply", async () => {
+    const started = client.request("list-runs");
 
-    expect(port.posted).toEqual([{ id: expect.any(Number), type: "run-build" }]);
-    port.reply({ id: port.postedId(0), ok: true, value: { kind: "started", runId: "run-1" } });
-    await expect(started).resolves.toEqual({ kind: "started", runId: "run-1" });
+    expect(port.posted).toEqual([{ id: expect.any(Number), type: "list-runs" }]);
+    port.reply({ id: port.postedId(0), ok: true, value: [] });
+    await expect(started).resolves.toEqual([]);
   });
 });

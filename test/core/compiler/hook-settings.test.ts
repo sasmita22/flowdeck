@@ -9,12 +9,10 @@ import {
   claudeCommand,
   containerStartCommand,
   hookCommand,
-  hookEnvironment,
   hookSettings,
   PARENT_SESSION_VARS,
   permissionHookTimeoutSeconds,
   runChoicesVariable,
-  appSessionRunLogFlag,
   runLogCommand,
   sessionEnvNames,
   shellQuote,
@@ -214,18 +212,22 @@ describe("hookSettings", () => {
 });
 
 describe("runLogCommand", () => {
-  it("runs the workspace plugin's run-log script on the build folder two levels up, as an app session", () => {
+  it("runs the workspace plugin's run-log script on the build folder two levels up", () => {
     expect(runLogCommand("workspace")).toBe(
-      `node "\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs" "\${CLAUDE_PLUGIN_ROOT}/../.." ${appSessionRunLogFlag}`,
+      `node "\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs" "\${CLAUDE_PLUGIN_ROOT}/../.."`,
     );
   });
 
-  it("points a session plugin's run log at the build folder three levels up, as an app session", () => {
-    expect(
-      runLogCommand("session").endsWith(
-        `"\${CLAUDE_PLUGIN_ROOT}/../../.." ${appSessionRunLogFlag}`,
-      ),
-    ).toBe(true);
+  it("points a session plugin's run log at the build folder three levels up", () => {
+    expect(runLogCommand("session")).toBe(
+      `node "\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs" "\${CLAUDE_PLUGIN_ROOT}/../../.."`,
+    );
+  });
+
+  it("marks no session as the app's", async () => {
+    expect(await import("../../../src/core/compiler/hook-settings.js")).not.toHaveProperty(
+      "appSessionRunLogFlag",
+    );
   });
 });
 
@@ -243,7 +245,8 @@ describe("the build's hook command", () => {
       const output = execFileSync("/bin/sh", ["-c", `${buildHookCommand} --flag`], {
         env: {
           PATH: "",
-          ...hookEnvironment({ nodePath: process.execPath, hookScriptPath: script }),
+          FLOWDECK_HOOK_NODE: process.execPath,
+          FLOWDECK_HOOK_SCRIPT: script,
         },
         encoding: "utf8",
       });

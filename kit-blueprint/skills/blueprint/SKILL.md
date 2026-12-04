@@ -152,7 +152,7 @@ Only `read_blueprint` takes a `blueprint` (a flow id), to read any saved bluepri
 
 `add_node`'s `parent` names where the node goes: a Loop id puts it in that body, and a workspace or session container id puts it in that container. In a workflow, give every node outside a body the container it belongs to, or it raises `outside-container`; only the canvas Start and Stop and session library nodes go without one.
 
-The build tools only read. There is no tool to build, run or delete; tell the user where to do that in the app.
+The build tools only read. There is no tool to build, run or delete; tell the user to build or delete in the app, and to run a build from its workspace terminal with `/flowdeck:run <brief>`.
 
 ## Example
 

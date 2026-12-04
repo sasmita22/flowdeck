@@ -1,6 +1,5 @@
 import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { canonicalJson } from "../src/core/compiler/canonical-json.js";
-import { appSessionRunLogFlag } from "../src/core/compiler/hook-settings.js";
 import {
   activeRunPath,
   eventLine,
@@ -41,9 +40,9 @@ function log(ws: string): void {
 }
 
 try {
-  const [ws, ...flags] = process.argv.slice(2);
+  const [ws] = process.argv.slice(2);
   if (ws === undefined) throw new Error("no workspace folder given");
-  if (!flags.includes(appSessionRunLogFlag)) log(ws);
+  log(ws);
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error);
   process.stderr.write(`flowdeck-run-log: ${message.replace(/\s+/g, " ")}\n`);

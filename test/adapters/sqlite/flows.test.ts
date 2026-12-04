@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SqliteFlowStore } from "../../../src/adapters/sqlite/flows.js";
 import { openDatabase } from "../../../src/adapters/sqlite/open-database.js";
-import { SqliteStore } from "../../../src/adapters/sqlite/sqlite-store.js";
 import { flowsEqual } from "../../../src/core/flow/equal.js";
 import { parseFlow, type CanvasNote, type Flow } from "../../../src/core/flow/schema.js";
 import { registry } from "../../../src/core/nodes/registry.js";
@@ -869,36 +868,11 @@ describe("SqliteFlowStore", () => {
     });
   });
 
-  it("shares one migrated connection with SqliteStore", () => {
+  it("saves blueprints on a connection migrated through every migration", () => {
     const db = connect();
-    const runs = new SqliteStore({ db });
     const flows = new SqliteFlowStore({ db, newId: () => "flow-1" });
-
-    runs.recordBuild({
-      id: "b1",
-      hash: "abc",
-      name: "fix-login",
-      repo: "/repo",
-      base: "main",
-      branch: "flowdeck/fix-login",
-      branchCreated: true,
-      values: {},
-      dir: "/fd/workspaces/b1",
-      files: [],
-      nodes: [],
-      manifest: "{}",
-    });
-    const { id } = runs.createRun({
-      buildDir: "/fd/workspaces/b1",
-      inputs: {},
-      nodeIds: ["p1"],
-      session: { tmuxName: "fd-run", cwd: "/repo", claudeSessionId: "c1" },
-      buildId: "b1",
-    });
-    runs.append(id, "p1", { kind: "sent" });
     flows.save(roundTripFlow());
 
-    expect(runs.events(id).map((event) => event.kind)).toEqual(["sent"]);
     expect(flows.loadLatest()?.flow).toEqual(roundTripFlow());
     expect(db.prepare("SELECT name FROM migrations ORDER BY name").all()).toEqual([
       { name: "001_runs.sql" },
@@ -931,6 +905,7 @@ describe("SqliteFlowStore", () => {
       { name: "028_drop_removed_gate_nodes.sql" },
       { name: "029_drop_old_branch_and_agent_settings.sql" },
       { name: "030_drop_agent_role.sql" },
+      { name: "031_drop_build_and_run_tables.sql" },
     ]);
   });
 });

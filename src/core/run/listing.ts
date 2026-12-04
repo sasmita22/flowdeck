@@ -1,84 +1,6 @@
 import { z } from "zod";
-import { activityEntrySchema } from "./activity.js";
-import { stageSourcesSchema } from "./manifest.js";
-import { otherRepoSchema } from "./repo-state.js";
-import { runSnapshotSchema, snapshotStatusSchema } from "./snapshot.js";
-
-const sourceSchema = z.object({ flowId: z.string(), version: z.number().int() });
-
-export const runSummarySchema = z.object({
-  id: z.string(),
-  status: snapshotStatusSchema,
-  buildId: z.string().optional(),
-  createdAt: z.string(),
-  endedAt: z.string().nullable(),
-  totalCost: z.number().nullable(),
-  nodeCount: z.number().int(),
-  source: sourceSchema.optional(),
-  buildName: z.string().nullable(),
-  blueprintName: z.string().nullable(),
-  blueprintVersion: z.number().int().nullable(),
-  buildGone: z.boolean(),
-  number: z.number().int(),
-  doneCount: z.number().int(),
-  storyLine: z.string().optional(),
-});
-
-export type ListedRun = z.infer<typeof runSummarySchema>;
-
-const runHeaderSchema = z.object({
-  name: z.string().nullable(),
-  blueprintName: z.string().nullable(),
-  blueprintVersion: z.number().int().nullable(),
-  repo: z.string().nullable(),
-  branch: z.string().nullable().optional(),
-  values: z.record(z.string(), z.union([z.string(), z.boolean()])).nullable(),
-  otherRepos: z.array(otherRepoSchema).optional(),
-});
-
-const runStorySchema = z.object({
-  header: runHeaderSchema,
-  digest: z.string(),
-  written: z
-    .object({
-      text: z.string(),
-      at: z.string(),
-      runStatus: z.enum(["done", "failed", "stopped"]),
-      cost: z.number(),
-    })
-    .nullable(),
-});
-
-export const loadedRunSchema = z.object({
-  run: runSummarySchema,
-  name: z.string().nullable(),
-  stages: stageSourcesSchema,
-  snapshot: runSnapshotSchema,
-  activity: z.array(activityEntrySchema),
-  note: z.string().optional(),
-  story: runStorySchema.optional(),
-});
-
-export type LoadedRun = z.infer<typeof loadedRunSchema>;
-
-export const writeStoryResultSchema = z.discriminatedUnion("ok", [
-  z.object({ ok: z.literal(true) }),
-  z.object({ ok: z.literal(false), error: z.string() }),
-]);
-
-export type WriteStoryResult = z.infer<typeof writeStoryResultSchema>;
-
-export const buildRecordSchema = z.object({
-  id: z.string(),
-  name: z.string().nullable(),
-  branch: z.string().nullable().optional(),
-  branchCreated: z.boolean().nullable().optional(),
-  dir: z.string(),
-  createdAt: z.number(),
-  source: sourceSchema.optional(),
-  blueprintName: z.string().nullable(),
-  blueprintVersion: z.number().int().nullable(),
-});
+import { buildIdentitySchema } from "../compiler/build-identity.js";
+import { eventLineSchema, runStatuses } from "./run-folder.js";
 
 export const snapshotKeySchema = z.union([
   z.object({ pendingId: z.string() }),
@@ -140,3 +62,30 @@ export const buildVersionResultSchema = z.discriminatedUnion("kind", [
 ]);
 
 export type BuildVersionResult = z.infer<typeof buildVersionResultSchema>;
+
+export const workspaceBuildSummarySchema = buildIdentitySchema.extend({ id: z.string() });
+
+export type WorkspaceBuildSummary = z.infer<typeof workspaceBuildSummarySchema>;
+
+export const workspaceRunSummarySchema = z.object({
+  id: z.string(),
+  buildName: z.string(),
+  ticket: z.string(),
+  status: z.enum(runStatuses),
+  step: z.string().nullable(),
+});
+
+export type WorkspaceRunSummary = z.infer<typeof workspaceRunSummarySchema>;
+
+export const stepStates = ["failed", "done", "next", "waiting"] as const;
+
+export const workspaceRunDetailSchema = z.object({
+  status: z.enum(runStatuses),
+  brief: z.string(),
+  sessionId: z.string().nullable(),
+  resumeCommand: z.string().nullable(),
+  events: z.array(eventLineSchema),
+  steps: z.array(z.object({ node: z.string(), state: z.enum(stepStates) })),
+});
+
+export type WorkspaceRunDetail = z.infer<typeof workspaceRunDetailSchema>;

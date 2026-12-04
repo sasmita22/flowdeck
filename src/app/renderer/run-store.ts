@@ -16,29 +16,19 @@ import {
   recommendedBranch,
   type RequestBranch,
 } from "../../core/run/branch-name.js";
-import { costReportSchema, type CostReport } from "../../core/run/cost.js";
 import {
   deleteBuildResultSchema,
   deletePreviewSchema,
   type DeletePreview,
   type KeptAfterDelete,
 } from "../../core/run/delete-build.js";
-import { displayStatus, type DisplayStatus } from "../../core/run/display.js";
-import { buildVersionResultSchema, writeStoryResultSchema } from "../../core/run/listing.js";
 import {
-  pipelineItemSchema,
-  type ContainerStatus,
-  type PipelineGroup,
-  type PipelineItem,
-} from "../../core/run/pipeline.js";
-import { sessionFailureOf } from "../../core/run/session-watch.js";
-import { runChoicesSchema, type RunVariable } from "../../core/run/options.js";
-import {
-  runSnapshotSchema,
-  startRunResultSchema,
-  type RunSnapshot,
-  type SnapshotStatus,
-} from "../../core/run/snapshot.js";
+  buildVersionResultSchema,
+  workspaceRunDetailSchema,
+  workspaceRunSummarySchema,
+  type WorkspaceRunDetail,
+  type WorkspaceRunSummary,
+} from "../../core/run/listing.js";
 import type { FlowdeckBridge } from "../preload/bridge.js";
 import { selectDirty, type CanvasState } from "./canvas/store.js";
 import { labelFor } from "../../core/nodes/defaults.js";
@@ -48,36 +38,26 @@ import { buildTarget, sessionFolder, type BuildTarget } from "./workspace-store.
 type RunBridge = Pick<
   FlowdeckBridge,
   | "buildVersion"
-  | "runBuild"
-  | "getRunState"
+  | "listRuns"
+  | "loadRun"
+  | "followRun"
+  | "unfollowRun"
+  | "followRuns"
+  | "unfollowRuns"
+  | "onRunsChanged"
   | "onRunState"
-  | "runOptions"
   | "stopRun"
-  | "retryNode"
-  | "resumeRun"
-  | "runCost"
-  | "runPipeline"
-  | "onRunSessions"
   | "deleteBuild"
   | "deleteRun"
   | "deletePendingBuild"
   | "deletePreview"
   | "deletePendingPreview"
-  | "writeStory"
   | "defaultBranch"
   | "listBranches"
   | "checkedOutBranches"
   | "openFlow"
   | "expandFlow"
 >;
-
-export type RunChoice = { auto: boolean };
-
-type RunDialog = {
-  buildId: string;
-  variables: RunVariable[];
-  values: Record<string, boolean>;
-};
 
 type IgnoredNode = { id: string; label: string };
 
@@ -179,13 +159,7 @@ const usedLibraries = (flow: Flow, uses: readonly LibraryUse[]): LibraryLookup =
   };
 };
 
-type BuildCardRun = {
-  run: { id: string; status: SnapshotStatus } | null;
-};
-
 type KeptBuild = { buildId: string } & KeptAfterDelete;
-
-export type StageSelection = { nodeId: string; round?: number };
 
 type DeleteQuestion =
   | { kind: "build"; id: string }
@@ -210,106 +184,44 @@ export const selectDeleteWorktrees = (question: ConfirmingDelete): DeleteWorktre
         losesWork: dirtyWorktree || unpushedBranch,
       }));
 
-export type StartedSession = { container: string; tmuxName: string };
-
-const containerStatuses = [
-  "waiting",
-  "not-started",
-  "running",
-  "done",
-  "stopped",
-  "failed",
-] as const satisfies readonly ContainerStatus[];
-
-const pipelineGroupsSchema: z.ZodType<PipelineGroup[]> = z.array(
-  z.object({
-    name: z.string(),
-    status: z.enum(containerStatuses),
-    items: z.array(pipelineItemSchema),
-  }),
-);
-
-const startedSessionsSchema = z.object({
-  runId: z.string(),
-  sessions: z.array(z.object({ container: z.string(), tmuxName: z.string() })),
-});
-
 export type RunState = {
-  snapshots: Record<string, RunSnapshot>;
-  latestRunId: string | null;
+  runs: WorkspaceRunSummary[];
+  runDetails: Record<string, WorkspaceRunDetail>;
+  runningOrder: string[];
   starting: boolean;
   error: string | null;
   problems: Problem[] | null;
   buildDialog: BuildDialog | null;
-  dialog: RunDialog | null;
   kept: KeptBuild[] | null;
-  cost: { runId: string; report: CostReport } | null;
-  pipelines: Record<string, PipelineGroup[]>;
-  startedSessions: Record<string, StartedSession[]>;
-  selectedStage: Record<string, StageSelection>;
   menuOpen: string | null;
   confirmingDelete: ConfirmingDelete | null;
-  writingStory: Record<string, true>;
-  storyErrors: Record<string, string>;
   connect(): Promise<void>;
-  view(runId: string): Promise<void>;
+  watchRun(runId: string): () => void;
+  watchRuns(): () => void;
   openBuild(source?: BuildSource): Promise<void>;
   editBuild(patch: BuildDialogEdit): void;
   setValue(name: string, value: string | boolean): void;
   confirmBuild(): Promise<string | null>;
   cancelBuild(): void;
-  runBuild(buildId: string): Promise<null>;
-  start(choice: RunChoice): Promise<string | null>;
-  setRunValue(name: string, value: boolean): void;
-  cancelDialog(): void;
   dismissProblems(): void;
   deleteBuild(buildId: string): Promise<boolean>;
   stop(runId: string): Promise<void>;
-  retry(runId: string, nodeId: string): Promise<string | null>;
-  resume(runId: string): Promise<string | null>;
-  loadCost(runId: string): Promise<void>;
-  loadPipeline(runId: string): Promise<void>;
-  watchCost(runId: string): () => void;
-  selectStage(runId: string, stage: StageSelection): void;
   openMenu(key: string): void;
   closeMenu(): void;
   askDelete(question: DeleteQuestion): Promise<void>;
   cancelDelete(): void;
   deleteRun(runId: string): Promise<boolean>;
   deletePendingBuild(id: string): Promise<boolean>;
-  writeStory(runId: string): Promise<void>;
-  isWritingStory(runId: string): boolean;
-  storyErrorFor(runId: string): string | undefined;
 };
 
-export type RunView = {
-  snapshot: RunSnapshot | null;
-  pipeline?: readonly PipelineGroup[] | null;
-};
+export const selectRunningCount = (run: Pick<RunState, "runs">): number =>
+  run.runs.filter(({ status }) => status === "running").length;
 
-export const selectRunSnapshot = (
-  run: Pick<RunState, "snapshots">,
-  runId: string,
-): RunSnapshot | null => run.snapshots[runId] ?? null;
-
-export const selectLatestSnapshot = (
-  run: Pick<RunState, "snapshots" | "latestRunId">,
-): RunSnapshot | null =>
-  run.latestRunId === null ? null : selectRunSnapshot(run, run.latestRunId);
-
-export const selectRunningCount = (run: Pick<RunState, "snapshots">): number =>
-  Object.values(run.snapshots).filter(({ status }) => status === "running").length;
-
-const blockingStatuses: readonly SnapshotStatus[] = ["running", "interrupted"];
-
-export const selectRunDisabled = (
-  run: Pick<RunState, "starting" | "snapshots">,
-  card: BuildCardRun,
-): boolean => {
-  if (run.starting) return true;
-  if (card.run === null) return false;
-  const status = run.snapshots[card.run.id]?.status ?? card.run.status;
-  return blockingStatuses.includes(status);
+export const selectLiveRun = (
+  run: Pick<RunState, "runs" | "runningOrder">,
+): WorkspaceRunSummary | null => {
+  const latest = run.runningOrder.at(-1);
+  return run.runs.find(({ id, status }) => id === latest && status === "running") ?? null;
 };
 
 export const selectExistingBranches = (run: Pick<RunState, "buildDialog">): ExistingBranch[] => {
@@ -364,74 +276,6 @@ export const selectCanBuild = (run: Pick<RunState, "buildDialog">): boolean => {
   );
 };
 
-const holdsNode = (items: readonly PipelineItem[], nodeId: string): boolean =>
-  items.some((item) =>
-    "lanes" in item
-      ? item.lanes.some((lane) => holdsNode(lane, nodeId))
-      : item.nodeId === nodeId ||
-        (item.rounds ?? []).some((round) => holdsNode(round.items, nodeId)),
-  );
-
-const sessionStarted = (pipeline: RunView["pipeline"], nodeId: string): boolean =>
-  pipeline?.find((group) => holdsNode(group.items, nodeId))?.status !== "not-started";
-
-export const selectNodeDisplay = (run: RunView, nodeId: string): DisplayStatus | null => {
-  const { snapshot } = run;
-  const state = snapshot?.nodes[nodeId];
-  if (snapshot === null || state === undefined) return null;
-  return displayStatus(state, snapshot.status, { started: sessionStarted(run.pipeline, nodeId) });
-};
-
-export const selectSessionFailure = (
-  run: Pick<RunState, "pipelines">,
-  runId: string,
-): string | null => {
-  const failure = sessionFailureOf(run.pipelines[runId] ?? []);
-  return failure === undefined ? null : `Failed in ${failure.container}: ${failure.node}`;
-};
-
-const noSessions: StartedSession[] = [];
-
-export const selectStartedSessions = (
-  run: Pick<RunState, "startedSessions">,
-  runId: string,
-): StartedSession[] => run.startedSessions[runId] ?? noSessions;
-
-const summaryLabel = (
-  status: RunSnapshot["status"],
-  shown: readonly DisplayStatus[],
-  waiting: boolean,
-) => {
-  if (status === "running" && (waiting || shown.includes("needs you"))) return "Needs you";
-  if (shown.includes("failed")) return "Failed";
-  if (status === "stopped") return "Stopped";
-  return status === "running" ? "Running" : "Done";
-};
-
-export const selectRunSummary = (run: RunView, waiting = false): string => {
-  const { snapshot } = run;
-  if (snapshot === null) return "Idle";
-  const shown = Object.entries(snapshot.nodes)
-    .filter(([nodeId]) => sessionStarted(run.pipeline, nodeId))
-    .map(([, state]) => displayStatus(state, snapshot.status));
-  const done = shown.filter((status) => status === "done").length;
-  return `${summaryLabel(snapshot.status, shown, waiting)} · ${done} of ${shown.length} nodes done`;
-};
-
-export const selectSessionStatus = (run: RunView, waiting = false): string => {
-  const { snapshot } = run;
-  if (snapshot === null) return "idle";
-  const needsYou = Object.values(snapshot.nodes).some((state) => state === "needs-you");
-  return snapshot.status === "running" && (waiting || needsYou) ? "needs you" : snapshot.status;
-};
-
-export const selectLiveBadge = (snapshot: RunSnapshot | null): string | null => {
-  if (snapshot?.status !== "running") return null;
-  const shown = Object.values(snapshot.nodes).map((state) => displayStatus(state, snapshot.status));
-  if (shown.includes("needs you")) return "needs you";
-  return `running · ${shown.filter((status) => status === "done").length} of ${shown.length}`;
-};
-
 export const needsSessionSetup = (problems: readonly Problem[] | null): boolean =>
   problems?.some(
     ({ container, node, field }) =>
@@ -471,31 +315,73 @@ const defaults = (variables: readonly FoundVariable[]): Record<string, string | 
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-const without = <T>(record: Record<string, T>, key: string): Record<string, T> =>
-  Object.fromEntries(Object.entries(record).filter(([kept]) => kept !== key));
+const buildIdOf = (runId: string): string => runId.slice(0, runId.indexOf("/"));
 
-type Every = (ms: number, fn: () => void) => () => void;
+type RunBuildOption = { buildId: string; label: string };
 
-const everyInterval: Every = (ms, fn) => {
-  const timer = setInterval(fn, ms);
-  return () => clearInterval(timer);
+export const runBuildOptions = (runs: readonly WorkspaceRunSummary[]): RunBuildOption[] => {
+  const options = new Map<string, RunBuildOption>();
+  for (const run of runs) {
+    const buildId = buildIdOf(run.id);
+    if (!options.has(buildId)) options.set(buildId, { buildId, label: run.buildName });
+  }
+  return [...options.values()];
 };
 
-const LIVE_COST_MS = 2000;
+export const runsOfBuild = (
+  runs: readonly WorkspaceRunSummary[],
+  buildId: string | undefined,
+): WorkspaceRunSummary[] =>
+  buildId === undefined ? [...runs] : runs.filter((run) => buildIdOf(run.id) === buildId);
+
+const workspaceRunStateSchema = workspaceRunDetailSchema.extend({ runId: z.string() });
 
 export const createRunStore = ({
   bridge,
   save,
   canvas,
-  every = everyInterval,
 }: {
   bridge: RunBridge;
   save: StoreApi<SaveState>;
   canvas: StoreApi<CanvasState>;
-  every?: Every;
 }): StoreApi<RunState> =>
   createStore<RunState>()((set, get) => {
-    const costWatches = new Map<string, { watchers: number; cancel: () => void }>();
+    let refusedDelete: { runId: string; message: string } | undefined;
+
+    const clearRefusedDelete = () => {
+      if (refusedDelete !== undefined && get().error === refusedDelete.message) {
+        set({ error: null });
+      }
+      refusedDelete = undefined;
+    };
+
+    const clearRefusedDeleteOnceStopped = (runId: string, running: boolean) => {
+      if (refusedDelete?.runId === runId && !running) clearRefusedDelete();
+    };
+
+    const setDetail = (runId: string, detail: WorkspaceRunDetail) => {
+      set({ runDetails: { ...get().runDetails, [runId]: detail } });
+      clearRefusedDeleteOnceStopped(runId, detail.status === "running");
+    };
+
+    const loadRuns = async () => {
+      try {
+        const runs = z.array(workspaceRunSummarySchema).parse(await bridge.listRuns());
+        const running = runs.filter(({ status }) => status === "running").map(({ id }) => id);
+        const still = get().runningOrder.filter((id) => running.includes(id));
+        const started = running.filter((id) => !still.includes(id));
+        set({ runs, runningOrder: [...still, ...started] });
+        if (refusedDelete !== undefined) {
+          clearRefusedDeleteOnceStopped(refusedDelete.runId, running.includes(refusedDelete.runId));
+        }
+      } catch (thrown) {
+        set({ error: messageOf(thrown) });
+      }
+    };
+
+    const failed = (thrown: unknown) => set({ error: messageOf(thrown) });
+
+    let runsWatchers = 0;
 
     const saveFirst = (): Promise<boolean> => {
       const saver = save.getState();
@@ -586,93 +472,54 @@ export const createRunStore = ({
       if (buildDialog !== null) set({ buildDialog: { ...edit(buildDialog), error: null } });
     };
 
-    type Step<T> =
-      { ok: true; value: T } | { ok: false; error: string; problems?: Problem[] | undefined };
-
-    const started = (value: unknown): Step<string> => {
-      const result = startRunResultSchema.safeParse(value);
-      if (!result.success) return { ok: false, error: "unexpected start-run result" };
-      return result.data.kind === "error"
-        ? { ok: false, error: result.data.message }
-        : { ok: true, value: result.data.runId };
-    };
-
-    const launch = async (buildId: string): Promise<Step<null>> => {
-      const choices = runChoicesSchema.safeParse(await bridge.runOptions({ buildId }));
-      if (!choices.success) return { ok: false, error: "unexpected run options" };
-      if (choices.data.kind === "error") return { ok: false, error: choices.data.message };
-      const { variables } = choices.data;
-      set({
-        dialog: {
-          buildId,
-          variables,
-          values: Object.fromEntries(variables.map(({ name, value }) => [name, value])),
-        },
-      });
-      return { ok: true, value: null };
-    };
-
-    const busy = async <T>(work: () => Promise<Step<T>>): Promise<T | null> => {
-      if (get().starting) return null;
-      set({ starting: true });
-      let step: Step<T>;
-      try {
-        step = await work();
-      } catch (thrown) {
-        step = { ok: false, error: messageOf(thrown) };
-      }
-      const problems = step.ok ? undefined : step.problems;
-      set({
-        starting: false,
-        error: step.ok || problems !== undefined ? null : step.error,
-        problems: problems ?? null,
-      });
-      return step.ok ? step.value : null;
-    };
-
-    const answered = (work: () => Promise<unknown>) => busy(async () => started(await work()));
-
     return {
-      snapshots: {},
-      latestRunId: null,
+      runs: [],
+      runDetails: {},
+      runningOrder: [],
       starting: false,
       error: null,
       problems: null,
       buildDialog: null,
-      dialog: null,
       kept: null,
-      cost: null,
-      pipelines: {},
-      startedSessions: {},
-      selectedStage: {},
       menuOpen: null,
       confirmingDelete: null,
-      writingStory: {},
-      storyErrors: {},
 
       connect: async () => {
         bridge.onRunState((value) => {
-          const parsed = runSnapshotSchema.safeParse(value);
-          if (!parsed.success) return;
-          const snapshot = parsed.data;
-          set({
-            snapshots: { ...get().snapshots, [snapshot.runId]: snapshot },
-            latestRunId: snapshot.runId,
-          });
+          const workspaceRun = workspaceRunStateSchema.safeParse(value);
+          if (!workspaceRun.success) return;
+          const { runId, ...detail } = workspaceRun.data;
+          setDetail(runId, detail);
         });
-        bridge.onRunSessions((value) => {
-          const parsed = startedSessionsSchema.safeParse(value);
-          if (!parsed.success) return;
-          const { runId, sessions } = parsed.data;
-          set({ startedSessions: { ...get().startedSessions, [runId]: sessions } });
-        });
+        bridge.onRunsChanged(() => void loadRuns());
       },
 
-      view: async (runId) => {
-        const fetched = runSnapshotSchema.safeParse(await bridge.getRunState(runId));
-        if (!fetched.success || fetched.data.runId !== runId) return;
-        if (get().snapshots[runId] !== undefined) return;
-        set({ snapshots: { ...get().snapshots, [runId]: fetched.data } });
+      watchRun: (runId) => {
+        let watching = true;
+        void bridge.followRun({ runId }).catch(failed);
+        void bridge
+          .loadRun({ runId })
+          .then((value) => {
+            const parsed = workspaceRunDetailSchema.safeParse(value);
+            if (watching && parsed.success) setDetail(runId, parsed.data);
+          })
+          .catch(failed);
+        return () => {
+          watching = false;
+          clearRefusedDelete();
+          void bridge.unfollowRun({ runId }).catch(failed);
+        };
+      },
+
+      watchRuns: () => {
+        runsWatchers += 1;
+        if (runsWatchers === 1) void bridge.followRuns().catch(failed);
+        void loadRuns();
+        return () => {
+          clearRefusedDelete();
+          runsWatchers -= 1;
+          if (runsWatchers === 0) void bridge.unfollowRuns().catch(failed);
+        };
       },
 
       openBuild: async (source) => {
@@ -790,32 +637,6 @@ export const createRunStore = ({
 
       cancelBuild: () => set({ buildDialog: null }),
 
-      runBuild: (buildId) => busy(() => launch(buildId)),
-
-      start: async ({ auto }) => {
-        const { dialog } = get();
-        if (dialog === null) return null;
-        const runId = await busy(async () =>
-          started(
-            await bridge.runBuild({
-              buildId: dialog.buildId,
-              auto,
-              ...(dialog.variables.length === 0 ? {} : { variables: dialog.values }),
-            }),
-          ),
-        );
-        if (runId !== null) set({ dialog: null });
-        return runId;
-      },
-
-      setRunValue: (name, value) => {
-        const { dialog } = get();
-        if (dialog === null || !dialog.variables.some((variable) => variable.name === name)) return;
-        set({ dialog: { ...dialog, values: { ...dialog.values, [name]: value } } });
-      },
-
-      cancelDialog: () => set({ dialog: null }),
-
       dismissProblems: () => set({ problems: null }),
 
       deleteBuild: async (buildId) => {
@@ -844,52 +665,6 @@ export const createRunStore = ({
         }
       },
 
-      retry: (runId, nodeId) => answered(() => bridge.retryNode({ runId, nodeId })),
-
-      resume: (runId) => answered(() => bridge.resumeRun({ runId })),
-
-      loadCost: async (runId) => {
-        try {
-          const report = costReportSchema.parse(await bridge.runCost({ runId }));
-          set({ cost: { runId, report } });
-        } catch (thrown) {
-          set({ error: messageOf(thrown) });
-        }
-      },
-
-      loadPipeline: async (runId) => {
-        try {
-          const pipeline = pipelineGroupsSchema.parse(await bridge.runPipeline({ runId }));
-          set({ pipelines: { ...get().pipelines, [runId]: pipeline } });
-        } catch (thrown) {
-          set({ error: messageOf(thrown) });
-        }
-      },
-
-      watchCost: (runId) => {
-        const watch = costWatches.get(runId) ?? {
-          watchers: 0,
-          cancel: every(LIVE_COST_MS, () => {
-            void get().loadPipeline(runId);
-            void get().loadCost(runId);
-          }),
-        };
-        watch.watchers += 1;
-        costWatches.set(runId, watch);
-        let stopped = false;
-        return () => {
-          if (stopped) return;
-          stopped = true;
-          watch.watchers -= 1;
-          if (watch.watchers > 0) return;
-          watch.cancel();
-          costWatches.delete(runId);
-        };
-      },
-
-      selectStage: (runId, stage) =>
-        set({ selectedStage: { ...get().selectedStage, [runId]: stage } }),
-
       openMenu: (key) => set({ menuOpen: key }),
 
       closeMenu: () => set({ menuOpen: null }),
@@ -916,10 +691,10 @@ export const createRunStore = ({
       deleteRun: async (runId) => {
         try {
           await bridge.deleteRun({ runId });
-          if (get().latestRunId === runId) set({ latestRunId: null });
           return true;
         } catch (thrown) {
-          set({ error: messageOf(thrown) });
+          refusedDelete = { runId, message: messageOf(thrown) };
+          set({ error: refusedDelete.message });
           return false;
         }
       },
@@ -933,27 +708,5 @@ export const createRunStore = ({
           return false;
         }
       },
-
-      writeStory: async (runId) => {
-        if (get().isWritingStory(runId)) return;
-        set({ writingStory: { ...get().writingStory, [runId]: true } });
-        let error: string | undefined;
-        try {
-          const result = writeStoryResultSchema.parse(await bridge.writeStory({ runId }));
-          if (!result.ok) error = result.error;
-        } catch (thrown) {
-          error = messageOf(thrown);
-        }
-        const { writingStory, storyErrors } = get();
-        set({
-          writingStory: without(writingStory, runId),
-          storyErrors:
-            error === undefined ? without(storyErrors, runId) : { ...storyErrors, [runId]: error },
-        });
-      },
-
-      isWritingStory: (runId) => get().writingStory[runId] === true,
-
-      storyErrorFor: (runId) => get().storyErrors[runId],
     };
   });

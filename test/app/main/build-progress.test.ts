@@ -63,7 +63,18 @@ describe("createBuildProgressRelay", () => {
   it("ignores other pushes, sending nothing and keeping nothing", () => {
     const { relay, sent } = setup();
 
-    relay.onPush({ push: "run-state", value: { runId: "run-1", status: "running", nodes: {} } });
+    relay.onPush({
+      push: "run-state",
+      value: {
+        runId: "run-1",
+        status: "running",
+        brief: "",
+        sessionId: null,
+        resumeCommand: null,
+        events: [],
+        steps: [],
+      },
+    });
     relay.onPush({ push: "session", runId: "run-1", value: "fd-run-x" });
 
     expect(sent).toEqual([]);

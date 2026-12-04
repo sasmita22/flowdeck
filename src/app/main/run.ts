@@ -1,24 +1,18 @@
-import type { RunSnapshot } from "../../core/run/snapshot.js";
-import type { EnginePush } from "../engine/protocol.js";
+import type { EnginePush, WorkspaceRunState } from "../engine/protocol.js";
 
 type RunRelay = {
   onPush(push: EnginePush): void;
-  latest(runId: string): RunSnapshot | null;
 };
 
 export function createRunRelay(options: {
-  send: (snapshot: RunSnapshot) => void;
-  sendStory?: (runId: string) => void;
+  send: (state: WorkspaceRunState) => void;
+  sendRunsChanged?: () => void;
 }): RunRelay {
-  const latest = new Map<string, RunSnapshot>();
   return {
     onPush(push) {
-      if (push.push === "story") options.sendStory?.(push.runId);
-      if (push.push !== "run-state") return;
-      latest.set(push.value.runId, push.value);
-      options.send(push.value);
+      if (push.push === "runs-changed") options.sendRunsChanged?.();
+      if (push.push === "run-state") options.send(push.value);
     },
-    latest: (runId) => latest.get(runId) ?? null,
   };
 }
 

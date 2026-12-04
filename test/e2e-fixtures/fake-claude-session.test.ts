@@ -12,8 +12,6 @@ import { lower } from "../../src/core/compiler/lower.js";
 import { orchestratorSkill } from "../../src/core/compiler/orchestrator.js";
 import { pieceNames } from "../../src/core/compiler/pieces.js";
 import type { Flow } from "../../src/core/flow/schema.js";
-import { agentTurnText } from "../../src/core/nodes/agent/execute.js";
-import { parseProducedValues } from "../../src/core/run/verdict.js";
 import {
   agent,
   branch,
@@ -281,16 +279,13 @@ describe("the fake Claude session", () => {
     it("returns the fenced json setting it when the Agent holds a set line", async () => {
       const events = await runFake(producingFlow(), { c: "Check it.\nfake: set x yes\n" });
 
-      expect(parseProducedValues(replyOf(events), ["x"])).toEqual({
-        values: { x: true },
-        missing: [],
-      });
+      expect(replyOf(events)).toBe('Done.\n```json\n{"x": true}\n```');
     });
 
     it("returns a reply setting nothing when the Agent holds no set line", async () => {
       const events = await runFake(producingFlow(), { c: "Check it.\n" });
 
-      expect(parseProducedValues(replyOf(events), ["x"])).toEqual({ values: {}, missing: ["x"] });
+      expect(replyOf(events)).toBe("Fake report from c.");
     });
   });
 
@@ -342,9 +337,7 @@ describe("the fake Claude session", () => {
   });
 
   describe("a workspace turn whose Agent sets variables", () => {
-    const row = (variable: string) => ({ variable, yesIf: "it holds", noIf: "it does not" });
-
-    const replyTo = async (variables: string[], agentFile: string) => {
+    const replyTo = async (agentFile: string) => {
       dir = await mkdtemp(join(tmpdir(), "fd-fake-session-"));
       const bin = join(dir, "bin");
       await writeFakeClaude(bin);
@@ -372,7 +365,7 @@ describe("the fake Claude session", () => {
 
       await cli.sendPrompt(
         name,
-        agentTurnText("fork", "check", { id: "check", produces: variables.map(row) }),
+        'Use the Agent tool with subagent_type "fork:check" and the prompt "NODE check\\nGo".',
       );
 
       await expect
@@ -384,38 +377,22 @@ describe("the fake Claude session", () => {
     it.each([
       ["yes", true],
       ["no", false],
-    ])(
-      "ends the turn with the fenced json the runner reads for set approved %s",
-      async (word, value) => {
-        const reply = await replyTo(["approved"], `Check it.\nfake: set approved ${word}\n`);
+    ])("ends the turn with a fenced json for set approved %s", async (word, value) => {
+      const reply = await replyTo(`Check it.\nfake: set approved ${word}\n`);
 
-        expect(reply).toContain(`\`\`\`json\n{"approved": ${String(value)}}\n\`\`\``);
-        expect(parseProducedValues(reply, ["approved"])).toEqual({
-          values: { approved: value },
-          missing: [],
-        });
-      },
-    );
+      expect(reply).toBe(`Done.\n\`\`\`json\n{"approved": ${String(value)}}\n\`\`\``);
+    });
 
     it("combines several set lines into one object", async () => {
-      const reply = await replyTo(
-        ["approved", "docs"],
-        "Check it.\nfake: set approved yes\nfake: set docs no\n",
-      );
+      const reply = await replyTo("Check it.\nfake: set approved yes\nfake: set docs no\n");
 
-      expect(parseProducedValues(reply, ["approved", "docs"])).toEqual({
-        values: { approved: true, docs: false },
-        missing: [],
-      });
+      expect(reply).toBe('Done.\n```json\n{"approved": true, "docs": false}\n```');
     });
 
     it("sets nothing when the Agent holds no set line", async () => {
-      const reply = await replyTo(["approved"], "Check it.\n");
+      const reply = await replyTo("Check it.\n");
 
-      expect(parseProducedValues(reply, ["approved"])).toEqual({
-        values: {},
-        missing: ["approved"],
-      });
+      expect(reply).toBe("ok");
     });
   });
 });

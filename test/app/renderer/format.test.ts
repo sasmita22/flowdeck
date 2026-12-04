@@ -3,7 +3,6 @@ import {
   formatClock,
   formatCost,
   formatDuration,
-  formatTokens,
   formatWhen,
   folderText,
 } from "../../../src/app/renderer/format.js";
@@ -47,14 +46,5 @@ describe("format", () => {
     expect(folderText({ repo: "/code/shop", base: "main" })).toBe("shop · new worktree");
     expect(folderText({ base: "main" })).toBe("New worktree");
     expect(folderText(null)).toBe("No folder yet");
-  });
-});
-
-describe("formatTokens", () => {
-  it("says small counts whole and large ones in thousands or millions", () => {
-    expect(formatTokens(0)).toBe("0 tokens");
-    expect(formatTokens(950)).toBe("950 tokens");
-    expect(formatTokens(12_345)).toBe("12.3k tokens");
-    expect(formatTokens(2_500_000)).toBe("2.5M tokens");
   });
 });

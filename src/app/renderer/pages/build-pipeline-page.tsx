@@ -323,7 +323,6 @@ function LogView({
             <ActivityList
               entries={entries}
               labels={logLabels}
-              onSelectNode={() => undefined}
               withSteps
               stepsEnded={ended}
               fullText={{ ownerId: pendingId, store: buildFullText }}

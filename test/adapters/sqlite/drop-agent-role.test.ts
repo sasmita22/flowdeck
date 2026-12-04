@@ -143,7 +143,7 @@ describe("dropping stored blueprints whose Agent still holds a role", () => {
       ids.map((id) => [id, { ...blueprintRowsOf(old, id), ...buildRowsOf(old, id) }]),
     );
     old.close();
-    const db = openDatabase({ path });
+    const db = openDatabase({ path, migrationsDir: await stage("031") });
     opened.push(db);
     return { db, before };
   };

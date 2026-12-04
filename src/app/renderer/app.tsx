@@ -12,8 +12,6 @@ import type { BuildProgressState } from "./build-progress-store.js";
 import { nodeLabel, type CanvasState } from "./canvas/store.js";
 import { ClosePrompt } from "./close-prompt.js";
 import type { FullTextStore } from "./inspector/full-text-store.js";
-import type { InspectorState } from "./inspector/store.js";
-import type { WaitState } from "./inspector/wait-store.js";
 import { LeavePrompt } from "./leave-prompt.js";
 import type { LibraryState } from "./library-store.js";
 import type { NavState, Page } from "./nav-store.js";
@@ -25,9 +23,8 @@ import { DoctorPage } from "./pages/doctor-page.js";
 import { EditorPage } from "./pages/editor-page.js";
 import { RunPage } from "./pages/run-page.js";
 import { RunsPage } from "./pages/runs-page.js";
-import { RunDialog } from "./run-dialog.js";
 import { RunQuitPrompt } from "./run-quit-prompt.js";
-import { selectLatestSnapshot, selectRunSummary, type RunState } from "./run-store.js";
+import { selectLiveRun, type RunState } from "./run-store.js";
 import { SavePrompt } from "./save-prompt.js";
 import type { SaveState } from "./save-store.js";
 import type { ShellState } from "./shell-store.js";
@@ -44,9 +41,6 @@ type AppStores = {
   save: StoreApi<SaveState>;
   run: StoreApi<RunState>;
   terminal: StoreApi<TerminalState>;
-  inspector: StoreApi<InspectorState>;
-  wait: StoreApi<WaitState>;
-  fullText: FullTextStore;
   buildFullText: FullTextStore;
   shell: StoreApi<ShellState>;
   workspace: StoreApi<WorkspaceState>;
@@ -151,31 +145,22 @@ function Errors(stores: AppStores) {
   );
 }
 
-function RunSummary({ run, nav, wait }: Pick<AppStores, "run" | "nav" | "wait">) {
-  const waiting = useStore(wait, (state) => state.pending !== null);
-  const summary = useStore(run, (state) => {
-    const latest = selectLatestSnapshot(state);
-    const pipeline = latest === null ? null : (state.pipelines[latest.runId] ?? null);
-    return selectRunSummary({ snapshot: latest, pipeline }, waiting);
-  });
-  const liveRunId = useStore(run, (state) => {
-    const latest = selectLatestSnapshot(state);
-    return latest?.status === "running" ? latest.runId : null;
-  });
-  if (liveRunId === null) return <span data-testid="run-status">{summary}</span>;
+function RunSummary({ run, nav }: Pick<AppStores, "run" | "nav">) {
+  const live = useStore(run, selectLiveRun);
+  if (live === null) return <span data-testid="run-status">Idle</span>;
   return (
     <button
       className="fd-link"
       data-testid="run-status"
       title="Open the live run"
-      onClick={() => nav.getState().go({ name: "run", runId: liveRunId })}
+      onClick={() => nav.getState().go({ name: "run", runId: live.id })}
     >
-      {summary}
+      Running · {live.buildName} · {live.ticket}
     </button>
   );
 }
 
-function StatusBar({ store, run, workspace, nav, wait }: AppStores) {
+function StatusBar({ store, run, workspace, nav }: AppStores) {
   const version = useStore(store, (state) => state.version ?? state.versionError ?? "");
   const status = useStore(store, (state) => statusText(state.status));
   const folder = useStore(workspace, (state) => state.folder);
@@ -183,7 +168,7 @@ function StatusBar({ store, run, workspace, nav, wait }: AppStores) {
   const label = selectWorkspaceLabel({ folder, info });
   return (
     <footer className="fd-status-bar">
-      <RunSummary run={run} nav={nav} wait={wait} />
+      <RunSummary run={run} nav={nav} />
       {label !== null && (
         <>
           <span
@@ -232,7 +217,6 @@ function ListPage({ page, stores }: { page: Page; stores: AppStores }) {
           library={library}
           run={run}
           buildProgress={buildProgress}
-          actions={actions}
         />
       );
     case "building":
@@ -247,7 +231,7 @@ function ListPage({ page, stores }: { page: Page; stores: AppStores }) {
         />
       );
     case "runs":
-      return <RunsPage nav={nav} library={library} run={run} />;
+      return <RunsPage nav={nav} run={run} />;
     case "doctor":
       return <DoctorPage nav={nav} library={library} />;
     default:
@@ -286,7 +270,6 @@ function Page({ page, stores }: { page: Page; stores: AppStores }) {
         save={stores.save}
         run={stores.run}
         terminal={stores.terminal}
-        inspector={stores.inspector}
         shell={stores.shell}
         nav={stores.nav}
         branches={stores.branches}
@@ -297,20 +280,7 @@ function Page({ page, stores }: { page: Page; stores: AppStores }) {
     );
   }
   if (page.name === "run") {
-    return (
-      <RunPage
-        runId={page.runId}
-        nav={stores.nav}
-        library={stores.library}
-        run={stores.run}
-        shell={stores.shell}
-        inspector={stores.inspector}
-        wait={stores.wait}
-        terminal={stores.terminal}
-        actions={stores.actions}
-        fullText={stores.fullText}
-      />
-    );
+    return <RunPage runId={page.runId} nav={stores.nav} run={stores.run} />;
   }
   return <Library page={page} stores={stores} />;
 }
@@ -334,7 +304,6 @@ export function App(stores: AppStores) {
         library={stores.library}
         branches={stores.buildBranches}
       />
-      <RunDialog run={stores.run} actions={stores.actions} />
       <DeletePrompt
         run={stores.run}
         library={stores.library}

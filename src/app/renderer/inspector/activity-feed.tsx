@@ -1,12 +1,10 @@
 import type { CSSProperties } from "react";
 import { useStore } from "zustand";
-import type { StoreApi } from "zustand/vanilla";
 import { isCut, type ActivityEntry } from "../../../core/run/activity.js";
 import { formatClock } from "../format.js";
-import type { RunView } from "../run-store.js";
 import { selectFullText, type FullText, type FullTextStore } from "./full-text-store.js";
 import { runNodeLabel, type RunLabels } from "./inspector.js";
-import { entryText, selectActivity, stepsEndedOf, type InspectorState } from "./store.js";
+import { entryText } from "./store.js";
 
 const clipped: CSSProperties = {
   minWidth: 0,
@@ -23,32 +21,6 @@ const entryStyle: CSSProperties = {
   fontSize: "var(--fs-sm)",
   padding: "4px 6px",
 };
-
-export function ActivityFeed({
-  inspector,
-  run,
-  labels,
-  onSelectNode,
-  stored,
-}: {
-  inspector: StoreApi<InspectorState>;
-  run: StoreApi<RunView>;
-  labels: RunLabels;
-  onSelectNode: (nodeId: string) => void;
-  stored?: readonly ActivityEntry[] | undefined;
-}) {
-  const runId = useStore(run, (state) => state.snapshot?.runId);
-  const runStatus = useStore(run, (state) => state.snapshot?.status);
-  const feed = useStore(inspector, (state) => state.feed);
-  return (
-    <ActivityList
-      entries={selectActivity({ feed }, runId, stored ?? [])}
-      labels={labels}
-      onSelectNode={onSelectNode}
-      stepsEnded={stepsEndedOf(runStatus)}
-    />
-  );
-}
 
 export type FullTextSource = { ownerId: string; store: FullTextStore };
 
@@ -176,14 +148,12 @@ function StepDetail({
 export function ActivityList({
   entries,
   labels,
-  onSelectNode,
   withSteps = false,
   stepsEnded = false,
   fullText,
 }: {
   entries: readonly ActivityEntry[];
   labels: RunLabels;
-  onSelectNode: (nodeId: string) => void;
   withSteps?: boolean;
   stepsEnded?: boolean;
   fullText?: FullTextSource | undefined;
@@ -199,7 +169,6 @@ export function ActivityList({
             data-kind={entry.kind}
             title={entryText(entry, { ended: stepsEnded })}
             style={entryStyle}
-            onClick={() => onSelectNode(entry.nodeId)}
           >
             {withSteps && (
               <>

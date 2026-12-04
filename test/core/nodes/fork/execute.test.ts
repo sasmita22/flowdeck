@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentPrompt, agentType } from "../../../../src/core/nodes/agent/execute.js";
-import {
-  forkTurnText,
-  parallelSections,
-  unlaunched,
-} from "../../../../src/core/nodes/fork/execute.js";
+import { parallelSections } from "../../../../src/core/nodes/fork/execute.js";
 import { agent, flow, fork, gate, join, loop, thenWire } from "../../../fixtures/flow-builders.js";
 
 const sectionsOf = (nodes: unknown[], wires: unknown[]) => {
@@ -167,88 +162,5 @@ describe("parallelSections", () => {
     expect(problems).toHaveLength(1);
     expect(problems[0]?.message).toEqual(expect.any(String));
     expect(problems[0]?.message.length).toBeGreaterThan(0);
-  });
-});
-
-describe("forkTurnText", () => {
-  const branch = (id: string, piece = id) => ({ id, piece });
-  const text = forkTurnText("h1", [branch("a1"), branch("a2")]);
-  const prompts = (turn: string) =>
-    [...turn.matchAll(/the prompt ("(?:[^"\\]|\\.)*")/g)].map(
-      (match) => JSON.parse(match[1] ?? '""') as string,
-    );
-
-  it("names every branch's agent type in quotes", () => {
-    expect(text).toContain(`"${agentType("h1", "a1")}"`);
-    expect(text).toContain(`"${agentType("h1", "a2")}"`);
-  });
-
-  it("asks for all the Agent calls in one message, each prompt led by its node marker", () => {
-    expect(text).toContain("Agent");
-    expect(text).toMatch(/one message/i);
-    expect(prompts(text)).toEqual(["NODE a1\nGo", "NODE a2\nGo"]);
-  });
-
-  it("says not to wait for one agent before starting the next", () => {
-    expect(text).toMatch(/(do not|don't|never) wait/i);
-  });
-
-  it("ends by asking for DONE, keeping the calls written with the prompt", () => {
-    expect(text).toMatch(/Then reply DONE\.$/);
-    expect(text).toContain("with the prompt");
-    expect(text).not.toContain("and the prompt");
-  });
-
-  it("names only the branches it is given", () => {
-    expect(forkTurnText("h1", [branch("a1")])).not.toContain(agentType("h1", "a2"));
-  });
-
-  it("asks for two calls when two branches share one piece, each with its own marker", () => {
-    const shared = forkTurnText("h1", [branch("b1", "review"), branch("b2", "review")]);
-
-    expect(shared.split(`"${agentType("h1", "review")}"`)).toHaveLength(3);
-    expect(prompts(shared)).toEqual(["NODE b1\nGo", "NODE b2\nGo"]);
-  });
-});
-
-describe("forkTurnText for a branch that produces variables", () => {
-  const prompts = (turn: string) =>
-    [...turn.matchAll(/the prompt ("(?:[^"\\]|\\.)*")/g)].map(
-      (match) => JSON.parse(match[1] ?? '""') as string,
-    );
-
-  it("gives only the producing branch's agent the produce lines of agentPrompt", () => {
-    const producer = {
-      id: "a1",
-      produces: [
-        { variable: "approved", yesIf: "tests pass", noIf: "tests fail" },
-        { variable: "docs", yesIf: "docs changed", noIf: "no docs changed" },
-      ],
-    };
-    const [producing, plain] = prompts(
-      forkTurnText("h1", [
-        { ...producer, piece: "a1" },
-        { id: "a2", piece: "a2" },
-      ]),
-    );
-
-    expect(producing).toBe(agentPrompt(producer));
-    expect(producing).toContain('"approved": true if tests pass, false if tests fail');
-    expect(producing).toContain('{"approved": true, "docs": true}');
-    expect(plain).toBe("NODE a2\nGo");
-  });
-});
-
-describe("unlaunched", () => {
-  it("returns the branch nodes with no launch, in branch order", () => {
-    expect(unlaunched(["a1", "a2", "a3"], ["a2", "x9"])).toEqual(["a1", "a3"]);
-  });
-
-  it("is empty when every branch launched", () => {
-    expect(unlaunched(["a1", "a2"], ["a2", "a1"])).toEqual([]);
-  });
-
-  it("keeps a branch unlaunched when only another node on its piece launched", () => {
-    expect(unlaunched(["b1", "b2"], ["b1"])).toEqual(["b2"]);
   });
 });

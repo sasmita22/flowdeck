@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
-import Database from "better-sqlite3";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
+import { builtIdNamed } from "./build-run.js";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +13,7 @@ import { createTmpRepo, type TmpRepo } from "../test/fixtures/tmp-repo.js";
 import { type LaunchedApp } from "../scripts/drive.js";
 import { launchWithFakeClaude } from "./fake-claude.js";
 import { endSessionsOfHome } from "./own-sessions.js";
+import { buildEventsOnDisk, buildProgressOf, pendingBuildsOnDisk } from "./build-progress-disk.js";
 
 let home: string;
 let repo: TmpRepo;
@@ -22,26 +23,12 @@ const run = promisify(execFile);
 const pieceMs = 2_500;
 const watchMs = 30_000;
 
-const rows = <T>(sql: string, ...params: string[]): T[] => {
-  const db = new Database(join(home, "flowdeck.db"), { readonly: true });
-  try {
-    return db.prepare(sql).all(...params) as T[];
-  } finally {
-    db.close();
-  }
-};
-
 type BuildSession = { name: string; buildId: string };
 
 const buildSessions = (pendingId?: string): BuildSession[] =>
-  rows<{ body_json: string }>(
-    pendingId === undefined
-      ? "SELECT body_json FROM build_events"
-      : "SELECT body_json FROM build_events WHERE pending_id = ?",
-    ...(pendingId === undefined ? [] : [pendingId]),
-  )
-    .map((row) => JSON.parse(row.body_json) as { type: string } & BuildSession)
-    .filter((event) => event.type === "session");
+  buildEventsOnDisk(home, pendingId).flatMap((event) =>
+    event.type === "session" ? [{ name: event.name, buildId: event.buildId }] : [],
+  );
 
 const worktreePaths = async (): Promise<string[]> =>
   (await run("git", ["-C", repo.path, "worktree", "list", "--porcelain"])).stdout
@@ -68,8 +55,7 @@ const startBuild = async (window: Page, name: string): Promise<string> => {
   await window.getByTestId(buildDialogTestIds.name).fill(name);
   await window.getByTestId(buildDialogTestIds.confirm).click();
   await expect(window.getByTestId(buildDialogTestIds.dialog)).toBeHidden();
-  const pendingOf = () =>
-    rows<{ id: string }>("SELECT id FROM pending_builds WHERE name = ?", name)[0]?.id;
+  const pendingOf = () => pendingBuildsOnDisk(home).find((pending) => pending.name === name)?.id;
   await expect.poll(pendingOf).toBeDefined();
   return pendingOf() ?? "";
 };
@@ -93,9 +79,6 @@ const toBuilds = async (window: Page) => {
   await window.getByTestId("menu-builds").click();
   await expect(window.getByTestId(pageTestIds.title)).toHaveText("Builds");
 };
-
-const builtIdNamed = (name: string) =>
-  rows<{ id: string }>("SELECT id FROM builds WHERE name = ?", name)[0]?.id;
 
 test.beforeEach(async () => {
   launched = undefined;
@@ -143,7 +126,7 @@ test("a build in progress shows a Building card on Builds and a live marker on t
     timeout: watchMs,
   });
 
-  const buildId = builtIdNamed("fix-a") ?? "";
+  const buildId = builtIdNamed(home, "fix-a") ?? "";
   await toBuilds(window);
   await expect(window.getByTestId(pageTestIds.buildCard(buildId))).toContainText("fix-a");
   await expect(card).toHaveCount(0);
@@ -182,8 +165,10 @@ test("while a build runs and after it is built, the blueprint card, the editor a
   await toBuilds(window);
   await expect(card).toContainText("Building · step", { timeout: watchMs });
 
-  await expect.poll(() => builtIdNamed("fix-a"), { timeout: watchMs }).toBeDefined();
-  await expect(window.getByTestId(pageTestIds.buildCard(builtIdNamed("fix-a") ?? ""))).toBeVisible({
+  await expect.poll(() => builtIdNamed(home, "fix-a"), { timeout: watchMs }).toBeDefined();
+  await expect(
+    window.getByTestId(pageTestIds.buildCard(builtIdNamed(home, "fix-a") ?? "")),
+  ).toBeVisible({
     timeout: watchMs,
   });
   await expectNothingAboutTheBuild();
@@ -243,12 +228,9 @@ type StoredEntry = {
 
 const buildActivityOf = (pendingId: string): StoredEntry[] => [
   ...new Map(
-    rows<{ body_json: string }>(
-      "SELECT body_json FROM build_activity WHERE pending_id = ? ORDER BY seq",
-      pendingId,
-    )
-      .map((row) => JSON.parse(row.body_json) as StoredEntry)
-      .map((entry) => [entry.id, entry] as const),
+    (buildProgressOf(home).buildActivity(pendingId) as StoredEntry[]).map(
+      (entry) => [entry.id, entry] as const,
+    ),
   ).values(),
 ];
 
@@ -374,15 +356,13 @@ test("a build step cut short shows its full text on request, an uncut step has n
   await expect(output).toContainText(tail);
   await expect(output).not.toContainText("… cut,");
   expect(
-    rows<{ field: string; text: string }>(
-      "SELECT field, text FROM build_step_texts WHERE pending_id = ? AND entry_id = ?",
-      pendingId,
-      String(longStep),
-    ).map((row) => ({
-      field: row.field,
-      long: row.text.length > 2000,
-      holds: row.text.includes(tail),
-    })),
+    buildProgressOf(home)
+      .buildStepTexts(pendingId, longStep ?? -1)
+      .map((row) => ({
+        field: row.field,
+        long: row.text.length > 2000,
+        holds: row.text.includes(tail),
+      })),
   ).toContainEqual({ field: "output", long: true, holds: true });
 
   await window.getByTestId(pageTestIds.buildRow(pendingId, 3, 1, s2)).click();
@@ -427,11 +407,9 @@ test("a build that ends needing you shows a Needs you card on Builds, its page s
   await rebuild.click();
 
   const rebuilt = () =>
-    rows<{ id: string; name: string; origin_json: string }>(
-      "SELECT id, name, origin_json FROM pending_builds WHERE flow_id = ? AND id != ?",
-      flowId,
-      pendingId,
-    );
+    pendingBuildsOnDisk(home)
+      .filter((pending) => pending.flowId === flowId && pending.id !== pendingId)
+      .map((pending) => ({ ...pending, origin_json: JSON.stringify(pending.origin) }));
   await expect.poll(() => rebuilt().length).toBe(1);
   const [next] = rebuilt();
   expect(next?.name).toBe("fix-a");

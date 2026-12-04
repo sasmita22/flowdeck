@@ -37,17 +37,17 @@ display.
 
 ## Architecture
 
-Hexagonal (ports and adapters) with an event-driven run engine. Declarative UI with one-way data
+Hexagonal (ports and adapters) with an event-driven engine. Declarative UI with one-way data
 flow.
 
 ### Layers
 
-| Folder          | Holds                                                                                                                                                                                                            | May import                                                                                                               |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `src/core/`     | Pure logic: flow schema, node registry, validator, compiler, run state machine                                                                                                                                   | `core` only                                                                                                              |
-| `src/ports/`    | Interfaces only: BlueprintSessions, BuildAgents, ConnectorSource, EventSource, FileSystem, FlowStore, GitState, PermissionSource, SessionHost, Store, ToolSocket, ToolStartSource, UsageSource, Waiter, Worktree | `core`                                                                                                                   |
-| `src/adapters/` | Real implementations: tmux, claude-cli, hook-socket, sqlite, git, process, node-fs                                                                                                                               | `core`, `ports`                                                                                                          |
-| `src/app/`      | Electron: `main` (composition root, IPC), `engine` (utilityProcess), `preload` (typed bridge), `renderer` (React)                                                                                                | all of the above; the renderer only `core`, and `preload` for types, never `ports`, `adapters`, `main`, `engine` or Node |
+| Folder          | Holds                                                                                                                                                                                                                                       | May import                                                                                                               |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `src/core/`     | Pure logic: flow schema, node registry, validator, compiler, workspace and run readers                                                                                                                                                      | `core` only                                                                                                              |
+| `src/ports/`    | Interfaces only: BlueprintSessions, BuildAgents, BuildProgressStore, ConnectorSource, EventSource, FileSystem, FlowStore, GitState, PermissionSource, RunFollower, RunLock, SessionHost, ToolSocket, ToolStartSource, UsageSource, Worktree | `core`                                                                                                                   |
+| `src/adapters/` | Real implementations: tmux, claude-cli, hook-socket, sqlite, git, process, node-fs                                                                                                                                                          | `core`, `ports`                                                                                                          |
+| `src/app/`      | Electron: `main` (composition root, IPC), `engine` (utilityProcess), `preload` (typed bridge), `renderer` (React)                                                                                                                           | all of the above; the renderer only `core`, and `preload` for types, never `ports`, `adapters`, `main`, `engine` or Node |
 
 `test/` may import any layer. The layer rule is enforced by ESLint (`eslint-plugin-boundaries`,
 with `eslint-import-resolver-typescript` so `.js` import paths resolve to `.ts` files; without the
@@ -59,16 +59,14 @@ code to the right layer instead.
 - **No I/O in `core`.** Files, processes, network, time and randomness go through a port.
 - **Every port has a fake** in `test/fakes/`. Core logic is tested against fakes, not real tools.
 - **Constructor injection, no DI framework.** Classes take their ports in the constructor, for
-  example `new Runner({ sessions, events, store, waiter })`. Real adapters are created only in the
+  example `new ClaudeBuildAgents({ home, sessions, cli, events })`. Real adapters are created only in the
   composition roots, `src/app/main` and `src/app/engine/engine.ts`.
 - **One folder per node type** in `src/core/nodes/<type>/`: settings schema, ports, compile,
   execute. A new node type is a new folder; `src/core/nodes/registry.ts` lists them.
 - **The zod schema is the single source of truth** for a type, its validation and its settings
   form.
-- **The runner is a state machine.** Every allowed move between node states is in one transition
-  table; an illegal move throws.
-- **Events are append-only.** A node's status is derived from its events; nothing edits history.
-  A run or build the user deletes is removed with all its rows; live runs stay append-only.
+- **Events are append-only.** A run's step states are derived from its `state.json` and
+  `events.jsonl`; nothing edits an event. A run or build the user deletes is removed from disk.
 - **UI state lives in Zustand stores.** React draws from state; nothing edits the screen by hand.
   Canvas edits are command objects with do and undo.
 - **The renderer has no Node access.** `contextIsolation` is on; everything goes through the typed

@@ -1,5 +1,4 @@
 import type { Node, Wire } from "../../flow/schema.js";
-import { agentPrompt, agentType, type AgentTurnNode } from "../agent/execute.js";
 
 export type ParallelSection = { fork: string; join: string; branches: string[] };
 
@@ -7,7 +6,7 @@ type SectionProblem = { node: string; message: string };
 
 type ParallelSections = { sections: ParallelSection[]; problems: SectionProblem[] };
 
-export type SectionNode = Pick<Node, "id" | "type" | "parent">;
+type SectionNode = Pick<Node, "id" | "type" | "parent">;
 
 export function parallelSections(
   nodes: readonly SectionNode[],
@@ -120,23 +119,4 @@ export function parallelSections(
     sections: sections.filter((section) => !sharedJoins.has(section.join)),
     problems,
   };
-}
-
-export type ForkBranch = AgentTurnNode & { piece: string };
-
-export function forkTurnText(prefix: string, branches: readonly ForkBranch[]): string {
-  const calls = branches
-    .map(
-      (branch) =>
-        `subagent_type "${agentType(prefix, branch.piece)}" with the prompt ${JSON.stringify(agentPrompt(branch))}`,
-    )
-    .join("; ");
-  return `Use the Agent tool once per call: ${calls}. Make all the Agent calls in one message, and do not wait for one agent to finish before starting the next. Then reply DONE.`;
-}
-
-export function unlaunched(
-  branchNodes: readonly string[],
-  launchedNodes: readonly string[],
-): string[] {
-  return branchNodes.filter((nodeId) => !launchedNodes.includes(nodeId));
 }

@@ -4,9 +4,8 @@ import { runsFolder } from "./workspace.js";
 
 export const activeRunFile = "active";
 export const handoffFolderName = "handoff";
-export const appHandoffFolder = "app-handoff";
 
-const reservedNames: readonly string[] = [activeRunFile, appHandoffFolder];
+const reservedNames: readonly string[] = [activeRunFile, "app-handoff"];
 
 export const ticketSchema = z
   .string()
@@ -113,6 +112,15 @@ export const eventLine = (payload: HookPayload, at: string): string =>
     sessionId: stringField(payload, "session_id"),
     payload,
   })}\n`;
+
+export const eventLineSchema = z.object({
+  at: z.string(),
+  event: z.string().nullable(),
+  sessionId: z.string().nullable(),
+  payload: z.record(z.string(), z.unknown()),
+});
+
+export type EventLine = z.infer<typeof eventLineSchema>;
 
 export const withSession = (state: RunState, payload: HookPayload): RunState => ({
   ...state,

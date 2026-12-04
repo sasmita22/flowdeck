@@ -13,15 +13,15 @@ import {
   agent,
   agentInstructions,
   flow,
-  gate,
   inOneSession,
   onWorkspaceMainFlow,
   thenWire,
 } from "../test/fixtures/flow-builders.js";
-import { seedBlueprint, seedFlow } from "../test/fixtures/seed-flow.js";
+import { seedBlueprint } from "../test/fixtures/seed-flow.js";
 import { createTmpRepo, type TmpRepo } from "../test/fixtures/tmp-repo.js";
 import { latestFlowId, type LaunchedApp } from "../scripts/drive.js";
-import { buildAndRun, buildOnCanvas } from "./build-run.js";
+import { workspaceDir } from "../src/core/compiler/build.js";
+import { buildIdentityOf, buildOnCanvas } from "./build-run.js";
 import { endSessionsOfHome } from "./own-sessions.js";
 import {
   blueprintResults,
@@ -78,9 +78,6 @@ const tmuxAlive = async (name: string) => {
     return false;
   }
 };
-
-const capture = async (name: string) =>
-  (await run("tmux", ["-L", name, "capture-pane", "-p", "-t", `=${name}:`])).stdout;
 
 const launches = async () =>
   (await readFile(fakeClaudeRan(home), "utf8").catch(() => ""))
@@ -198,48 +195,6 @@ test("opening a blueprint without the pane starts no session", async () => {
   expect(await bpLaunches()).toEqual([]);
   expect(existsSync(join(home, "bp-sessions"))).toBe(false);
   expect(await tmuxAlive(bpName(flowId))).toBe(false);
-});
-
-test("a run's terminal keeps working beside the blueprint terminal", async () => {
-  repo = await createTmpRepo({ commit: true });
-  const { flowId } = seedFlow(
-    home,
-    runnable(
-      [agent("p1"), gate("g1", { settings: { instruction: "Check the plan" } })],
-      [thenWire("p1", "g1")],
-    ),
-    repo.path,
-  );
-  const window = await launch();
-  await openOn(window, flowId);
-  await showPane(window, flowId);
-
-  await buildAndRun(window, home, "beside");
-  await expect(window.getByTestId("wait-panel")).toBeVisible({ timeout: 30_000 });
-  const [started] = rows<{ tmux_name: string }>(
-    `SELECT run_sessions.tmux_name FROM runs JOIN run_sessions ON run_sessions.run_id = runs.id
-      ORDER BY runs.created_at DESC, runs.rowid DESC LIMIT 1`,
-  );
-  if (started === undefined) throw new Error("no run was recorded");
-  const runSession = started.tmux_name;
-  await window.getByTestId("run-tab-terminal").click();
-  await expect(window.getByTestId("terminal-view")).toContainText(`Fake Claude in ${runSession}`, {
-    timeout: 20_000,
-  });
-
-  await openOn(window, flowId);
-  await expect(window.getByTestId(toggleId)).toHaveAttribute("aria-pressed", "true");
-  await expect(window.getByTestId(paneId)).toContainText(`Fake Claude in ${bpName(flowId)}`, {
-    timeout: 20_000,
-  });
-  expect(await tmuxAlive(bpName(flowId))).toBe(true);
-
-  await window.getByTestId(paneId).locator("textarea.xterm-helper-textarea").focus();
-  await window.keyboard.type("only-in-the-blueprint-pane");
-
-  await expect(window.getByTestId(paneId)).toContainText("only-in-the-blueprint-pane");
-  await expect.poll(() => capture(bpName(flowId))).toContain("only-in-the-blueprint-pane");
-  expect(await capture(runSession)).not.toContain("only-in-the-blueprint-pane");
 });
 
 test("hiding and re-showing the pane keeps one session", async () => {
@@ -582,7 +537,7 @@ test("an edit aimed at another blueprint is refused", async () => {
   expect(await tmuxAlive(bpName(a))).toBe(true);
 });
 
-test("the agent lists builds, leaves a deleted one out, and reads one", async () => {
+test("the agent lists builds, leaves a deleted one out, reads one, and finds none once its workspace is gone", async () => {
   test.setTimeout(120_000);
   repo = await createTmpRepo({ commit: true });
   const { flowId } = seedBlueprint(home, "a", runnable([agent("p1")], []), repo.path);
@@ -596,10 +551,10 @@ test("the agent lists builds, leaves a deleted one out, and reads one", async ()
   await window.getByTestId(pageTestIds.buildDelete(goneId)).click();
   await window.getByTestId(pageTestIds.deletePromptConfirm).click();
   await expect(window.getByTestId(pageTestIds.buildCard(goneId))).toHaveCount(0);
-  expect(rows("SELECT id FROM builds WHERE id = ?", goneId)).toEqual([]);
-  const [kept] = rows<{ dir: string }>("SELECT dir FROM builds WHERE id = ?", keepId);
-  if (kept === undefined) throw new Error("the kept build has no row");
-  const worktreePath = sessionWorktree(kept.dir, "main");
+  expect(buildIdentityOf(home, goneId)).toBeUndefined();
+  expect(buildIdentityOf(home, keepId)).toBeDefined();
+  const keptDir = workspaceDir(home, keepId);
+  const worktreePath = sessionWorktree(keptDir, "main");
   await writeFile(join(worktreePath, "scratch.txt"), "uncommitted\n");
 
   await openOn(window, flowId);
@@ -618,20 +573,13 @@ test("the agent lists builds, leaves a deleted one out, and reads one", async ()
   expect(first.map(({ name }) => name)).toEqual(["list_builds", "read_build"]);
   const listed = first[0]?.result as { ok: boolean; builds: unknown[] };
   expect(listed).toMatchObject({ ok: true });
-  expect(listed.builds).toEqual([
-    {
-      id: keepId,
-      name: "keep",
-      blueprint: flowId,
-      version: expect.any(Number),
-    },
-  ]);
+  expect(listed.builds).toEqual([{ id: keepId, name: "keep" }]);
   const read = first[1]?.result as { ok: boolean; workspace: { tree: string[] } };
   expect(read).toMatchObject({
     ok: true,
     repo: repo.path,
     base: "main",
-    workspace: { path: kept.dir, exists: true },
+    workspace: { path: keptDir, exists: true },
     worktree: { path: worktreePath, exists: true, dirty: true, unpushed: false },
   });
   const tree = read.workspace.tree;
@@ -646,16 +594,15 @@ test("the agent lists builds, leaves a deleted one out, and reads one", async ()
   expect(tree.some((path) => path.startsWith("sessions/main/plugin/"))).toBe(true);
   expect(tree.filter((path) => path.startsWith("main/"))).toEqual([]);
 
-  await rm(kept.dir, { recursive: true, force: true });
+  await rm(keptDir, { recursive: true, force: true });
   await askInPane(window, "read it again");
   await expect(window.getByTestId(paneId)).toContainText("asks done: 2", { timeout: 20_000 });
 
   const second = (await blueprintResults(home)).filter(({ ask }) => ask === 1);
   expect(second.map(({ name }) => name)).toEqual(["read_build"]);
   expect(second[0]?.result).toMatchObject({
-    ok: true,
-    workspace: { path: kept.dir, exists: false, tree: [] },
-    worktree: { path: worktreePath, exists: false, dirty: null, unpushed: null },
+    isError: true,
+    content: [{ type: "text", text: `No build ${keepId}` }],
   });
 });
 

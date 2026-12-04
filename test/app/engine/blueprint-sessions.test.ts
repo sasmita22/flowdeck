@@ -16,7 +16,6 @@ import {
   githubMcpServer,
 } from "../../../src/core/compiler/blueprint-session.js";
 import { hookCommand, shellQuote } from "../../../src/core/compiler/hook-settings.js";
-import type { OpenedSession } from "../../../src/core/run/execute.js";
 import type { BlueprintSessionSpec } from "../../../src/ports/blueprint-sessions.js";
 import { FakeBlueprintSessions } from "../../fakes/fake-blueprint-sessions.js";
 import { FakeConnectorSource } from "../../fakes/fake-connector-source.js";
@@ -25,10 +24,11 @@ import { FakeFlowStore } from "../../fakes/fake-flow-store.js";
 import { FakeGitState } from "../../fakes/fake-git-state.js";
 import { FakeGithubTokenSource } from "../../fakes/fake-github-token.js";
 import { FakePullRequests } from "../../fakes/fake-pull-requests.js";
-import { FakeStore } from "../../fakes/fake-store.js";
-import { FakeWaiter } from "../../fakes/fake-waiter.js";
 import { FakeWorktree } from "../../fakes/fake-worktree.js";
 import { fakeEngineBuildOptions } from "../../fixtures/fake-build-deps.js";
+import { FakeBuildProgressStore } from "../../fakes/fake-build-progress-store.js";
+import { FakeRunFollower } from "../../fakes/fake-run-follower.js";
+import { FakeRunLock } from "../../fakes/fake-run-lock.js";
 
 const isFolder = (path: string) =>
   statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
@@ -84,22 +84,19 @@ describe("engine blueprint sessions", () => {
     overrides: Partial<EngineHandlerOptions> = {},
   ): EngineHandlerOptions => ({
     version: "1.2.3",
-    openStores: () => ({ runs: new FakeStore(), flows: new FakeFlowStore() }),
+    openStores: () => ({ flows: new FakeFlowStore() }),
+    buildProgress: new FakeBuildProgressStore(),
+    runLock: new FakeRunLock(),
+    runFollower: new FakeRunFollower(),
     home: at,
     publish: (push) => pushes.push(push),
     prepareHooks: hooks,
     ...fakeEngineBuildOptions(new NodeFileSystem()),
-    isFolder,
     fs: new NodeFileSystem(),
     connectors: new FakeConnectorSource(),
     run: {
-      fs: new NodeFileSystem(),
       now: Date.now,
-      waiter: new FakeWaiter([]),
       startEvents: async () => ({ events: new FakeEventSource(), stop: async () => undefined }),
-      openSession: async (): Promise<OpenedSession> => {
-        throw new Error("no run starts in these tests");
-      },
     },
     worktree: new FakeWorktree(),
     gitState: new FakeGitState(),
@@ -280,7 +277,7 @@ describe("engine blueprint sessions", () => {
       const deleted = flows.create("A").flowId;
       const kept = flows.create("B").flowId;
       const handler = handlerAt(home, {
-        openStores: () => ({ runs: new FakeStore(), flows }),
+        openStores: () => ({ flows }),
       });
       await call(handler, "blueprint-session-start", { flowId: deleted });
       await call(handler, "blueprint-session-start", { flowId: kept });
@@ -299,7 +296,7 @@ describe("engine blueprint sessions", () => {
       const flows = new FakeFlowStore();
       const flowId = flows.create("A").flowId;
       const handler = handlerAt(home, {
-        openStores: () => ({ runs: new FakeStore(), flows }),
+        openStores: () => ({ flows }),
       });
 
       expect(await call(handler, "delete-flow", { flowId })).toBeNull();
@@ -360,16 +357,16 @@ describe("engine blueprint sessions", () => {
     it("still reattaches when the sweep fails", async () => {
       await leftover(home, "flow-a");
       vi.spyOn(sessions, "stop").mockRejectedValue(new Error("tmux gone"));
-      const runs = new FakeStore();
-      const listRuns = vi.spyOn(runs, "listRuns");
+      const buildProgress = new FakeBuildProgressStore();
+      const listPendingBuilds = vi.spyOn(buildProgress, "listPendingBuilds");
       const handler = handlerAt(home, {
-        openStores: () => ({ runs, flows: new FakeFlowStore() }),
+        buildProgress,
         homeLock: { acquire: async () => true },
       });
 
       await handler.startUp();
 
-      expect(listRuns).toHaveBeenCalled();
+      expect(listPendingBuilds).toHaveBeenCalled();
     });
 
     it("leaves leftover sessions alone while another Flowdeck holds the home", async () => {
