@@ -20,12 +20,13 @@ import { lower, type ManifestContainer } from "../../../src/core/compiler/lower.
 import { orchestratorSkill } from "../../../src/core/compiler/orchestrator.js";
 import { standardRules } from "../../../src/core/compiler/standard-rules.js";
 import { sessionStates } from "../../../src/core/run/session-states.js";
-import type { Flow } from "../../../src/core/flow/schema.js";
+import { parseFlow, type Flow } from "../../../src/core/flow/schema.js";
 import { newCanvasFlow } from "../../../src/app/renderer/canvas/store.js";
 import {
   agent,
   flow,
   flowSettings,
+  gate,
   sessionsWorkflow,
   thenWire,
   twoSessionWorkflow,
@@ -782,7 +783,7 @@ describe("emit per container", () => {
       "## Session states",
       "",
       '- `$FD_SESSION_STATES` names a file with one line per session container: its tmux name (the value of its `FD_SESSION_<SLUG>_TMUX`), then its state. Read it with `cat "$FD_SESSION_STATES"`.',
-      "- States: `not-started` (its session is not started), `running` (one of its steps is next), `waiting` (its session is up and none of its steps is next yet), `done` (every Agent step of it finished), `failed` (a step of it failed, or its tmux ended before it was done).",
+      "- States: `not-started` (its session is not started), `running` (one of its steps is next), `waiting` (its session is up and none of its steps is next yet), `done` (it reported its end, finished or stopped; one holding neither an Agent nor a Gate is done without a session), `failed` (a step of it failed, or its tmux ended before it was done).",
       "- A session that sent you a question and ended its turn reads `running`; your reply wakes it.",
       "",
     ].join("\n");
@@ -800,6 +801,31 @@ describe("emit per container", () => {
       expect([...line.matchAll(/`([a-z-]+)`/g)].map(([, word]) => word)).toEqual([
         ...sessionStates,
       ]);
+    });
+
+    it("tells the workspace session a container holding only a Gate is done once it reported its end", async () => {
+      const base = sessionsWorkflow([
+        { name: "gamma", repo: "/repos/gamma", branch: "main", members: [] },
+      ]);
+      const gateOnly = parseFlow({
+        ...base,
+        nodes: [...base.nodes, gate("session-1-gate", { settings: { instruction: "Go on?" } })],
+        wires: [
+          ...base.wires.filter((each) => each.from.node !== "session-1-start"),
+          thenWire("session-1-start", "session-1-gate"),
+          thenWire("session-1-gate", "session-1-stop"),
+        ],
+        containers: base.containers.map((container) =>
+          container.id === "session-1"
+            ? { ...container, nodes: [...container.nodes, "session-1-gate"] }
+            : container,
+        ),
+      });
+      const { summary } = summaryOf(fileAt(await laidDown(gateOnly), "workspace/CLAUDE.md"));
+      const line = summary.split("\n").find((each) => each.startsWith("- States: ")) ?? "";
+
+      expect(line).not.toContain("every Agent step");
+      expect(line).toContain("`done` (it reported its end, finished or stopped;");
     });
 
     it("lays down no build without session containers", async () => {

@@ -1,3 +1,4 @@
+import { loopDecisions } from "../run/run-folder.js";
 import { stopMarker } from "../run/stop-marker.js";
 import type { BuildReport } from "./build-report.js";
 import {
@@ -11,6 +12,7 @@ import {
 import type { BuildFile, Manifest, ManifestContainer, ManifestNode } from "./lower.js";
 import { stopsTheRun } from "../run/stop-marker.js";
 import { producedRows } from "../nodes/agent/execute.js";
+import { containerRoundLine } from "./flowdeck-plugin.js";
 import { reportSection } from "./orchestrator.js";
 import { containerRoot, pieceOf } from "./pieces.js";
 import { scopeLine, scopeOf } from "./scope-line.js";
@@ -236,6 +238,20 @@ const checkContainer = (
       "report",
       `the report to the workspace session in ${container.name}'s orchestrator is missing or altered`,
     );
+  if (container.kind !== "session") return;
+  for (const node of container.nodes.filter((each) => each.type === "loop")) {
+    const step = stepLines.find((candidate) => candidate.id === node.id);
+    const lines = loopDecisions.map(
+      (decision) =>
+        `\`${containerRoundLine(laidScope?.workspace ?? "", container.slug, node.id, decision)}\``,
+    );
+    if (step !== undefined && !lines.every((line) => step.line.includes(line)))
+      fail(
+        orchestratorPath,
+        "round",
+        `the step line of Loop NODE ${node.id} in ${container.name} lost a line that records its round`,
+      );
+  }
 };
 
 const workspaceClaudeMdPath = `${containerRoot({ kind: "workspace", slug: "workspace" })}/CLAUDE.md`;

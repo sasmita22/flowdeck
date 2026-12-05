@@ -1,4 +1,4 @@
-import type { ContainerEnd } from "../run/run-folder.js";
+import type { ContainerEnd, LoopDecision } from "../run/run-folder.js";
 import { workspaceFolder } from "../run/workspace.js";
 import { canonicalJson } from "./canonical-json.js";
 import { sessionStatesVariable, shellQuote, type HookSettings } from "./hook-settings.js";
@@ -29,6 +29,22 @@ export const containerReportLine = (ws: string, slug: string, end: ContainerEnd)
     shellQuote(ws),
     shellQuote(slug),
     end,
+  ].join(" ");
+
+export const containerRoundLine = (
+  ws: string,
+  slug: string,
+  loop: string,
+  decision: LoopDecision,
+): string =>
+  [
+    "node",
+    shellQuote(`${ws}/${flowdeckPluginFolder}/${workspaceRunFile}`),
+    "round",
+    shellQuote(ws),
+    shellQuote(slug),
+    shellQuote(loop),
+    decision,
   ].join(" ");
 
 export const containerHubLine = (ws: string): string =>

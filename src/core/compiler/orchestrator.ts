@@ -2,8 +2,9 @@ import { handoffFolderLine } from "../flow/handoff.js";
 import type { Wire } from "../flow/schema.js";
 import { agentPrompt, agentTurnNode, agentType, producedRows } from "../nodes/agent/execute.js";
 import { producersOf } from "../nodes/branch/execute.js";
+import type { LoopDecision } from "../run/run-folder.js";
 import { stopMarker } from "../run/stop-marker.js";
-import { containerHubLine, containerReportLine } from "./flowdeck-plugin.js";
+import { containerHubLine, containerReportLine, containerRoundLine } from "./flowdeck-plugin.js";
 import type { BuildFile, ManifestContainer, ManifestNode } from "./lower.js";
 import { pieceOf } from "./pieces.js";
 import { scopeLine, type ScopeParts } from "./scope-line.js";
@@ -112,7 +113,11 @@ export function orchestratorSkill(manifest: OrchestratorManifest, scope: ScopePa
           settings.onCap === "ask"
             ? "ask in the chat what to do"
             : `stop the run as failed: ${stopInstruction(node.id)}`;
-        return `repeat the steps inside it (${nodeList(inside(nodes, node.id))}) until ${text(settings.condition)}, at most ${String(settings.cap)} rounds; at the cap, ${atCap}.`;
+        const repeat = `repeat the steps inside it (${nodeList(inside(nodes, node.id))}) until ${text(settings.condition)}, at most ${String(settings.cap)} rounds; at the cap, ${atCap}.`;
+        if (!session) return repeat;
+        const round = (decision: LoopDecision) =>
+          `\`${containerRoundLine(scope.workspace, slug, node.id, decision)}\``;
+        return `${repeat} After each round, the last one included, record its decision: run ${round("done")} if ${text(settings.condition)}, otherwise run ${round("continue")}.`;
       }
       case "branch": {
         const paths = `if yes, go to ${nodeList(outOf(wires, node.id, "yes"))}; if no, go to ${nodeList(outOf(wires, node.id, "no"))}.`;

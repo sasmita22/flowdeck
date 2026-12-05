@@ -3,9 +3,15 @@ import { containerStartLine } from "../compiler/flowdeck-plugin.js";
 import { markerOf } from "./agent-calls.js";
 import type { NodeType } from "../flow/schema.js";
 import { registry } from "../nodes/registry.js";
-import { resumeCommand, type ContainerEnd, type EventLine, type RunState } from "./run-folder.js";
+import {
+  loopRoundOf,
+  resumeCommand,
+  type ContainerEnd,
+  type EventLine,
+  type RunState,
+} from "./run-folder.js";
 import { reportOf } from "./activity.js";
-import { handsOnByReport } from "./session-states.js";
+import { gateOnly, handsOnByReport } from "./session-states.js";
 import { agentOutcomes } from "./workspace-reader.js";
 import { sessionWorktree } from "./workspace.js";
 
@@ -57,19 +63,34 @@ function after(flow: FlowData, step: Step): string[] {
   return containerEntries(flow, containerOf(flow, step.container)?.next ?? []);
 }
 
+function entryGate(flow: FlowData, slug: string): string | undefined {
+  const seen = new Set<string>();
+  const queue = entriesOf(flow, slug);
+  for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const step = stepOf(flow, id);
+    if (step?.type === "gate") return id;
+    queue.push(...(step?.next ?? []));
+  }
+  return undefined;
+}
+
 function agentsFrom(flow: FlowData, ids: readonly string[]): string[] {
-  const found: string[] = [];
+  const found = new Set<string>();
   const seen = new Set<string>();
   const visit = (id: string): void => {
     if (seen.has(id)) return;
     seen.add(id);
     const step = stepOf(flow, id);
     if (step === undefined) return;
-    if (step.type === "agent") found.push(id);
+    const gate = gateOnly(flow, step.container) ? entryGate(flow, step.container) : undefined;
+    if (gate !== undefined) found.add(gate);
+    else if (step.type === "agent") found.add(id);
     else after(flow, step).forEach(visit);
   };
   ids.forEach(visit);
-  return found;
+  return [...found];
 }
 
 export const firstSteps = (flow: FlowData): string[] =>
@@ -85,32 +106,36 @@ const outPorts = (step: Step): number =>
 
 type TakenPath = (step: Step) => string[] | undefined;
 
-function leaves(flow: FlowData, step: Step, taken: TakenPath): boolean {
+type Walk = { taken: TakenPath; decided: (loop: string) => boolean };
+
+function leaves(flow: FlowData, step: Step, walk: Walk): boolean {
   const onward = step.next.filter((id) => stepOf(flow, id)?.parent !== step.node);
-  if (onward.length > 0) return onward.every((id) => endsAt(flow, id, taken));
+  if (onward.length > 0) return onward.every((id) => endsAt(flow, id, walk));
   const parent = stepOf(flow, step.parent);
-  return parent === undefined || leaves(flow, parent, taken);
+  if (parent === undefined) return true;
+  if (parent.type === "loop" && !walk.decided(parent.node)) return false;
+  return leaves(flow, parent, walk);
 }
 
-function endsAt(flow: FlowData, id: string, taken: TakenPath): boolean {
+function endsAt(flow: FlowData, id: string, walk: Walk): boolean {
   const step = stepOf(flow, id);
   if (step === undefined || step.type === "agent") return false;
   if (step.type === "output") return true;
   if (step.type === "branch") {
-    const path = taken(step);
+    const path = walk.taken(step);
     if (path !== undefined) {
       return path.length === 0
-        ? leaves(flow, { ...step, next: [] }, taken)
-        : path.every((to) => endsAt(flow, to, taken));
+        ? leaves(flow, { ...step, next: [] }, walk)
+        : path.every((to) => endsAt(flow, to, walk));
     }
     const unwired = step.next.length < outPorts(step);
     return (
-      (unwired && leaves(flow, { ...step, next: [] }, taken)) ||
-      step.next.some((to) => endsAt(flow, to, taken))
+      (unwired && leaves(flow, { ...step, next: [] }, walk)) ||
+      step.next.some((to) => endsAt(flow, to, walk))
     );
   }
   const body = step.next.filter((to) => stepOf(flow, to)?.parent === step.node);
-  return body.length > 0 ? body.every((to) => endsAt(flow, to, taken)) : leaves(flow, step, taken);
+  return body.length > 0 ? body.every((to) => endsAt(flow, to, walk)) : leaves(flow, step, walk);
 }
 
 const fencedJson = /```json[^\n]*\n([\s\S]*?)```/g;
@@ -138,16 +163,50 @@ const takenPath =
     return answer ? branch.yes : branch.no;
   };
 
-export function reachedStop(flow: FlowData, slug: string, events: readonly EventLine[]): boolean {
+const loopDecided = (flow: FlowData, events: readonly EventLine[]) => {
+  const rounds = events.flatMap((line) => loopRoundOf(line) ?? []);
+  return (loop: string): boolean => {
+    const decisions = rounds.filter(({ node }) => node === loop).map(({ decision }) => decision);
+    if (decisions.at(-1) === "done") return true;
+    const continues = decisions.length - decisions.lastIndexOf("done") - 1;
+    const cap = flow.loops.find(({ node }) => node === loop)?.cap;
+    return cap !== undefined && continues >= cap;
+  };
+};
+
+function walksToStop(
+  flow: FlowData,
+  slug: string,
+  events: readonly EventLine[],
+  decided: Walk["decided"],
+): boolean {
   const own = new Set(
     flow.steps.filter((step) => step.container === slug).map((step) => step.node),
   );
   const outcomes = agentOutcomes(events);
+  const walk = { taken: takenPath(outcomes), decided };
+  if (gateOnly(flow, slug)) return entriesOf(flow, slug).every((id) => endsAt(flow, id, walk));
   const last = outcomes.filter(({ node }) => own.has(node)).at(-1);
   const step = stepOf(flow, last?.node ?? null);
-  return (
-    last?.event === "PostToolUse" && step !== undefined && leaves(flow, step, takenPath(outcomes))
-  );
+  return last?.event === "PostToolUse" && step !== undefined && leaves(flow, step, walk);
+}
+
+export const reachedStop = (flow: FlowData, slug: string, events: readonly EventLine[]): boolean =>
+  walksToStop(flow, slug, events, loopDecided(flow, events));
+
+export function openLoop(
+  flow: FlowData,
+  slug: string,
+  events: readonly EventLine[],
+): string | undefined {
+  const decided = loopDecided(flow, events);
+  let open: string | undefined;
+  const noting = (loop: string): boolean => {
+    const done = decided(loop);
+    if (!done) open ??= loop;
+    return done;
+  };
+  return walksToStop(flow, slug, events, noting) ? undefined : open;
 }
 
 const allow = (state: RunState | undefined): Decision => ({ kind: "allow", state });

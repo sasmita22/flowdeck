@@ -18,7 +18,11 @@ import { TmuxSessionHost } from "../src/adapters/tmux/tmux-session-host.js";
 import { relockBuild } from "../src/core/compiler/build.js";
 import { canonicalJson } from "../src/core/compiler/canonical-json.js";
 import { flowDataPath, flowDataSchema, type FlowData } from "../src/core/compiler/flow-data.js";
-import { containerStartLine, runCloseLine } from "../src/core/compiler/flowdeck-plugin.js";
+import {
+  containerRoundLine,
+  containerStartLine,
+  runCloseLine,
+} from "../src/core/compiler/flowdeck-plugin.js";
 import { sessionEnvNames } from "../src/core/compiler/hook-settings.js";
 import { markerOf } from "../src/core/run/agent-calls.js";
 import {
@@ -27,6 +31,7 @@ import {
   decide,
   endContainer,
   firstSteps,
+  openLoop,
   reachedStop,
   type WorkspaceCall,
 } from "../src/core/run/enforce.js";
@@ -38,6 +43,8 @@ import {
   containerEnds,
   editRefusal,
   eventLine,
+  loopDecisions,
+  loopRoundLine,
   markCleared,
   openRun,
   renderStateMd,
@@ -599,15 +606,64 @@ async function reportContainer(ws: string, slug?: string, end?: string): Promise
         `Container ${slug} already reported ${earlier}; send the workspace session that line again instead`,
       );
     }
-    if (ended === "finished" && !reachedStop(flow, slug, eventsOf(ws, ticket))) {
+    const events = eventsOf(ws, ticket);
+    if (ended === "finished" && !reachedStop(flow, slug, events)) {
+      const loop = openLoop(flow, slug, events);
       throw new Refusal(
-        `Container ${slug} has not reached its Stop step, so it is not finished; go on with its next step`,
+        loop === undefined
+          ? `Container ${slug} has not reached its Stop step, so it is not finished; go on with its next step`
+          : `Container ${slug} is still inside Loop NODE ${loop}: its latest recorded round is not done and the Loop has not reached its cap, so it is not finished. If the round you just ran is not recorded yet, record it with \`${containerRoundLine(ws, slug, loop, "done")}\` when the Loop's condition holds, otherwise with \`${containerRoundLine(ws, slug, loop, "continue")}\`. Then run the next round, or report finished once its latest round records done or the Loop reaches its cap.`,
       );
     }
     const hubName = recordedHubName(state);
     writeState(ws, endContainer(flow, state, slug, ended));
     await writeSessionStates(ws, ticket);
     return reportedLine(slug, ended, hubName);
+  });
+}
+
+async function recordRound(
+  ws: string,
+  slug?: string,
+  loop?: string,
+  decision?: string,
+): Promise<string> {
+  const decided = loopDecisions.find((each) => each === decision);
+  if (slug === undefined || loop === undefined || decided === undefined) {
+    throw new Refusal(
+      `round needs a container slug, a Loop's NODE id and continue or done, as in ${containerRoundLine(ws, "<slug>", "<loop>", "continue")}`,
+    );
+  }
+  const flow = readFlow(ws);
+  if (!flow.containers.some((each) => each.slug === slug && each.kind === "session")) {
+    throw new Refusal(`No session container is called ${slug}`);
+  }
+  if (
+    !flow.steps.some(
+      (step) => step.node === loop && step.type === "loop" && step.container === slug,
+    )
+  ) {
+    throw new Refusal(
+      `NODE ${loop} is not a Loop of container ${slug}; record the round of the Loop whose step line gave you this command`,
+    );
+  }
+  const ticket = activeName(ws);
+  if (ticket === undefined) throw new Refusal("No run is in progress");
+  const caller = text(process.env["CLAUDE_CODE_SESSION_ID"]);
+  return withRunLock(runFolder(ws, ticket), () => {
+    const refusal = containerSessionRefusal(
+      ws,
+      readState(ws, ticket),
+      slug,
+      caller,
+      `The round of Loop NODE ${loop}`,
+    );
+    if (refusal !== undefined) throw new Refusal(refusal);
+    appendFileSync(
+      `${runFolder(ws, ticket)}/events.jsonl`,
+      `${JSON.stringify(loopRoundLine(new Date().toISOString(), caller ?? "", loop, decided))}\n`,
+    );
+    return `Recorded ${decided} for Loop NODE ${loop}. Go on as the Loop's step line says.`;
   });
 }
 
@@ -766,6 +822,7 @@ const commands: Record<string, (ws: string, args: string[]) => Promise<string>> 
     return startContainer(ws, slug);
   },
   report: async (ws, [slug, end]) => reportContainer(ws, slug, end),
+  round: async (ws, [slug, loop, decision]) => recordRound(ws, slug, loop, decision),
   hub: async (ws) => {
     const ticket = activeName(ws);
     if (ticket === undefined) throw new Refusal("No run is in progress");
