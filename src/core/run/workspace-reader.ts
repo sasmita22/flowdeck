@@ -9,10 +9,12 @@ import {
   resumeCommand,
   runFolder,
   runStateSchema,
+  sessionStatesFile,
   ticketSchema,
   type EventLine,
   type RunState,
 } from "./run-folder.js";
+import { parseSessionStates } from "./session-states.js";
 import { runsFolder } from "./workspace.js";
 
 type ReaderFileSystem = {
@@ -93,7 +95,7 @@ export function parseRunId(runId: string): { workspaceId: string; name: string }
   return ticketSchema.safeParse(name).success ? { workspaceId, name } : undefined;
 }
 
-const fullEventLines = (content: string): EventLine[] =>
+export const fullEventLines = (content: string): EventLine[] =>
   content
     .split("\n")
     .slice(0, -1)
@@ -108,19 +110,22 @@ const fullEventLines = (content: string): EventLine[] =>
 
 const outcomes = new Set(["PostToolUse", "PostToolUseFailure"]);
 
-function latestOutcomes(events: readonly EventLine[]): Map<string, string> {
-  const latest = new Map<string, string>();
-  for (const { event, payload } of events) {
-    if (event === null || !outcomes.has(event)) continue;
-    if (payload["tool_name"] !== "Agent" || typeof payload["agent_id"] === "string") continue;
+export function agentOutcomes(
+  events: readonly EventLine[],
+): { node: string; event: string; payload: EventLine["payload"] }[] {
+  return events.flatMap(({ event, payload }) => {
+    if (event === null || !outcomes.has(event)) return [];
+    if (payload["tool_name"] !== "Agent" || typeof payload["agent_id"] === "string") return [];
     const input = payload["tool_input"];
     const prompt =
       typeof input === "object" && input !== null && "prompt" in input ? input.prompt : undefined;
     const marker = markerOf(typeof prompt === "string" ? prompt : "");
-    if ("nodeId" in marker) latest.set(marker.nodeId, event);
-  }
-  return latest;
+    return "nodeId" in marker ? [{ node: marker.nodeId, event, payload }] : [];
+  });
 }
+
+export const latestOutcomes = (events: readonly EventLine[]): Map<string, string> =>
+  new Map(agentOutcomes(events).map(({ node, event }) => [node, event]));
 
 function stepStatesOf(flow: FlowData, state: RunState, events: readonly EventLine[]) {
   const latest = latestOutcomes(events);
@@ -132,6 +137,14 @@ function stepStatesOf(flow: FlowData, state: RunState, events: readonly EventLin
   return flow.steps
     .filter((step) => step.type === "agent")
     .map((step) => ({ node: step.node, state: stateOf(step.node) }));
+}
+
+async function readSessions(
+  fs: ReaderFileSystem,
+  folder: string,
+): Promise<WorkspaceRunDetail["sessions"]> {
+  const path = `${folder}/${sessionStatesFile}`;
+  return (await fs.exists(path)) ? parseSessionStates(await fs.readFile(path)) : [];
 }
 
 async function readEvents(fs: ReaderFileSystem, folder: string): Promise<EventLine[]> {
@@ -158,6 +171,7 @@ export async function readRunDetail(
     resumeCommand: state.sessionId === null ? null : resumeCommand(ws, state.sessionId),
     events,
     steps: stepStatesOf(flow, state, events),
+    sessions: await readSessions(fs, runFolder(ws, parts.name)),
   };
 }
 

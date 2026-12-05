@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { flowdeckPluginFiles } from "../../../src/core/compiler/flowdeck-plugin.js";
-import { hookSettings } from "../../../src/core/compiler/hook-settings.js";
+import {
+  containerHubLine,
+  containerStartLine,
+  runCloseLine,
+  flowdeckPluginFiles,
+} from "../../../src/core/compiler/flowdeck-plugin.js";
+import {
+  hookSettings,
+  sessionStatesVariable,
+  shellQuote,
+} from "../../../src/core/compiler/hook-settings.js";
 
 const ws = "/fd-home/workspaces/b-login";
 const workspaceRunScript = "module.exports = 'workspace run';\n";
@@ -139,6 +148,70 @@ describe("flowdeckPluginFiles", () => {
         expect(line).not.toContain("$ARGUMENTS");
       }
     });
+
+    describe("the run skill and the session containers", () => {
+      const lines = () => skill("run").split("\n");
+      const lineWith = (...words: string[]) =>
+        lines().find((line) => words.every((word) => line.includes(word))) ?? "";
+
+      it("sends the hub to the workspace CLAUDE.md for the session list, the session states and the messaging rules", () => {
+        const line = lineWith(`${ws}/workspace/CLAUDE.md`);
+
+        expect(line).not.toBe("");
+        expect(line).toContain("session list");
+        expect(line).toContain("session states");
+        expect(line).toContain("messaging rules");
+      });
+
+      it("has the hub dispatch only the workspace container's steps itself", () => {
+        const line = lineWith("workspace container", "dispatch");
+
+        expect(line).toContain(`${ws}/workspace`);
+        expect(line).not.toContain("<slug>");
+        expect(line).toContain("`subagent_type` `<prefix>:<piece>`");
+        expect(line).toContain("`NODE <id>`");
+      });
+
+      it("has the hub run the start line next prints for a session container's step, and leaves its steps to that container's own session", () => {
+        const line = lineWith("session container", "start line");
+
+        expect(line).toContain("`next` prints");
+        expect(line).toContain("own session runs its steps");
+      });
+
+      it("has the hub end its turn while only started session containers' steps are left, and act on each kind of report", () => {
+        const all = lines();
+        const at = all.findIndex(
+          (line) => line.includes("session container") && line.includes("end your turn"),
+        );
+
+        expect(at).toBeGreaterThan(-1);
+        expect(all.slice(at, at + 6)).toEqual([
+          `   - When every step \`next\` lists belongs to a session container whose session is started, end your turn; each container's session messages you one line when its run ends. On each message, read \`$${sessionStatesVariable}\`, then:`,
+          "     - `<slug> finished`: run `next` again.",
+          "     - `<slug> stopped at NODE <id>: <what the step shows>`: show it to the user, then close the run (step 4).",
+          `     - \`<slug> refused: <reason>\`: show the reason and what \`${script} status "${ws}"\` prints to the user, and end your turn; never close a failed run.`,
+          "     - Any other message: answer it by the messaging rules in CLAUDE.md.",
+          "   - Repeat until no step is left.",
+        ]);
+      });
+
+      it("has the hub start no step and close the run when next says a container stopped it", () => {
+        const all = lines();
+        const at = all.findIndex((line) => line.startsWith("3. Ask for the next steps"));
+
+        expect(all[at + 1]).toBe(
+          "   - If `next` says a container stopped the run, start no step: tell the user, then close the run (step 4).",
+        );
+      });
+
+      it("no longer tells the hub to cd into a session container's worktree and dispatch its step", () => {
+        const text = skill("run");
+
+        expect(text).not.toContain(`${ws}/<slug>`);
+        expect(text).not.toContain("cd` into its container's worktree");
+      });
+    });
   });
 
   describe("hooks", () => {
@@ -154,6 +227,10 @@ describe("flowdeckPluginFiles", () => {
       expect(commandsOn("SessionStart")).toContain(fromPlugin("session-start"));
     });
 
+    it("ends each session through the workspace script and logs its end", () => {
+      expect(commandsOn("SessionEnd")).toStrictEqual([fromPlugin("session-end"), runLogFromPlugin]);
+    });
+
     it("logs the run on exactly the events the container hooks log it on", () => {
       const runLogEvents = Object.entries(hookSettings("socket", "run-log").hooks)
         .filter(([, entries]) =>
@@ -167,6 +244,47 @@ describe("flowdeckPluginFiles", () => {
         .sort();
 
       expect(logged).toStrictEqual(runLogEvents);
+      expect(logged).toContain("SessionEnd");
     });
+  });
+});
+
+describe("runCloseLine", () => {
+  it("runs the workspace script's close mode for the workspace, every part quoted", () => {
+    expect(runCloseLine("/w s")).toBe(
+      [
+        "node",
+        shellQuote("/w s/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs"),
+        "close",
+        shellQuote("/w s"),
+      ].join(" "),
+    );
+  });
+});
+
+describe("containerStartLine", () => {
+  it("runs the workspace script's start mode for the container, every part quoted", () => {
+    expect(containerStartLine("/w s", "ios")).toBe(
+      [
+        "node",
+        shellQuote("/w s/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs"),
+        "start",
+        shellQuote("/w s"),
+        shellQuote("ios"),
+      ].join(" "),
+    );
+  });
+});
+
+describe("containerHubLine", () => {
+  it("runs the workspace script's hub mode, every part quoted", () => {
+    expect(containerHubLine("/w s")).toBe(
+      [
+        "node",
+        shellQuote("/w s/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs"),
+        "hub",
+        shellQuote("/w s"),
+      ].join(" "),
+    );
   });
 });

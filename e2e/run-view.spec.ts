@@ -118,6 +118,31 @@ test("Runs lists the runs a workspace holds, and a run's page shows its steps, b
   for (const gone of [pageTestIds.runStory, pageTestIds.runResume, "run-again"]) {
     await expect(window.getByTestId(gone)).toHaveCount(0);
   }
+  await expect(window.getByTestId(pageTestIds.runSessions)).toHaveCount(0);
+  await expect(window.getByText("Sessions", { exact: true })).toHaveCount(0);
+});
+
+test("A run's page lists each container session with its state", async () => {
+  const window = await launch();
+  const { buildId } = await built(window);
+  const runId = writeRunFolder(home, buildId, "FD-7", {
+    state: { status: "running", sessionId },
+    sessionStates: "fd-b1-web running\nfd-b1-ios not-started\n",
+  });
+
+  await openRun(window, runId);
+
+  await expect(window.getByTestId(pageTestIds.runSessions)).toBeVisible({ timeout: watchMs });
+  await expect(window.getByText("Sessions", { exact: true })).toBeVisible();
+  for (const [name, state] of [
+    ["fd-b1-web", "running"],
+    ["fd-b1-ios", "not-started"],
+  ] as const) {
+    const row = window.getByTestId(pageTestIds.runSession(name));
+    await expect(row, name).toHaveAttribute("data-state", state);
+    await expect(row, name).toContainText(name);
+    await expect(row, name).toContainText(state);
+  }
 });
 
 test("A run with no session yet says not started instead of a resume command", async () => {

@@ -156,6 +156,8 @@ export const pageTestIds = {
   runBrief: "run-brief",
   runSteps: "run-steps",
   runStep: (node: string) => `run-step-${node}`,
+  runSessions: "run-sessions",
+  runSession: (name: string) => `run-session-${name}`,
   runEvents: "run-events",
   runResumeCommand: "run-resume-command",
   runResumeCopy: "run-resume-copy",

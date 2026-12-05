@@ -1,5 +1,6 @@
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -199,6 +200,100 @@ describe("the fake Claude session", () => {
     const cli = new ClaudeCli({ sessions, readyTimeoutMs: 2000 });
 
     await expect(cli.waitUntilReady(name)).resolves.toBeUndefined();
+  });
+
+  describe("as the claude command", () => {
+    const fakeIn = async () => {
+      dir = await mkdtemp(join(tmpdir(), "fd-fake-session-"));
+      const bin = join(dir, "bin");
+      await writeFakeClaude(bin);
+      return bin;
+    };
+    const linesOf = async (path: string) =>
+      (await readFile(path, "utf8").catch(() => ""))
+        .split("\n")
+        .filter((line) => line !== "")
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+    const agents = (bin: string) =>
+      spawnSync(process.execPath, [join(bin, "fake-claude.cjs"), "agents", "--json"], {
+        encoding: "utf8",
+      });
+
+    it("answers agents --json with the agents.json beside it", async () => {
+      const bin = await fakeIn();
+      const listed = [{ sessionId: "s-hub", name: "hub-name" }];
+      await writeFile(join(bin, "agents.json"), JSON.stringify(listed));
+
+      const result = agents(bin);
+
+      expect(result.status).toBe(0);
+      expect(JSON.parse(result.stdout)).toEqual(listed);
+    });
+
+    it("answers agents --json with an empty list when there is no agents.json", async () => {
+      const result = agents(await fakeIn());
+
+      expect(result.status).toBe(0);
+      expect(JSON.parse(result.stdout)).toEqual([]);
+    });
+
+    const startIn = async (bin: string, session: string[], env: Record<string, string>) => {
+      const command = [
+        process.execPath,
+        join(bin, "fake-claude.cjs"),
+        ...session,
+        "--name",
+        name,
+        "--settings",
+        join(dir ?? "", "settings.json"),
+        "--plugin-dir",
+        join(dir ?? "", "plugin"),
+        "--add-dir",
+        join(dir ?? "", "workspace"),
+        "--append-system-prompt",
+        "Rules.",
+      ]
+        .map(shellQuote)
+        .join(" ");
+      const sessions = new TmuxSessionHost({ socketName: name });
+      await sessions.start(name, dir ?? "", command, env);
+      return sessions;
+    };
+
+    it.each([
+      ["--session-id", ["--session-id", "s-alpha"]],
+      ["--resume", ["--resume", "s-alpha"]],
+    ])("records a start with %s, its argv and its session variables", async (_flag, session) => {
+      const bin = await fakeIn();
+      const env = {
+        FD_SESSION_BETA_TMUX: "fd-mt-beta",
+        FD_SESSION_GAMMA_TMUX: "fd-mt-gamma",
+        CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
+      };
+
+      await startIn(bin, session, env);
+
+      await expect.poll(async () => (await linesOf(join(bin, "starts.jsonl"))).length).toBe(1);
+      const [start] = await linesOf(join(bin, "starts.jsonl"));
+      expect(start?.["argv"]).toEqual(expect.arrayContaining([...session, "--name", name]));
+      expect(start?.["argv"]).toEqual(
+        expect.arrayContaining(["--plugin-dir", "--add-dir", "--append-system-prompt"]),
+      );
+      expect(start?.["env"]).toEqual(env);
+    });
+
+    it("records each prompt the session receives with its name", async () => {
+      const bin = await fakeIn();
+      const sessions = await startIn(bin, ["--session-id", "s-alpha"], {});
+      const cli = new ClaudeCli({ sessions, readyTimeoutMs: 5000 });
+      await cli.waitUntilReady(name);
+
+      await cli.sendPrompt(name, "/alpha:run");
+
+      await expect
+        .poll(async () => linesOf(join(bin, "prompts.jsonl")))
+        .toEqual([{ name, prompt: "/alpha:run" }]);
+    });
   });
 
   const runFake = async (

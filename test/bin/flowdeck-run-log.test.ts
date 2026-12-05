@@ -229,6 +229,23 @@ describe("flowdeck-run-log, with the app closed", () => {
       });
     });
 
+    it("keeps the hub's session id when a container session logs, and logs its events", () => {
+      const state: RunState = {
+        ...opened(ws),
+        sessionId: "s-hub",
+        sessions: { alpha: { name: "fd-w1-alpha", sessionId: "s-alpha" } },
+      };
+      writeFileSync(`${folder()}/state.json`, canonicalJson(state));
+
+      runHook(ws, JSON.stringify({ ...sessionStart, session_id: "s-alpha" }));
+      runHook(ws, JSON.stringify({ ...stop, session_id: "s-alpha" }));
+
+      expect(runStateSchema.parse(JSON.parse(stateJson())).sessionId).toBe("s-hub");
+      expect(
+        eventLines().map((line) => (JSON.parse(line) as { sessionId: string }).sessionId),
+      ).toEqual(["s-alpha", "s-alpha"]);
+    });
+
     it("logs a session start from an older build's hook that still passes --app-session", () => {
       const result = runHook(ws, JSON.stringify(sessionStart), ["--app-session"]);
 

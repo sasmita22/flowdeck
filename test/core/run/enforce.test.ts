@@ -5,12 +5,15 @@ import { parseFlow, type Flow } from "../../../src/core/flow/schema.js";
 import {
   afterStep,
   decide,
+  endContainer,
   firstSteps,
   nextSteps,
+  reachedStop,
   type EnforceContext,
   type WorkspaceCall,
 } from "../../../src/core/run/enforce.js";
-import type { RunState } from "../../../src/core/run/run-folder.js";
+import { containerStartLine } from "../../../src/core/compiler/flowdeck-plugin.js";
+import { resumeCommand, type EventLine, type RunState } from "../../../src/core/run/run-folder.js";
 import { branchingWorkflow, sessionsWorkflow, wire } from "../../fixtures/flow-builders.js";
 
 const ws = "/fd/workspaces/b1";
@@ -51,19 +54,21 @@ const running = (frontier: string[], patch: Partial<RunState> = {}): RunState =>
   worktree: `${ws}/main`,
   step: null,
   sessionName: null,
-  sessionId: "s-1",
+  sessionId: "s-hub",
   status: "running",
   frontier,
   branches: { main: "feature/x", web: "feature/y" },
   retries: {},
   failed: null,
+  sessions: { main: { name: "fd-b1-main", sessionId: "s-main" } },
   ...patch,
 });
 
-const dispatch = (node: string): WorkspaceCall => ({
+const dispatch = (node: string, sessionId = "s-main"): WorkspaceCall => ({
   tool: "Agent",
   prompt: `NODE ${node}\nDo the step.`,
   inSubagent: false,
+  sessionId,
 });
 
 const context = (patch: Partial<EnforceContext> = {}): EnforceContext => ({
@@ -84,9 +89,32 @@ describe("nextSteps", () => {
     expect(nextSteps(chained(), "session-1-plan")).toEqual(["session-1-build"]);
   });
 
-  it("hands the last Agent of a container over to the first Agents of the next container", () => {
+  it("hands the workspace's last Agent over to the first Agents of the next container", () => {
     expect(nextSteps(chained(), "workspace-1-scout")).toEqual(["session-1-plan"]);
-    expect(nextSteps(chained(), "session-1-build")).toEqual(["session-2-plan"]);
+  });
+
+  it("hands nothing on past a session container's last Agent, which its finished report hands on", () => {
+    expect(nextSteps(chained(), "session-1-build")).toEqual([]);
+  });
+
+  it("walks on through a session container with no Agent, whose session never starts to report", () => {
+    const flow: FlowData = {
+      start: ["workspace"],
+      containers: [
+        { slug: "workspace", kind: "workspace", worktree: null, next: ["gates"] },
+        { slug: "gates", kind: "session", worktree: "gates", next: ["beta"] },
+        { slug: "beta", kind: "session", worktree: "beta", next: ["stop"] },
+      ],
+      steps: [
+        { node: "w1", type: "agent", label: "w1", container: "workspace", parent: null, next: [] },
+        { node: "g", type: "gate", label: "g", container: "gates", parent: null, next: [] },
+        { node: "b1", type: "agent", label: "b1", container: "beta", parent: null, next: [] },
+      ],
+      loops: [],
+      retries: 2,
+    };
+
+    expect(nextSteps(flow, "w1")).toEqual(["b1"]);
   });
 
   it("ends at the canvas Stop with no step left", () => {
@@ -225,6 +253,41 @@ describe("decide", () => {
     });
   });
 
+  describe("a failed run", () => {
+    const failedAt = (frontier: string[]) =>
+      running(frontier, { status: "failed", failed: "session-1-plan" });
+
+    it.each([
+      ["the hub", "the user", "workspace-1-scout", "s-hub"],
+      ["a container's session", "the workspace session", "session-2-plan", "s-main"],
+    ])("tells %s to tell %s once the run has failed", (_who, audience, node, sessionId) => {
+      const decision = decide(chained(), failedAt([node]), dispatch(node, sessionId), context());
+
+      expect(decision.kind).toBe("deny");
+      expect(decision.reason).toBe(
+        `Run FD-12 failed at step session-1-plan; stop and tell ${audience}`,
+      );
+    });
+
+    it.each([
+      ["the hub", "the user", "workspace-1-scout", "s-hub"],
+      ["a container's session", "the workspace session", "session-1-plan", "s-main"],
+    ])("tells %s to tell %s when a step's retries run out", (_who, audience, node, sessionId) => {
+      const decision = decide(
+        chained(),
+        running([node], { step: node, failed: node, retries: { [node]: 3 } }),
+        dispatch(node, sessionId),
+        context(),
+      );
+
+      expect(decision.kind).toBe("deny");
+      expect(decision.state).toMatchObject({ status: "failed", failed: node });
+      expect(decision.reason).toBe(
+        `Step ${node} failed 4 times in a row; run FD-12 has failed; stop and tell ${audience}`,
+      );
+    });
+  });
+
   describe("a stopped run", () => {
     const stopped = context({ stopped: true });
 
@@ -252,11 +315,57 @@ describe("decide", () => {
       expect(decision.reason).toContain("FD-12");
     });
 
+    it("tells the hub to tell the user", () => {
+      const decision = decide(
+        chained(),
+        running(["workspace-1-scout"]),
+        dispatch("workspace-1-scout", "s-hub"),
+        stopped,
+      );
+
+      expect(decision.reason).toContain("tell the user");
+      expect(decision.reason).not.toContain("workspace session");
+    });
+
+    it.each<WorkspaceCall>([
+      dispatch("session-1-plan"),
+      { tool: "Bash", inSubagent: true, sessionId: "s-main" },
+    ])(
+      "tells a container's session to tell the workspace session, not the user, for %j",
+      (call) => {
+        const decision = decide(chained(), running(["session-1-plan"]), call, stopped);
+
+        expect(decision.kind).toBe("deny");
+        expect(decision.reason).toContain("tell the workspace session");
+        expect(decision.reason).not.toContain("the user");
+      },
+    );
+
     it("allows a main-session Bash call", () => {
       expect(
         decide(chained(), running(["session-1-plan"]), { tool: "Bash", inSubagent: false }, stopped)
           .kind,
       ).toBe("allow");
+    });
+
+    it.each<WorkspaceCall>([
+      dispatch("session-1-plan"),
+      { tool: "Bash", inSubagent: true, sessionId: "s-main" },
+    ])("records the denied container as parked, once, for %j", (call) => {
+      const decision = decide(chained(), running(["session-1-plan"]), call, stopped);
+
+      expect(decision.state?.parked).toEqual(["main"]);
+      const again = decide(chained(), decision.state as RunState, call, stopped);
+      expect(again.state).toBe(decision.state);
+    });
+
+    it("parks nothing when it denies the hub", () => {
+      const state = running(["workspace-1-scout"]);
+
+      const decision = decide(chained(), state, dispatch("workspace-1-scout", "s-hub"), stopped);
+
+      expect(decision.kind).toBe("deny");
+      expect(decision.state).toBe(state);
     });
   });
 
@@ -313,10 +422,96 @@ describe("decide", () => {
         decide(
           chained(),
           running(["workspace-1-scout"]),
-          dispatch("workspace-1-scout"),
+          dispatch("workspace-1-scout", "s-hub"),
           context({ place: { cwd: "/somewhere/else", branch: "other" } }),
         ).kind,
       ).toBe("allow");
+    });
+  });
+
+  describe("the session a step is dispatched from", () => {
+    const inMain = context({ place: { cwd: `${ws}/main`, branch: "feature/x" } });
+    const inWeb = context({ place: { cwd: `${ws}/web`, branch: "feature/y" } });
+
+    it("allows a container's step from the container's own session in its worktree", () => {
+      expect(
+        decide(chained(), running(["session-1-plan"]), dispatch("session-1-plan"), inMain).kind,
+      ).toBe("allow");
+    });
+
+    it("denies a container's step from the hub, in the right folder, naming the container's session", () => {
+      const decision = decide(
+        chained(),
+        running(["session-1-plan"]),
+        dispatch("session-1-plan", "s-hub"),
+        inMain,
+      );
+
+      expect(decision.kind).toBe("deny");
+      expect(decision.reason).toContain("fd-b1-main");
+    });
+
+    it("denies a step of a container whose session is not started, giving its start line", () => {
+      const decision = decide(
+        chained(),
+        running(["session-2-plan"]),
+        dispatch("session-2-plan", "s-hub"),
+        inWeb,
+      );
+
+      expect(decision.kind).toBe("deny");
+      expect(decision.reason).toContain("not been started");
+      expect(decision.reason).toContain(containerStartLine(ws, "web"));
+    });
+
+    it.each(["s-main", "s-other"])("denies a workspace step from %s", (sessionId) => {
+      const decision = decide(
+        chained(),
+        running(["workspace-1-scout"]),
+        dispatch("workspace-1-scout", sessionId),
+        context(),
+      );
+
+      expect(decision.kind).toBe("deny");
+      expect(decision.reason).toContain("s-hub");
+      expect(decision.reason).toContain(resumeCommand(ws, "s-hub"));
+      expect(decision.reason).toContain("/flowdeck:stop");
+      expect(decision.reason).toContain("/flowdeck:status");
+    });
+
+    it("allows a workspace step from the hub", () => {
+      expect(
+        decide(
+          chained(),
+          running(["workspace-1-scout"]),
+          dispatch("workspace-1-scout", "s-hub"),
+          context(),
+        ).kind,
+      ).toBe("allow");
+    });
+
+    it("denies a workspace step while no hub session is recorded", () => {
+      const decision = decide(
+        chained(),
+        running(["workspace-1-scout"], { sessionId: null }),
+        dispatch("workspace-1-scout", "s-hub"),
+        context(),
+      );
+
+      expect(decision.kind).toBe("deny");
+      expect(decision.reason).toContain("No hub session is recorded");
+    });
+
+    it("denies a dispatch that names no session", () => {
+      const unnamed: WorkspaceCall = {
+        tool: "Agent",
+        prompt: "NODE workspace-1-scout\nDo the step.",
+        inSubagent: false,
+      };
+
+      expect(decide(chained(), running(["workspace-1-scout"]), unnamed, context()).kind).toBe(
+        "deny",
+      );
     });
   });
 
@@ -358,6 +553,278 @@ describe("afterStep", () => {
       frontier: ["session-1-plan"],
       step: "session-1-plan",
       failed: "session-1-plan",
+    });
+  });
+
+  it("never adds back a step of a container that ended while the step was in flight", () => {
+    const state = afterStep(
+      chained(),
+      running(["session-2-plan"], { ended: { main: "finished" } }),
+      { node: "session-1-plan", ok: true },
+    );
+
+    expect(state.frontier).toEqual(["session-2-plan"]);
+  });
+
+  describe("while a session container's trailing Gate or Loop is undecided", () => {
+    const step = (
+      node: string,
+      type: string,
+      container: string,
+      next: string[],
+      parent?: string,
+    ) => ({
+      node,
+      type,
+      label: node,
+      container,
+      parent: parent ?? null,
+      next,
+    });
+    const handingOn = (alpha: FlowData["steps"]): FlowData => ({
+      start: ["alpha"],
+      containers: [
+        { slug: "alpha", kind: "session", worktree: "alpha", next: ["beta"] },
+        { slug: "beta", kind: "session", worktree: "beta", next: ["stop"] },
+      ],
+      steps: [
+        ...alpha,
+        step("ao", "output", "alpha", []),
+        step("b1", "agent", "beta", ["bo"]),
+        step("bo", "output", "beta", []),
+      ],
+      loops: [],
+      retries: 2,
+    });
+    const gated = () =>
+      handingOn([step("a1", "agent", "alpha", ["ga"]), step("ga", "gate", "alpha", ["ao"])]);
+    const looped = () =>
+      handingOn([step("l", "loop", "alpha", ["a1", "ao"]), step("a1", "agent", "alpha", [], "l")]);
+    const both = {
+      alpha: { name: "fd-a", sessionId: "s-a" },
+      beta: { name: "fd-b", sessionId: "s-b" },
+    };
+
+    it("keeps the next container's step out after the last Agent before a Gate", () => {
+      expect(afterStep(gated(), running(["a1"]), { node: "a1", ok: true }).frontier).toEqual([]);
+    });
+
+    it("keeps the next container's step out after a Loop round, leaving the body to repeat", () => {
+      expect(afterStep(looped(), running(["a1"]), { node: "a1", ok: true }).frontier).toEqual([
+        "a1",
+      ]);
+    });
+
+    it("denies the next container's step as not next while the Gate is undecided", () => {
+      const state = afterStep(gated(), running(["a1"], { sessions: both }), {
+        node: "a1",
+        ok: true,
+      });
+
+      expect(decide(gated(), state, dispatch("b1", "s-b"), { ws, stopped: false })).toMatchObject({
+        kind: "deny",
+        reason: "Step b1 is not next; the steps allowed next are: none",
+      });
+    });
+  });
+
+  it("adds no step at all once a container stopped the run", () => {
+    const state = afterStep(chained(), running([], { ended: { main: "stopped" } }), {
+      node: "workspace-1-scout",
+      ok: true,
+    });
+
+    expect(state.frontier).toEqual([]);
+  });
+});
+
+describe("endContainer", () => {
+  it("records a finished container and drops its steps from the frontier, such as a path it did not take", () => {
+    const state = endContainer(
+      chained(),
+      running(["session-1-build", "session-2-plan"]),
+      "main",
+      "finished",
+    );
+
+    expect(state.frontier).toEqual(["session-2-plan"]);
+    expect(state.ended).toEqual({ main: "finished" });
+  });
+
+  it("hands a finished container on to the first Agents of the next container", () => {
+    const state = endContainer(chained(), running(["session-1-build"]), "main", "finished");
+
+    expect(state.frontier).toEqual(["session-2-plan"]);
+  });
+
+  it("hands the last finished container on to nothing", () => {
+    expect(endContainer(chained(), running([]), "web", "finished").frontier).toEqual([]);
+  });
+
+  it("hands nothing on to a next container that already ended", () => {
+    const state = endContainer(
+      chained(),
+      running([], { ended: { web: "finished" } }),
+      "main",
+      "finished",
+    );
+
+    expect(state.frontier).toEqual([]);
+  });
+
+  it("records a stopped container next to one already ended", () => {
+    const state = endContainer(
+      chained(),
+      running(["session-2-plan"], { ended: { main: "finished" } }),
+      "web",
+      "stopped",
+    );
+
+    expect(state.frontier).toEqual([]);
+    expect(state.ended).toEqual({ main: "finished", web: "stopped" });
+  });
+
+  it("clears every queued step, another container's too, when a container stopped", () => {
+    const state = endContainer(
+      chained(),
+      running(["session-2-plan", "session-1-build"]),
+      "main",
+      "stopped",
+    );
+
+    expect(state.frontier).toEqual([]);
+  });
+});
+
+describe("reachedStop", () => {
+  const step = (node: string, type: string, container: string, next: string[]) => ({
+    node,
+    type,
+    label: node,
+    container,
+    parent: null as string | null,
+    next,
+  });
+
+  const ending = (branchNext = ["y1", "n1"], loopNext = ["la", "lo"]): FlowData => ({
+    start: ["alpha"],
+    containers: [
+      { slug: "alpha", kind: "session", worktree: "alpha", next: ["beta"] },
+      { slug: "beta", kind: "session", worktree: "beta", next: ["gamma"] },
+      { slug: "gamma", kind: "session", worktree: "gamma", next: ["stop"] },
+    ],
+    steps: [
+      step("a1", "agent", "alpha", ["br"]),
+      step("br", "branch", "alpha", branchNext),
+      step("y1", "agent", "alpha", ["ao"]),
+      step("n1", "agent", "alpha", ["ao"]),
+      step("ao", "output", "alpha", []),
+      step("b1", "agent", "beta", ["g"]),
+      step("g", "gate", "beta", ["bo"]),
+      step("bo", "output", "beta", []),
+      step("l", "loop", "gamma", loopNext),
+      { ...step("la", "agent", "gamma", []), parent: "l" },
+      step("lb", "agent", "gamma", ["lo"]),
+      step("lo", "output", "gamma", []),
+    ],
+    loops: [{ node: "l", cap: 3 }],
+    retries: 2,
+  });
+
+  const outcome = (node: string, event = "PostToolUse"): EventLine => ({
+    at: "2026-12-05T00:00:00.000Z",
+    event,
+    sessionId: "s-alpha",
+    payload: { tool_name: "Agent", tool_input: { prompt: `NODE ${node}\nGo` } },
+  });
+
+  it.each<[string, boolean, FlowData, string, EventLine[]]>([
+    ["no step of it has run", false, ending(), "alpha", []],
+    ["only another container's step ran", false, ending(), "alpha", [outcome("b1")]],
+    ["a Branch's path has not run yet", false, ending(), "alpha", [outcome("a1")]],
+    ["the Branch path ran to the Stop", true, ending(), "alpha", [outcome("a1"), outcome("y1")]],
+    [
+      "the Branch's other path ran to the Stop",
+      true,
+      ending(),
+      "alpha",
+      [outcome("a1"), outcome("n1")],
+    ],
+    [
+      "its last step failed",
+      false,
+      ending(),
+      "alpha",
+      [outcome("a1"), outcome("y1"), outcome("y1", "PostToolUseFailure")],
+    ],
+    ["a Branch output has no wire", true, ending(["y1"]), "alpha", [outcome("a1")]],
+    ["a trailing Gate follows the last step", true, ending(), "beta", [outcome("b1")]],
+    ["a Loop body's last step leads out to the Stop", true, ending(), "gamma", [outcome("la")]],
+    [
+      "a Loop body's last step leads out to another step",
+      false,
+      ending(undefined, ["la", "lb"]),
+      "gamma",
+      [outcome("la")],
+    ],
+  ])("when %s, reachedStop is %s", (_case, expected, flow, slug, events) => {
+    expect(reachedStop(flow, slug, events)).toBe(expected);
+  });
+
+  describe("with a Branch whose yes path runs Fix and whose no path goes straight to the Stop", () => {
+    const fixing = (): FlowData => ({
+      start: ["alpha"],
+      containers: [{ slug: "alpha", kind: "session", worktree: "alpha", next: ["stop"] }],
+      steps: [
+        step("a1", "agent", "alpha", ["br"]),
+        {
+          ...step("br", "branch", "alpha", ["y1", "ao"]),
+          branch: { variable: "fix", producers: ["a1"], yes: ["y1"], no: ["ao"] },
+        },
+        step("y1", "agent", "alpha", ["ao"]),
+        step("ao", "output", "alpha", []),
+      ],
+      loops: [],
+      retries: 2,
+    });
+
+    const answered = (node: string, report: string): EventLine => {
+      const line = outcome(node);
+      return {
+        ...line,
+        payload: {
+          ...line.payload,
+          tool_response: { status: "completed", content: [{ type: "text", text: report }] },
+        },
+      };
+    };
+
+    const json = (value: unknown) => `Reviewed.\n\n\`\`\`json\n${JSON.stringify(value)}\n\`\`\``;
+
+    it.each<[string, boolean, EventLine[]]>([
+      ["the answer says yes and Fix has not run", false, [answered("a1", json({ fix: true }))]],
+      ["the answer says no", true, [answered("a1", json({ fix: false }))]],
+      [
+        "the answer says yes and Fix ran",
+        true,
+        [answered("a1", json({ fix: true })), outcome("y1")],
+      ],
+      [
+        "the latest answer says yes after an earlier no",
+        false,
+        [answered("a1", json({ fix: false })), answered("a1", json({ fix: true }))],
+      ],
+      ["the answer holds no json", true, [answered("a1", "Reviewed, nothing to fix.")]],
+      ["the answer does not set the variable", true, [answered("a1", json({ other: true }))]],
+      [
+        "the answer sets the variable to a non-boolean",
+        true,
+        [answered("a1", json({ fix: "yes" }))],
+      ],
+      ["the answer's json does not parse", true, [answered("a1", "```json\n{fix: true\n```")]],
+      ["no response is recorded", true, [outcome("a1")]],
+    ])("when %s, reachedStop is %s", (_case, expected, events) => {
+      expect(reachedStop(fixing(), "alpha", events)).toBe(expected);
     });
   });
 });

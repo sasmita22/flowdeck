@@ -5,7 +5,9 @@ import { runsFolder } from "./workspace.js";
 export const activeRunFile = "active";
 export const handoffFolderName = "handoff";
 
-const reservedNames: readonly string[] = [activeRunFile, "app-handoff"];
+export const sessionStatesFile = "session-states";
+
+const reservedNames: readonly string[] = [activeRunFile, "app-handoff", sessionStatesFile];
 
 export const ticketSchema = z
   .string()
@@ -13,6 +15,10 @@ export const ticketSchema = z
   .refine((ticket) => !reservedNames.includes(ticket));
 
 export const runStatuses = ["running", "stopped", "failed", "done"] as const;
+
+export const containerEnds = ["finished", "stopped"] as const;
+
+export type ContainerEnd = (typeof containerEnds)[number];
 
 export const runStateSchema = z.object({
   ticket: ticketSchema,
@@ -23,11 +29,16 @@ export const runStateSchema = z.object({
   step: z.string().nullable(),
   sessionName: z.string().nullable(),
   sessionId: z.string().nullable(),
+  hubName: z.string().optional(),
   status: z.enum(runStatuses),
   frontier: z.array(z.string()),
   branches: z.record(z.string(), z.string()),
   retries: z.record(z.string(), z.number()),
   failed: z.string().nullable(),
+  clearedSessionId: z.string().optional(),
+  sessions: z.record(z.string(), z.object({ name: z.string(), sessionId: z.string() })).optional(),
+  ended: z.record(z.string(), z.enum(containerEnds)).optional(),
+  parked: z.array(z.string()).optional(),
 });
 
 export type RunState = z.infer<typeof runStateSchema>;
@@ -122,10 +133,64 @@ export const eventLineSchema = z.object({
 
 export type EventLine = z.infer<typeof eventLineSchema>;
 
-export const withSession = (state: RunState, payload: HookPayload): RunState => ({
-  ...state,
-  sessionId: stringField(payload, "session_id") ?? state.sessionId,
-});
+const containerOf = (state: RunState, sessionId: string | null): string | undefined =>
+  Object.entries(state.sessions ?? {}).find(([, session]) => session.sessionId === sessionId)?.[0];
+
+export const withSession = (state: RunState, payload: HookPayload): RunState => {
+  const id = stringField(payload, "session_id");
+  if (state.sessionId !== null || id === null || containerOf(state, id) !== undefined) return state;
+  return { ...state, sessionId: id };
+};
+
+const cleared = (payload: HookPayload): boolean => payload["reason"] === "clear";
+
+const hubOf = (state: RunState, payload: HookPayload): string | undefined => {
+  const id = stringField(payload, "session_id");
+  return id !== null && id === state.sessionId ? id : undefined;
+};
+
+const endsUnfinishedContainer = (
+  state: RunState,
+  payload: HookPayload,
+  finished: ReadonlySet<string>,
+): boolean => {
+  const slug = containerOf(state, stringField(payload, "session_id"));
+  return slug !== undefined && !finished.has(slug);
+};
+
+export const sessionEndStops = (
+  state: RunState,
+  payload: HookPayload,
+  finished: ReadonlySet<string>,
+): boolean =>
+  state.status === "running" &&
+  !cleared(payload) &&
+  (hubOf(state, payload) !== undefined || endsUnfinishedContainer(state, payload, finished));
+
+export const markCleared = (state: RunState, payload: HookPayload): RunState => {
+  const hub = hubOf(state, payload);
+  return cleared(payload) && hub !== undefined ? { ...state, clearedSessionId: hub } : state;
+};
+
+export const adoptClearedHub = (
+  state: RunState,
+  payload: HookPayload,
+  cwdIsWorkspace: boolean,
+): RunState => {
+  const id = stringField(payload, "session_id");
+  if (
+    payload["source"] !== "clear" ||
+    !cwdIsWorkspace ||
+    id === null ||
+    state.sessionId === null ||
+    state.clearedSessionId !== state.sessionId
+  ) {
+    return state;
+  }
+  const adopted: RunState = { ...state, sessionId: id };
+  delete adopted.clearedSessionId;
+  return adopted;
+};
 
 const writeState = async (fs: RunFolderFileSystem, ws: string, state: RunState) => {
   const folder = runFolder(ws, state.ticket);

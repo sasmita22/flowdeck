@@ -14,7 +14,11 @@ import {
 } from "../../../src/core/compiler/build.js";
 import { guardHookFiles } from "../../../src/core/compiler/guard-hooks.js";
 import { hashBuild } from "../../../src/core/compiler/hash.js";
-import { buildHookCommand, runLogCommand } from "../../../src/core/compiler/hook-settings.js";
+import {
+  buildHookCommand,
+  runLogCommand,
+  workspaceRunCommand,
+} from "../../../src/core/compiler/hook-settings.js";
 import type { Manifest } from "../../../src/core/compiler/lower.js";
 import { withPluginCopies } from "../../../src/core/compiler/plugin-copies.js";
 import { verify } from "../../fixtures/verify-build.js";
@@ -244,8 +248,12 @@ describe("build", () => {
       "workspace/plugin/hooks/hooks.json",
     ]);
     for (const { path, content } of hookFiles) {
-      const runLog = runLogCommand(path.startsWith("workspace/") ? "workspace" : "session");
-      const allowed = [buildHookCommand, ...guardCommands, runLog];
+      const session = !path.startsWith("workspace/");
+      const runLog = runLogCommand(session ? "session" : "workspace");
+      const workspaceRun = session
+        ? ["guard", "outcome", "session-start", "session-end"].map(workspaceRunCommand)
+        : [];
+      const allowed = [buildHookCommand, ...guardCommands, runLog, ...workspaceRun];
       const commands = Object.values(
         (JSON.parse(content) as { hooks: Record<string, { hooks: { command: string }[] }[]> })
           .hooks,

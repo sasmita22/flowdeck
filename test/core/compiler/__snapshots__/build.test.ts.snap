@@ -80,6 +80,24 @@ exports[`build > writes the same bytes as the recorded build 1`] = `
         ]
       }
     ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-workspace-run.cjs\\" session-end \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "type": "command"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "type": "command"
+          }
+        ]
+      }
+    ],
     "SessionStart": [
       {
         "hooks": [
@@ -167,13 +185,21 @@ $ARGUMENTS
 BRIEF
 \`\`\`
 
-2. Ask for the next steps with \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs" next "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001"\`. It lists each step with its container, worktree and expected branch.
-   - For an Agent step, \`cd\` into its container's worktree (/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/<slug>, or /fd-home/workspaces/b1111111-0000-4000-8000-000000000001/workspace for the workspace container), then dispatch it the way that container's orchestrator skill (plugin/skills/run/SKILL.md in its container folder) does: the Agent tool with \`subagent_type\` \`<prefix>:<piece>\` and a prompt whose first line is \`NODE <id>\`.
-   - Ask each Gate and Loop question in this chat, worded as that orchestrator skill words it.
+2. Read /fd-home/workspaces/b1111111-0000-4000-8000-000000000001/workspace/CLAUDE.md for the session list, the session states and the messaging rules.
+3. Ask for the next steps with \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs" next "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001"\`. It lists each step with its container, worktree and expected branch.
+   - If \`next\` says a container stopped the run, start no step: tell the user, then close the run (step 4).
+   - For an Agent step of the workspace container, \`cd\` into /fd-home/workspaces/b1111111-0000-4000-8000-000000000001/workspace, then dispatch it the way its orchestrator skill (plugin/skills/run/SKILL.md in that folder) does: the Agent tool with \`subagent_type\` \`<prefix>:<piece>\` and a prompt whose first line is \`NODE <id>\`.
+   - Never dispatch a step of a session container yourself. If its session is not started, run the start line \`next\` prints for it, once; that container's own session runs its steps.
+   - Ask each Gate and Loop question of the workspace container in this chat, worded as its orchestrator skill words it.
    - If a call is blocked, show the reason and do what it says.
+   - When every step \`next\` lists belongs to a session container whose session is started, end your turn; each container's session messages you one line when its run ends. On each message, read \`$FD_SESSION_STATES\`, then:
+     - \`<slug> finished\`: run \`next\` again.
+     - \`<slug> stopped at NODE <id>: <what the step shows>\`: show it to the user, then close the run (step 4).
+     - \`<slug> refused: <reason>\`: show the reason and what \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs" status "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001"\` prints to the user, and end your turn; never close a failed run.
+     - Any other message: answer it by the messaging rules in CLAUDE.md.
    - Repeat until no step is left.
-3. At the flow's end, or when a Gate ends the run, close it with \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs" close "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001"\`.
-4. Switch a worktree's branch only when the user asks. Confirm first, then run \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs" switch "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001" <slug> <branch>\`.
+4. At the flow's end, or when a Gate ends the run, close it with \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs" close "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001"\`.
+5. Switch a worktree's branch only when the user asks. Confirm first, then run \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs" switch "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001" <slug> <branch>\`.
 ",
   ".claude/skills/flowdeck/skills/status/SKILL.md": "---
 name: "status"
@@ -206,15 +232,19 @@ Run \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/ski
   "containers": [
     {
       "kind": "workspace",
+      "model": "sonnet",
       "next": [
         "stop"
       ],
+      "prefix": "fix-login-workspace",
       "slug": "workspace",
       "worktree": null
     },
     {
       "kind": "session",
+      "model": "sonnet",
       "next": [],
+      "prefix": "fix-login-main",
       "slug": "main",
       "worktree": "main"
     }
@@ -416,33 +446,33 @@ Run \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/ski
     ".claude/skills/flowdeck/.claude-plugin/plugin.json": "9e59b1a3302bebe023be1d32338822d42f183575819e77607e307a2a5975167e",
     ".claude/skills/flowdeck/hooks/flowdeck-run-log.cjs": "050850cee278af199e84017c4a2e5f726be5aeb73a8a70d9c244dd0f2f1fa6d6",
     ".claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs": "027afa655c7f792b45a269e1cabf1a78bb6871ad326d0230d0c6c5c7ed66f214",
-    ".claude/skills/flowdeck/hooks/hooks.json": "b8da40aa7f715dfaaaa4c31003129b91b1cb4e0efd2dd02d7d5e36411b45ec25",
+    ".claude/skills/flowdeck/hooks/hooks.json": "9cadbde363b605317aba8b4665f27d38a5dec7eb528fa86ce29c13ae001eab6b",
     ".claude/skills/flowdeck/skills/edit/SKILL.md": "d16ad44d47f6933f489c1b829e39cf31de72ad6596e282c4e13df2b57dcdbd38",
     ".claude/skills/flowdeck/skills/help/SKILL.md": "52f6a7d161cd70e7cbcf1f736540a0f7fd7c3b014945c5d99974c357590d7e97",
-    ".claude/skills/flowdeck/skills/run/SKILL.md": "32fc4e0e0f95172851c6ff95b26c8abc375f2c399dacf709ff9e1cd0dcb52db0",
+    ".claude/skills/flowdeck/skills/run/SKILL.md": "3670c9847ff76c17d83e2b0492c7e5fd259319bf1567f112876bc6cc8ada70ff",
     ".claude/skills/flowdeck/skills/status/SKILL.md": "4453549ddbcc39bfbd8f5730245faf5d895f74d450112aa3d5c340c6f6b15649",
     ".claude/skills/flowdeck/skills/stop/SKILL.md": "77a4164e51d4d58e589b8947d32872cb7184bb29db03f83909f2d5cfb499de3c",
-    "flow.json": "c1aaec3d4110337a1b04611f7cad5ac67ea0a090e93d8919cfeb30eebda842b0",
-    "sessions/main/CLAUDE.md": "d4be7e967a9bb08e54fb76c16eeadbf506e9a720f2d95c506c6b2174b56efa7f",
+    "flow.json": "39b137af275ca4d818759844185930974212509e3fee790d5cea1160eab13e84",
+    "sessions/main/CLAUDE.md": "db2faf17bf44ca71cbc7735883c9f3db5992a1034ba0fb2b034adfc770af0efc",
     "sessions/main/plugin/.claude-plugin/plugin.json": "889a5055dba69a8ba5e084f8f72077de21b44af9adee44d90d0e68ecb918dc9c",
     "sessions/main/plugin/agents/a.md": "566e48d39bd34b3b44a0fb4eb19fcc2d4c7f0f525c20561a22e0bfb8875e2efe",
     "sessions/main/plugin/agents/p.md": "7daf3fdfc83a7d650f00284eea8be2c983ecf013fe089c653a824ccf1e2e66af",
     "sessions/main/plugin/hooks/flowdeck-run-log.cjs": "050850cee278af199e84017c4a2e5f726be5aeb73a8a70d9c244dd0f2f1fa6d6",
-    "sessions/main/plugin/hooks/hooks.json": "d4d13b967e38b72272998ee104502c769196bcfacaf13f9d2decd1d90f778422",
+    "sessions/main/plugin/hooks/hooks.json": "67ef34295e470076fb5ed482d64e3f58791eefc827051f52fdcdcf08a6319f2d",
     "sessions/main/plugin/hooks/no-force-push.sh": "eb7a0c70479abf06c8ff5ea6966ed3fb3e465a9799d4fcd6dc13b2a34ee44625",
     "sessions/main/plugin/hooks/rules-after-compact.sh": "be6ec85c23c48ecbc8219e52c0fc49b9fbece67d29767c92c2c961e80f6444e1",
-    "sessions/main/plugin/skills/run/SKILL.md": "5b8c94a72b7447743971ea53de2fe291f47957f66ab8bdc9785054af9b6eb420",
-    "sessions/main/settings.json": "e877b79111260ba4b1379e2d68b53f849b510137c5849e4ad2c642b3e501f2e7",
-    "workspace/CLAUDE.md": "add68ecf6dc7dc24980dfa13ebc473c27d55b03300b117789284896c3a9bb29a",
+    "sessions/main/plugin/skills/run/SKILL.md": "736f838577e394f6d1d020573173f472275e99f27009d857d27344ca243efe56",
+    "sessions/main/settings.json": "3307b2607533103219ccfc0764a39cf222a72113b3a4ab12cc88d37fab54f797",
+    "workspace/CLAUDE.md": "9f61a0528575dd1a11fc5c8badc74b0edf22f9fd3c2f0bc6a32f6073f5d3f592",
     "workspace/plugin/.claude-plugin/plugin.json": "8e0ed1032a519a50555f09a3c50972864cfe372b93977cffffb9b142c2e5baa9",
     "workspace/plugin/hooks/flowdeck-run-log.cjs": "050850cee278af199e84017c4a2e5f726be5aeb73a8a70d9c244dd0f2f1fa6d6",
-    "workspace/plugin/hooks/hooks.json": "3afbaa45262b34bb4f28cbd3e3d62bc98df834b30a6090ef65a4d6b902687c57",
+    "workspace/plugin/hooks/hooks.json": "79dcb7714c3b4afe936d2dc5f67f81ef0f1795f4516c03b6937a667518b142c7",
     "workspace/plugin/hooks/no-force-push.sh": "eb7a0c70479abf06c8ff5ea6966ed3fb3e465a9799d4fcd6dc13b2a34ee44625",
     "workspace/plugin/hooks/rules-after-compact.sh": "be6ec85c23c48ecbc8219e52c0fc49b9fbece67d29767c92c2c961e80f6444e1",
     "workspace/plugin/skills/run/SKILL.md": "8071df22b68e2ee901a542058654904ea7bc217b1030c7efe033b4027beafe7b",
     "workspace/settings.json": "1ecefb7457ec56704f34c6e34f0bca16b14e7d2e94b4b47326595d50743d77fd"
   },
-  "hash": "c1ef12320a3004fe05028d46b28d8f96701a9e6719c78130cd30282b7798a8c1",
+  "hash": "961de94228cefae7d2a7d45a115ee30c0e519294b9cab7544e9c7e151d639d96",
   "layout": "workspace",
   "outputs": [
     {
@@ -474,9 +504,9 @@ Run \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/ski
 - Workspace folder (read only): /fd-home/workspaces/b1111111-0000-4000-8000-000000000001/workspace; never edit or write files in it
 - Changes the workspace needs go to the workspace session by message
 - Never ask or raise anything to the user; only the workspace session talks to the user
-- Send every issue, question and change the workspace needs to the workspace session with SendMessage, addressed to the name in the environment variable FD_WORKSPACE_TMUX
+- Send every issue, question and change the workspace needs to the workspace session with SendMessage, addressed to the name \`node '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs' hub '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001'\` prints; look it up for each message, since it changes whenever the workspace session restarts
 - If you cannot go on without the reply, write the open question into your output and end your turn; the workspace's reply wakes you. Never wait inside a turn.
-- Send each message only to the name in the variable given for its session. If a send fails, never send it to another address, even one ListAgents shows: write the failed send and the message into your output, and end your turn if you cannot go on without it.
+- Send each message only to the name these rules give for its session: for the workspace session, the name the workspace script's hub or report command prints; for a connected session, the name in its variable. If a send fails, never send it to another address, even one ListAgents shows: write the failed send and the message into your output, and end your turn if you cannot go on without it.
 
 ## Standard rules
 
@@ -582,6 +612,14 @@ Stop once the output is written.
             "type": "command"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/../../../.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs\\" outcome \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "type": "command"
+          }
+        ]
       }
     ],
     "PostToolUseFailure": [
@@ -597,6 +635,14 @@ Stop once the output is written.
         "hooks": [
           {
             "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "type": "command"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/../../../.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs\\" outcome \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
             "type": "command"
           }
         ]
@@ -627,6 +673,32 @@ Stop once the output is written.
             "type": "command"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/../../../.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs\\" guard \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "type": "command"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/../../../.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs\\" session-end \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "type": "command"
+          }
+        ]
       }
     ],
     "SessionStart": [
@@ -643,6 +715,14 @@ Stop once the output is written.
         "hooks": [
           {
             "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
+            "type": "command"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/../../../.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs\\" session-start \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
             "type": "command"
           }
         ]
@@ -744,9 +824,18 @@ Hand-off files are read and written in \`../runs/<ticket>/handoff/\`, where \`<t
 1. NODE start (start): the run starts here. Then go on to NODE p.
 2. NODE p (p): dispatch \`fix-login-main:p\` with the prompt "NODE p\\nGo", and wait for it to return. Then go on to NODE a.
 3. NODE a (a): dispatch \`fix-login-main:a\` with the prompt "NODE a\\nGo", and wait for it to return. Then go on to NODE stop.
-4. NODE stop (stop): the run ends here; its result is \`result\` (text), handed back to the user, not a file any step writes.
+4. NODE stop (stop): the run ends here; its result is \`result\` (text), handed back to the workspace session, not a file any step writes; send \`main finished\` as the report section says.
+
+## Report to the workspace session
+
+End every run of this skill with one line to the workspace session, sent with SendMessage to the name \`node '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs' hub '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001'\` prints, then end your turn. Look the name up for each message: it changes whenever the workspace session restarts.
+
+- \`main finished\`: the run reached its Stop step, or a path with no step left to go on to. First record it with \`node '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs' report '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001' 'main' finished\`, which prints the name to send it to.
+- \`main stopped at NODE <id>: <what the step shows>\`: a step's line told you to stop the run. First record it with \`node '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs' report '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001' 'main' stopped\`, which prints the name to send it to.
+- \`main refused: <reason>\`: a call was refused, and its reason says to tell the workspace session.
 ",
   "sessions/main/settings.json": "{
+  "crossSessionInbound": "accept",
   "enableAllProjectMcpServers": true,
   "env": {
     "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"
@@ -768,8 +857,8 @@ Hand-off files are read and written in \`../runs/<ticket>/handoff/\`, where \`<t
 
 ## Session containers
 
-- The workspace session's environment holds each container's variables below, set fresh for every run
-- Run a container's start command as written, from a shell, at most once per run; it returns at once, and the container then runs its own Start to Stop in its own tmux session
+- The workspace session's environment holds each container's tmux variable below
+- Run a container's start command as written, from a shell, when \`next\` names its step; it starts the container's own Claude session in its own tmux session and returns, and that session then runs the container's Start to Stop
 
 ### Session container main (main)
 
@@ -778,16 +867,16 @@ Hand-off files are read and written in \`../runs/<ticket>/handoff/\`, where \`<t
 - Branch: flowdeck/fix-login
 - Worktree: /fd-home/workspaces/b1111111-0000-4000-8000-000000000001/main
 - Model: sonnet
-- Variables: FD_SESSION_MAIN_TMUX holds its tmux name, FD_SESSION_MAIN_ID its Claude session id
+- Variables: FD_SESSION_MAIN_TMUX holds its tmux name
 
 \`\`\`sh
-tmux -L "$FD_SESSION_MAIN_TMUX" new-session -d -s "$FD_SESSION_MAIN_TMUX" -c '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/main' -e FLOWDECK_SOCK="$FLOWDECK_SOCK" -e FLOWDECK_HOOK_NODE="$FLOWDECK_HOOK_NODE" -e FLOWDECK_HOOK_SCRIPT="$FLOWDECK_HOOK_SCRIPT" -e FD_WORKSPACE_TMUX="$FD_WORKSPACE_TMUX" -e CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_SESSION -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_EXECPATH -u CLAUDE_CODE_MESSAGING_SOCKET -u CLAUDE_CODE_MESSAGING_TOKEN -u CLAUDE_CODE_SESSION_ATTENDED -u CLAUDE_PID -u CLAUDE_EFFORT claude --session-id "$FD_SESSION_MAIN_ID" --name "$FD_SESSION_MAIN_TMUX" --model 'sonnet' --settings '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/sessions/main/settings.json' --plugin-dir '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/sessions/main/plugin' --add-dir '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/workspace' --add-dir '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/runs' --append-system-prompt "$(cat '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/sessions/main/CLAUDE.md')" '/fix-login-main:run'"\${FD_RUN_CHOICES:+ $FD_RUN_CHOICES}"
+node '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs' start '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001' 'main'
 \`\`\`
 
 ## Session states
 
 - \`$FD_SESSION_STATES\` names a file with one line per session container: its tmux name (the value of its \`FD_SESSION_<SLUG>_TMUX\`), then its state. Read it with \`cat "$FD_SESSION_STATES"\`.
-- States: \`not-started\`, \`running\`, \`waiting\` (it waits for a permission answer), \`done\` (it reached its Stop), \`failed\` (it failed, a Gate stopped it on its condition, or its tmux ended before its Stop).
+- States: \`not-started\` (its session is not started), \`running\` (one of its steps is next), \`waiting\` (its session is up and none of its steps is next yet), \`done\` (every Agent step of it finished), \`failed\` (a step of it failed, or its tmux ended before it was done).
 - A session that sent you a question and ended its turn reads \`running\`; your reply wakes it.
 
 ## Standard rules
@@ -882,6 +971,16 @@ tmux -L "$FD_SESSION_MAIN_TMUX" new-session -d -s "$FD_SESSION_MAIN_TMUX" -c '/f
         ],
         "matcher": "Bash"
       },
+      {
+        "hooks": [
+          {
+            "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../..\\"",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
       {
         "hooks": [
           {

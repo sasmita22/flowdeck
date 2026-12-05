@@ -86,6 +86,7 @@ export const workspaceRunDetailSchema = z.object({
   resumeCommand: z.string().nullable(),
   events: z.array(eventLineSchema),
   steps: z.array(z.object({ node: z.string(), state: z.enum(stepStates) })),
+  sessions: z.array(z.object({ name: z.string(), state: z.string() })),
 });
 
 export type WorkspaceRunDetail = z.infer<typeof workspaceRunDetailSchema>;

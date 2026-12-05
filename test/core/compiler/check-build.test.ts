@@ -14,10 +14,7 @@ import { descriptionOf } from "../../../src/core/compiler/merge.js";
 import { scopeOf } from "../../../src/core/compiler/scope-line.js";
 import { applyShared, sharedPath } from "../../../src/core/compiler/shared.js";
 import type { BuildReport } from "../../../src/core/compiler/build-report.js";
-import {
-  containerStartCommand,
-  sessionEnvNames,
-} from "../../../src/core/compiler/hook-settings.js";
+import { containerStartLine } from "../../../src/core/compiler/flowdeck-plugin.js";
 import { standardRules } from "../../../src/core/compiler/standard-rules.js";
 import type { Flow } from "../../../src/core/flow/schema.js";
 import {
@@ -489,6 +486,41 @@ describe("checkBuild", () => {
       },
     );
 
+    it.each([
+      [
+        "lost its refused line",
+        (content: string) => content.replace(/^- `main refused: .*\n/m, ""),
+      ],
+      [
+        "reworded its finished line",
+        (content: string) => content.replace("- `main finished`", "- `main done`"),
+      ],
+      [
+        "lost the record line before its finished line",
+        (content: string) =>
+          content.replace(
+            / First record it with `[^`]*finished`, which prints the name to send it to\./,
+            "",
+          ),
+      ],
+      [
+        "addresses the workspace session by a fixed name instead of the one its hub command prints",
+        (content: string) =>
+          content.replace(/the name `[^`]* hub [^`]*` prints/, "the name in $FD_WORKSPACE_TMUX"),
+      ],
+      [
+        "lost its heading",
+        (content: string) => content.replace("## Report to the workspace session\n", ""),
+      ],
+    ])("names the container when its report to the workspace session %s", async (_how, change) => {
+      const failures = checkBuild(edited(await workspace(), orchestrator, change));
+
+      expect(failures).toEqual([
+        expect.objectContaining({ file: orchestrator, rule: "report", container: "main" }),
+      ]);
+      expect(failures[0]?.detail).toContain("main");
+    });
+
     const producing = (): Flow =>
       onMainFlow(
         [
@@ -772,26 +804,24 @@ describe("checkBuild per container", () => {
     const path = "workspace/CLAUDE.md";
     const buildDir = `${home}/workspaces/${deps.workspace.id}`;
 
-    const commandOf = (inputs: BuildCheckInputs, slug: string) => {
-      const container = inputs.manifest.containers.find((candidate) => candidate.slug === slug);
-      const env = sessionEnvNames(inputs.manifest.containers).get(slug);
-      expect(container, slug).toBeDefined();
-      expect(env, slug).toBeDefined();
-      return container === undefined || env === undefined
-        ? ""
-        : containerStartCommand({
-            container,
-            buildDir,
-            workspaceDir: `${buildDir}/workspace`,
-            env,
-          });
-    };
+    const commandOf = (slug: string) => containerStartLine(buildDir, slug);
+    const variablesOf = (slug: string) =>
+      `- Variables: FD_SESSION_${slug.toUpperCase()}_TMUX holds its tmux name`;
 
     const listed = async () => {
       const inputs = await twoSessions();
-      const text = inputs.readBack.find((file) => file.path === path)?.content ?? "";
-      for (const slug of ["android", "ios"]) expect(text).toContain(commandOf(inputs, slug));
+      const lines = (inputs.readBack.find((file) => file.path === path)?.content ?? "").split("\n");
+      for (const slug of ["android", "ios"]) {
+        expect(lines).toContain(commandOf(slug));
+        expect(lines).toContain(variablesOf(slug));
+      }
       return inputs;
+    };
+
+    const expectOnlyAndroid = (lines: readonly string[]) => {
+      expect(lines).not.toEqual([]);
+      expect(lines.every((line) => line.includes("android"))).toBe(true);
+      expect(lines.some((line) => line.includes("ios"))).toBe(false);
     };
 
     const failuresOn = (failures: readonly BuildCheckFailure[]) =>
@@ -818,16 +848,21 @@ describe("checkBuild per container", () => {
 
     it("fails a workspace CLAUDE.md whose android start command was altered, naming android and not ios", async () => {
       const inputs = await listed();
-      const command = commandOf(inputs, "android");
+      const command = commandOf("android");
       const altered = edited(inputs, path, (content) =>
-        content.replace(command, command.replace("'/alpha-android:run'", "'/alpha-android:plan'")),
+        content.replace(command, command.replace(" start ", " open ")),
       );
 
-      const lines = failuresOn(checkBuild(altered));
+      expectOnlyAndroid(failuresOn(checkBuild(altered)));
+    });
 
-      expect(lines).not.toEqual([]);
-      expect(lines.every((line) => line.includes("android"))).toBe(true);
-      expect(lines.some((line) => line.includes("ios"))).toBe(false);
+    it("fails a workspace CLAUDE.md whose android Variables line was altered, naming android and not ios", async () => {
+      const inputs = await listed();
+      const altered = edited(inputs, path, (content) =>
+        content.replace(variablesOf("android"), `${variablesOf("android")} and its id`),
+      );
+
+      expectOnlyAndroid(failuresOn(checkBuild(altered)));
     });
   });
 
@@ -967,16 +1002,20 @@ describe("checkBuild per container", () => {
   });
 
   describe("the send rule", () => {
-    const sendLine =
-      "- Send each message only to the name in the variable given for its session. If a send fails, never send it to another address, even one ListAgents shows: write the failed send and the message into your output, and end your turn if you cannot go on without it.";
+    const failedSend =
+      "If a send fails, never send it to another address, even one ListAgents shows: write the failed send and the message into your output, and end your turn if you cannot go on without it.";
+    const workspaceSendLine = `- Send each message only to the name in the variable given for its session. ${failedSend}`;
+    const sessionSendLine = `- Send each message only to the name these rules give for its session: for the workspace session, the name the workspace script's hub or report command prints; for a connected session, the name in its variable. ${failedSend}`;
+    const sendLineOf = (path: string) =>
+      path.startsWith("workspace/") ? workspaceSendLine : sessionSendLine;
     const rulesOf = (failures: readonly BuildCheckFailure[]) =>
       failures.map((failure) => [failure.file, failure.rule, failure.container]);
-    const changes: [string, (content: string) => string][] = [
+    const changes = (line: string): [string, (content: string) => string][] => [
       [
         "edits",
-        (content) => content.replace(sendLine, sendLine.replace(", even one ListAgents shows", "")),
+        (content) => content.replace(line, line.replace(", even one ListAgents shows", "")),
       ],
-      ["removes", (content) => content.replace(`${sendLine}\n`, "")],
+      ["removes", (content) => content.replace(`${line}\n`, "")],
     ];
 
     it("passes the send rule as emitted in every container", async () => {
@@ -989,7 +1028,7 @@ describe("checkBuild per container", () => {
         expect(
           inputs.laidDown.find((file) => file.path === path)?.content.split("\n"),
           path,
-        ).toContain(sendLine);
+        ).toContain(sendLineOf(path));
 
       expect(checkBuild(inputs)).toEqual([]);
     });
@@ -1000,13 +1039,22 @@ describe("checkBuild per container", () => {
     ])(
       "fails a build agent that edits or removes the send rule of %s, naming %s only",
       async (path, container) => {
-        for (const [label, change] of changes) {
+        for (const [label, change] of changes(sendLineOf(path))) {
           const inputs = edited(await twoSessions(), path, change);
 
           expect(rulesOf(checkBuild(inputs)), label).toEqual([[path, "named-send", container]]);
         }
       },
     );
+
+    it("fails a session whose send rule is swapped for the workspace's, naming that session only", async () => {
+      const path = "sessions/android/CLAUDE.md";
+      const inputs = edited(await twoSessions(), path, (content) =>
+        content.replace(sessionSendLine, workspaceSendLine),
+      );
+
+      expect(rulesOf(checkBuild(inputs))).toEqual([[path, "named-send", "android"]]);
+    });
   });
 
   it("names a file added to a container's plugin as extra", async () => {

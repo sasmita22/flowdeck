@@ -1284,7 +1284,12 @@ describe("createEngineHandler", async () => {
 
       const runsHandler = (
         fs: FakeFileSystem,
-        parts: { follower?: FakeRunFollower; lock?: FakeRunLock; pushes?: EnginePush[] } = {},
+        parts: {
+          follower?: FakeRunFollower;
+          lock?: FakeRunLock;
+          pushes?: EnginePush[];
+          endSession?: (name: string) => Promise<void>;
+        } = {},
       ) =>
         createEngineHandler(
           options({
@@ -1293,6 +1298,7 @@ describe("createEngineHandler", async () => {
             runLock: parts.lock ?? new FakeRunLock(),
             runFollower: parts.follower ?? new FakeRunFollower(),
             publish: (push) => parts.pushes?.push(push),
+            ...(parts.endSession === undefined ? {} : { endSession: parts.endSession }),
             claudeConfig: {
               projectsDir: `${diskHome}/claude/projects`,
               claudeJson: `${diskHome}/claude/.claude.json`,
@@ -1408,6 +1414,74 @@ describe("createEngineHandler", async () => {
         expect(follower.following()).toEqual([]);
         await valueOf(handler, "follow-run", { runId: runIdOf("FD-12") });
         expect(follower.following()).toEqual([runDir("FD-12")]);
+      });
+
+      describe("stop-run and the run's container sessions", () => {
+        const statePath = `${runDir("FD-12")}/state.json`;
+        const stopping = (sessions?: Record<string, { name: string; sessionId: string }>) => {
+          const fs = onDisk({
+            [statePath]: canonicalJson({
+              ...(JSON.parse(runState("FD-12", "running")) as object),
+              ...(sessions === undefined ? {} : { sessions }),
+            }),
+            [`${ws(builtId)}/runs/active`]: "FD-12",
+          });
+          const ended: { name: string; status: string }[] = [];
+          const handler = runsHandler(fs, {
+            endSession: async (name) => {
+              const { status } = JSON.parse(await fs.readFile(statePath)) as { status: string };
+              ended.push({ name, status });
+            },
+          });
+          return { fs, ended, handler };
+        };
+
+        it("ends exactly the recorded sessions once the run is stopped", async () => {
+          const { ended, handler } = stopping({
+            alpha: { name: "fd-ws-alpha", sessionId: "s-alpha" },
+            beta: { name: "fd-ws-beta", sessionId: "s-beta" },
+          });
+
+          expect(await refusalOf(handler, "stop-run", { runId: runIdOf("FD-12") })).toBeUndefined();
+
+          expect(ended).toEqual([
+            { name: "fd-ws-alpha", status: "stopped" },
+            { name: "fd-ws-beta", status: "stopped" },
+          ]);
+        });
+
+        it("still ends the other sessions and answers stopped when one is already gone", async () => {
+          const fs = onDisk({
+            [statePath]: canonicalJson({
+              ...(JSON.parse(runState("FD-12", "running")) as object),
+              sessions: {
+                alpha: { name: "fd-ws-alpha", sessionId: "s-alpha" },
+                beta: { name: "fd-ws-beta", sessionId: "s-beta" },
+              },
+            }),
+            [`${ws(builtId)}/runs/active`]: "FD-12",
+          });
+          const ended: string[] = [];
+          const handler = runsHandler(fs, {
+            endSession: async (name) => {
+              if (name === "fd-ws-alpha") throw new Error(`Session "${name}" does not exist`);
+              ended.push(name);
+            },
+          });
+
+          expect(await refusalOf(handler, "stop-run", { runId: runIdOf("FD-12") })).toBeUndefined();
+
+          expect(ended).toEqual(["fd-ws-beta"]);
+        });
+
+        it("stops a run with no sessions as before and ends nothing", async () => {
+          const { fs, ended, handler } = stopping();
+
+          expect(await refusalOf(handler, "stop-run", { runId: runIdOf("FD-12") })).toBeUndefined();
+
+          expect(JSON.parse(await fs.readFile(statePath))).toMatchObject({ status: "stopped" });
+          expect(ended).toEqual([]);
+        });
       });
 
       it("deletes a stopped run's folder under its run lock, and the active file that names it", async () => {

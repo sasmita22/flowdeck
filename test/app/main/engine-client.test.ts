@@ -168,6 +168,7 @@ describe("EngineClient", () => {
         resumeCommand: null,
         events: [],
         steps: [],
+        sessions: [],
       },
     });
 

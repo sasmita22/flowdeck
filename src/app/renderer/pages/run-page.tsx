@@ -47,6 +47,27 @@ function Steps({ steps }: { steps: readonly Step[] }) {
   );
 }
 
+function Sessions({ sessions }: { sessions: WorkspaceRunDetail["sessions"] }) {
+  if (sessions.length === 0) return null;
+  return (
+    <section className="fd-section" aria-label="Sessions">
+      <h2>Sessions</h2>
+      <ol className="fd-run-steps" data-testid={pageTestIds.runSessions}>
+        {sessions.map((session) => (
+          <li
+            key={session.name}
+            className="fd-card"
+            data-testid={pageTestIds.runSession(session.name)}
+            data-state={session.state}
+          >
+            <span>{session.name}</span> <span>{session.state}</span>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
 function Events({ events }: { events: WorkspaceRunDetail["events"] }) {
   return (
     <section className="fd-section" aria-label="Events">
@@ -160,6 +181,7 @@ export function RunPage({
             </p>
             <Resume command={detail.resumeCommand} />
             <Steps steps={detail.steps} />
+            <Sessions sessions={detail.sessions} />
             <Events events={detail.events} />
           </div>
         </div>

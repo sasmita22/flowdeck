@@ -1,8 +1,10 @@
 import { z } from "zod";
 import { canvasStart } from "../flow/main-flow.js";
 import type { Flow } from "../flow/schema.js";
+import { producersOf } from "../nodes/branch/execute.js";
+import type { BranchSettings } from "../nodes/branch/settings.js";
 import { flowOut } from "../flow/structure.js";
-import type { Manifest } from "./lower.js";
+import type { Manifest, ManifestContainer, ManifestNode } from "./lower.js";
 import { outOf } from "./orchestrator.js";
 import { containerSlugs } from "./pieces.js";
 
@@ -20,6 +22,8 @@ export const flowDataSchema = z.object({
       kind: z.enum(["workspace", "session"]),
       worktree: z.string().nullable(),
       next: z.array(z.string()),
+      prefix: z.string().optional(),
+      model: z.string().optional(),
     }),
   ),
   steps: z.array(
@@ -30,6 +34,14 @@ export const flowDataSchema = z.object({
       container: z.string(),
       parent: z.string().nullable(),
       next: z.array(z.string()),
+      branch: z
+        .object({
+          variable: z.string(),
+          producers: z.array(z.string()),
+          yes: z.array(z.string()),
+          no: z.array(z.string()),
+        })
+        .optional(),
     }),
   ),
   loops: z.array(z.object({ node: z.string(), cap: z.number() })),
@@ -37,6 +49,19 @@ export const flowDataSchema = z.object({
 });
 
 export type FlowData = z.infer<typeof flowDataSchema>;
+
+function branchOf(node: ManifestNode, container: ManifestContainer) {
+  if (node.type !== "branch") return {};
+  const { variable } = node.settings as BranchSettings;
+  return {
+    branch: {
+      variable,
+      producers: [...producersOf(container.nodes, variable)],
+      yes: outOf(container.wires, node.id, "yes"),
+      no: outOf(container.wires, node.id, "no"),
+    },
+  };
+}
 
 export function flowData(flow: Flow, manifest: Pick<Manifest, "containers">): FlowData {
   const slugs = containerSlugs(flow);
@@ -61,6 +86,8 @@ export function flowData(flow: Flow, manifest: Pick<Manifest, "containers">): Fl
       kind: container.kind,
       worktree: container.kind === "session" ? container.slug : null,
       next: handedTo(idOf.get(container.slug) ?? container.slug, flowOut),
+      prefix: container.prefix,
+      model: container.model,
     })),
     steps: nodes.map(({ node, container }) => ({
       node: node.id,
@@ -69,6 +96,7 @@ export function flowData(flow: Flow, manifest: Pick<Manifest, "containers">): Fl
       container: container.slug,
       parent: node.parent ?? null,
       next: outOf(container.wires, node.id),
+      ...branchOf(node, container),
     })),
     loops: nodes.flatMap(({ node }) =>
       node.type === "loop" ? [{ node: node.id, cap: (node.settings as { cap: number }).cap }] : [],

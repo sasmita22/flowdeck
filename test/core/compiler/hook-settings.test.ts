@@ -1,26 +1,23 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { guardHookFiles } from "../../../src/core/compiler/guard-hooks.js";
 import {
   buildHookCommand,
   claudeCommand,
-  containerStartCommand,
   hookCommand,
   hookSettings,
   PARENT_SESSION_VARS,
   permissionHookTimeoutSeconds,
-  runChoicesVariable,
   runLogCommand,
   sessionEnvNames,
   shellQuote,
-  workspaceTmuxVariable,
+  workspaceRunCommand,
 } from "../../../src/core/compiler/hook-settings.js";
 import type { ManifestContainer } from "../../../src/core/compiler/lower.js";
 import { standardRules } from "../../../src/core/compiler/standard-rules.js";
-import { runsFolder, sessionWorktree } from "../../../src/core/run/workspace.js";
 
 describe("shellQuote", () => {
   it.each([
@@ -138,6 +135,7 @@ describe("hookSettings", () => {
       "PostToolUse",
       "PostToolUseFailure",
       "PreToolUse",
+      "SessionEnd",
       "SessionStart",
       "Stop",
       "StopFailure",
@@ -151,6 +149,60 @@ describe("hookSettings", () => {
     expect(guardOn(hooks.SessionStart ?? [], "compact")).toContain(
       "${CLAUDE_PLUGIN_ROOT}/hooks/rules-after-compact.sh",
     );
+  });
+
+  describe("with the workspace run script, as a session container registers it", () => {
+    const sessionRunLog = runLogCommand("session");
+    const withWorkspaceRun = () =>
+      hookSettings(buildHookCommand, sessionRunLog, workspaceRunCommand);
+    const lastCommand = (entries: readonly GuardEntry[]) =>
+      entries.at(-1)?.hooks.map((hook) => hook.command);
+
+    it("runs the workspace script from the plugin root with the workspace three folders up", () => {
+      expect(workspaceRunCommand("guard")).toBe(
+        'node "${CLAUDE_PLUGIN_ROOT}/../../../.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs" guard "${CLAUDE_PLUGIN_ROOT}/../../.."',
+      );
+    });
+
+    it.each([
+      ["PreToolUse", "guard"],
+      ["PostToolUse", "outcome"],
+      ["PostToolUseFailure", "outcome"],
+      ["SessionStart", "session-start"],
+      ["SessionEnd", "session-end"],
+    ] as const)("ends %s with %s", (event, mode) => {
+      expect(lastCommand(withWorkspaceRun().hooks[event])).toEqual([workspaceRunCommand(mode)]);
+    });
+
+    it("keeps every event's entries before the workspace script as they were", () => {
+      const without = hookSettings(buildHookCommand, sessionRunLog).hooks;
+      const withRun = withWorkspaceRun().hooks;
+
+      for (const event of Object.keys(without) as (keyof typeof without)[]) {
+        const added = [
+          "PreToolUse",
+          "PostToolUse",
+          "PostToolUseFailure",
+          "SessionStart",
+          "SessionEnd",
+        ].includes(event)
+          ? 1
+          : 0;
+        expect(withRun[event].slice(0, withRun[event].length - added), event).toStrictEqual(
+          without[event],
+        );
+      }
+      expect(withRun.PreToolUse[0]?.hooks[0]?.command).toBe(buildHookCommand);
+    });
+
+    it("is today's settings without the third argument", () => {
+      expect(hookSettings(buildHookCommand, sessionRunLog)).toStrictEqual(
+        hookSettings(buildHookCommand, sessionRunLog, undefined),
+      );
+      expect(JSON.stringify(hookSettings(buildHookCommand, sessionRunLog))).not.toContain(
+        "flowdeck-workspace-run",
+      );
+    });
   });
 
   describe("guard commands, run from a plugin folder as the build writes it", () => {
@@ -296,21 +348,18 @@ const manifestContainer = (kind: ManifestContainer["kind"], slug: string): Manif
 });
 
 describe("sessionEnvNames", () => {
-  it("names a tmux and a session id variable for each session container, and none for the workspace", () => {
+  it("names only a tmux variable for each session container, and none for the workspace", () => {
     expect(
       sessionEnvNames([
         manifestContainer("workspace", "workspace"),
         manifestContainer("session", "android"),
       ]),
-    ).toEqual(
-      new Map([["android", { tmux: "FD_SESSION_ANDROID_TMUX", id: "FD_SESSION_ANDROID_ID" }]]),
-    );
+    ).toStrictEqual(new Map([["android", { tmux: "FD_SESSION_ANDROID_TMUX" }]]));
   });
 
   it("upper-cases the slug and turns each run of other characters into one underscore", () => {
-    expect(sessionEnvNames([manifestContainer("session", "my-app")]).get("my-app")).toEqual({
+    expect(sessionEnvNames([manifestContainer("session", "my-app")]).get("my-app")).toStrictEqual({
       tmux: "FD_SESSION_MY_APP_TMUX",
-      id: "FD_SESSION_MY_APP_ID",
     });
   });
 
@@ -320,14 +369,8 @@ describe("sessionEnvNames", () => {
       manifestContainer("session", "my.app"),
     ]);
 
-    expect(names.get("my-app")).toEqual({
-      tmux: "FD_SESSION_MY_APP_TMUX",
-      id: "FD_SESSION_MY_APP_ID",
-    });
-    expect(names.get("my.app")).toEqual({
-      tmux: "FD_SESSION_MY_APP_2_TMUX",
-      id: "FD_SESSION_MY_APP_2_ID",
-    });
+    expect(names.get("my-app")).toStrictEqual({ tmux: "FD_SESSION_MY_APP_TMUX" });
+    expect(names.get("my.app")).toStrictEqual({ tmux: "FD_SESSION_MY_APP_2_TMUX" });
   });
 });
 
@@ -354,257 +397,5 @@ describe("claudeCommand with a rules file", () => {
 
   it("starts claude exactly as before without a rules file", () => {
     expect(claudeCommand(session, settings, plugins, undefined, addDirs)).toBe(withoutRules);
-  });
-});
-
-describe("containerStartCommand", () => {
-  const buildDir = "/fd home/workspaces/b-login";
-  const workspaceDir = `${buildDir}/workspace`;
-  const runsDir = `${buildDir}/runs`;
-  const worktree = `${buildDir}/android`;
-  const settingsPath = `${buildDir}/sessions/android/settings.json`;
-  const pluginPath = `${buildDir}/sessions/android/plugin`;
-  const rulesPath = `${buildDir}/sessions/android/CLAUDE.md`;
-  const android: ManifestContainer = {
-    ...manifestContainer("session", "android"),
-    repo: "/repos/android",
-    base: "main",
-    branch: "flowdeck/fix-login",
-    worktree,
-  };
-  const command = (peers?: readonly string[]) =>
-    containerStartCommand({
-      container: android,
-      buildDir,
-      workspaceDir,
-      env: { tmux: "FD_SESSION_ANDROID_TMUX", id: "FD_SESSION_ANDROID_ID" },
-      ...(peers === undefined ? {} : { peers }),
-    });
-
-  it("names the workspace session's tmux variable", () => {
-    expect(workspaceTmuxVariable).toBe("FD_WORKSPACE_TMUX");
-  });
-
-  it("names the variable carrying the run's choices", () => {
-    expect(runChoicesVariable).toBe("FD_RUN_CHOICES");
-  });
-
-  it("names the session by the container's tmux variable", () => {
-    expect(command()).toContain(
-      ' --session-id "$FD_SESSION_ANDROID_ID" --name "$FD_SESSION_ANDROID_TMUX" ',
-    );
-  });
-
-  it("forwards each connected peer's tmux variable, sorted by name", () => {
-    expect(command(["FD_SESSION_WEB_TMUX", "FD_SESSION_IOS_TMUX"])).toContain(
-      ' -e FD_SESSION_IOS_TMUX="$FD_SESSION_IOS_TMUX" -e FD_SESSION_WEB_TMUX="$FD_SESSION_WEB_TMUX" ',
-    );
-  });
-
-  it.each([undefined, []])("forwards no session variable without peers (%s)", (peers) => {
-    expect(command(peers)).not.toMatch(/-e FD_SESSION_/);
-  });
-
-  it("starts a tmux server and session named by the container's tmux variable, in its worktree", () => {
-    expect(
-      command().startsWith(
-        `tmux -L "$FD_SESSION_ANDROID_TMUX" new-session -d -s "$FD_SESSION_ANDROID_TMUX" -c ${shellQuote(worktree)} `,
-      ),
-    ).toBe(true);
-  });
-
-  it("starts a container with no recorded worktree in the build's folder named by its slug", () => {
-    expect(
-      containerStartCommand({
-        container: manifestContainer("session", "android"),
-        buildDir,
-        workspaceDir,
-        env: { tmux: "FD_SESSION_ANDROID_TMUX", id: "FD_SESSION_ANDROID_ID" },
-      }),
-    ).toContain(` -c ${shellQuote(sessionWorktree(buildDir, "android"))} `);
-  });
-
-  it("adds the workspace and the build's runs folder, then the session's own rules", () => {
-    expect(runsFolder(buildDir)).toBe(runsDir);
-    expect(command()).toContain(
-      ` --add-dir ${shellQuote(workspaceDir)} --add-dir ${shellQuote(runsDir)} --append-system-prompt "$(cat ${shellQuote(rulesPath)})" `,
-    );
-  });
-
-  it.each([
-    '-e FLOWDECK_SOCK="$FLOWDECK_SOCK"',
-    '-e FLOWDECK_HOOK_NODE="$FLOWDECK_HOOK_NODE"',
-    '-e FLOWDECK_HOOK_SCRIPT="$FLOWDECK_HOOK_SCRIPT"',
-    '-e FD_WORKSPACE_TMUX="$FD_WORKSPACE_TMUX"',
-    "-e CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1",
-  ])("forwards %s to the session", (flag) => {
-    expect(command()).toContain(` ${flag} `);
-  });
-
-  it("clears every parent session variable, then starts Claude on the container's id, model, settings, plugin and rules, with the workspace and runs added, running its orchestrator with the run's choices", () => {
-    const unset = PARENT_SESSION_VARS.map((name) => `-u ${name}`).join(" ");
-
-    expect(PARENT_SESSION_VARS).toContain("CLAUDECODE");
-    expect(
-      command().endsWith(
-        ` env ${unset} claude --session-id "$FD_SESSION_ANDROID_ID" --name "$FD_SESSION_ANDROID_TMUX" --model ${shellQuote("sonnet")} --settings ${shellQuote(settingsPath)} --plugin-dir ${shellQuote(pluginPath)} --add-dir ${shellQuote(workspaceDir)} --add-dir ${shellQuote(runsDir)} --append-system-prompt "$(cat ${shellQuote(rulesPath)})" '/fix-login-android:run'"\${FD_RUN_CHOICES:+ $FD_RUN_CHOICES}"`,
-      ),
-    ).toBe(true);
-  });
-
-  it("names no build path relative to the session's folder", () => {
-    expect(command()).not.toMatch(/'\.\.(\/|')/);
-  });
-
-  describe("started by real tmux on a new server", () => {
-    const startWith = async (configDir: string | undefined) => {
-      const root = mkdtempSync(join(tmpdir(), "fd tmux probe "));
-      const bin = join(root, "bin");
-      const worktreeDir = join(root, "worktree");
-      const seen = join(root, "seen");
-      const sockets = mkdtempSync("/tmp/fd-test-");
-      mkdirSync(bin);
-      mkdirSync(worktreeDir);
-      writeFileSync(
-        join(bin, "claude"),
-        `#!/bin/sh\nprintf '%s' "\${CLAUDE_CONFIG_DIR-UNSET}" > ${shellQuote(seen)}\n`,
-        { mode: 0o755 },
-      );
-      const tmuxName = `fd-test-${process.pid}-${Date.now()}`;
-      const env: Record<string, string> = {
-        PATH: `${bin}:${process.env.PATH ?? ""}`,
-        HOME: root,
-        SHELL: "/bin/sh",
-        TMUX_TMPDIR: sockets,
-        FD_SESSION_ANDROID_TMUX: tmuxName,
-        FD_SESSION_ANDROID_ID: "11111111-2222-4333-8444-555555555555",
-        FLOWDECK_SOCK: join(root, "fd.sock"),
-        FLOWDECK_HOOK_NODE: process.execPath,
-        FLOWDECK_HOOK_SCRIPT: join(root, "hook.cjs"),
-        ...(configDir === undefined ? {} : { CLAUDE_CONFIG_DIR: configDir }),
-      };
-      try {
-        execFileSync(
-          "/bin/sh",
-          [
-            "-c",
-            containerStartCommand({
-              container: { ...android, worktree: worktreeDir },
-              buildDir,
-              workspaceDir,
-              env: { tmux: "FD_SESSION_ANDROID_TMUX", id: "FD_SESSION_ANDROID_ID" },
-            }),
-          ],
-          { env },
-        );
-        await vi.waitFor(() => expect(existsSync(seen)).toBe(true), { timeout: 5000 });
-        return readFileSync(seen, "utf8");
-      } finally {
-        spawnSync("tmux", ["-L", tmuxName, "kill-server"], { env });
-        rmSync(root, { recursive: true, force: true });
-        rmSync(sockets, { recursive: true, force: true });
-      }
-    };
-
-    it("hands the session the starting shell's CLAUDE_CONFIG_DIR, spaces and all", async () => {
-      expect(await startWith("/x y")).toBe("/x y");
-    });
-
-    it("leaves CLAUDE_CONFIG_DIR unset in the session when the starting shell has none", async () => {
-      expect(await startWith(undefined)).toBe("UNSET");
-    });
-  });
-
-  const shellArgv = (env: Record<string, string>) => {
-    const bin = mkdtempSync(join(tmpdir(), "fd tmux "));
-    try {
-      writeFileSync(
-        join(bin, "tmux"),
-        '#!/bin/sh\nfor arg in "$@"; do printf \'%s\\n\' "$arg"; done\n',
-        {
-          mode: 0o755,
-        },
-      );
-      return execFileSync("/bin/sh", ["-c", command()], {
-        env: { PATH: bin, ...env },
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-      })
-        .split("\n")
-        .slice(0, -1);
-    } finally {
-      rmSync(bin, { recursive: true, force: true });
-    }
-  };
-
-  it.each([
-    ["empty", { FD_RUN_CHOICES: "" }],
-    ["unset", {}],
-  ])(
-    "passes Claude its orchestrator alone, with no trailing space, when the run's choices are %s",
-    (_, choices) => {
-      expect(shellArgv(choices).at(-1)).toBe("/fix-login-android:run");
-    },
-  );
-
-  it("passes tmux the run's names and values and Claude its arguments intact when a shell runs it, spaces and all", () => {
-    const env = {
-      FD_SESSION_ANDROID_TMUX: "fd-run-0a1b2c3d",
-      FD_SESSION_ANDROID_ID: "11111111-2222-4333-8444-555555555555",
-      FLOWDECK_SOCK: "/fd home/sockets/fd-run-9f8e7d6c.sock",
-      FLOWDECK_HOOK_NODE: "/my node/bin/node",
-      FLOWDECK_HOOK_SCRIPT: "/flow deck/bin/flowdeck-hook.cjs",
-      FD_WORKSPACE_TMUX: "fd-run-9f8e7d6c",
-      CLAUDE_CONFIG_DIR: "/fd home/claude config",
-      FD_RUN_CHOICES: "Run choices: auto mode, go=yes",
-    };
-
-    const argv = shellArgv(env);
-
-    const head = [
-      "-L",
-      "fd-run-0a1b2c3d",
-      "new-session",
-      "-d",
-      "-s",
-      "fd-run-0a1b2c3d",
-      "-c",
-      worktree,
-    ];
-    const tail = [
-      "env",
-      ...PARENT_SESSION_VARS.flatMap((name) => ["-u", name]),
-      "claude",
-      "--session-id",
-      env.FD_SESSION_ANDROID_ID,
-      "--name",
-      env.FD_SESSION_ANDROID_TMUX,
-      "--model",
-      "sonnet",
-      "--settings",
-      settingsPath,
-      "--plugin-dir",
-      pluginPath,
-      "--add-dir",
-      workspaceDir,
-      "--add-dir",
-      runsDir,
-      "--append-system-prompt",
-      "",
-      "/fix-login-android:run Run choices: auto mode, go=yes",
-    ];
-    const forwarded = [
-      `FLOWDECK_SOCK=${env.FLOWDECK_SOCK}`,
-      `FLOWDECK_HOOK_NODE=${env.FLOWDECK_HOOK_NODE}`,
-      `FLOWDECK_HOOK_SCRIPT=${env.FLOWDECK_HOOK_SCRIPT}`,
-      `FD_WORKSPACE_TMUX=${env.FD_WORKSPACE_TMUX}`,
-      "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1",
-    ];
-    const middle = argv.slice(head.length, argv.length - tail.length);
-
-    expect(argv.slice(0, head.length)).toEqual(head);
-    expect(argv.slice(argv.length - tail.length)).toEqual(tail);
-    expect(middle.filter((_, i) => i % 2 === 0)).toEqual(forwarded.map(() => "-e"));
-    expect(middle.filter((_, i) => i % 2 === 1).sort()).toEqual([...forwarded].sort());
   });
 });

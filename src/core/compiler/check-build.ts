@@ -5,11 +5,13 @@ import {
   namedSendLine,
   replyFallbackLine,
   sessionEntryHeading,
+  sessionNamedSendLine,
   sessionStatesHeading,
 } from "./emit.js";
 import type { BuildFile, Manifest, ManifestContainer, ManifestNode } from "./lower.js";
 import { stopsTheRun } from "../run/stop-marker.js";
 import { producedRows } from "../nodes/agent/execute.js";
+import { reportSection } from "./orchestrator.js";
 import { containerRoot, pieceOf } from "./pieces.js";
 import { scopeLine, scopeOf } from "./scope-line.js";
 import { sharedContainer, sharedPath } from "./shared.js";
@@ -221,6 +223,19 @@ const checkContainer = (
         `the step line of NODE ${node.id} in ${container.name} lost its ${marker} line`,
       );
   }
+  const laidScope = scopeOf(
+    frontmatterOf(laid.get(orchestratorPath) ?? "").get("description") ?? "",
+  );
+  if (
+    orchestrator !== undefined &&
+    container.kind === "session" &&
+    !orchestrator.includes(reportSection(container.slug, laidScope?.workspace ?? ""))
+  )
+    fail(
+      orchestratorPath,
+      "report",
+      `the report to the workspace session in ${container.name}'s orchestrator is missing or altered`,
+    );
 };
 
 const workspaceClaudeMdPath = `${containerRoot({ kind: "workspace", slug: "workspace" })}/CLAUDE.md`;
@@ -299,7 +314,7 @@ const checkReplyFallback = (container: ManifestContainer, check: Check) =>
 
 const checkNamedSend = (container: ManifestContainer, check: Check) =>
   checkLine(container, check, {
-    line: namedSendLine,
+    line: container.kind === "session" ? sessionNamedSendLine : namedSendLine,
     rule: "named-send",
     detail: `the send rule of ${container.name} is missing or altered`,
   });
