@@ -140,6 +140,7 @@ const commandSkills = (ws: string): BuildFile[] => {
         `   - For an Agent step of the workspace container, \`cd\` into ${workspaceFolder(ws)}, then dispatch it the way its orchestrator skill (plugin/skills/run/SKILL.md in that folder) does: the Agent tool with \`subagent_type\` \`<prefix>:<piece>\` and a prompt whose first line is \`NODE <id>\`.`,
         "   - Never dispatch a step of a session container yourself. If its session is not started, run the start line `next` prints for it, once; that container's own session runs its steps.",
         "   - Ask each Gate and Loop question of the workspace container in this chat, worded as its orchestrator skill words it.",
+        "   - If `open` or `next` prints a `Run choices: …` line, those are the run's choices: apply them to the workspace container's Gates and Branches as its orchestrator skill words the `Run choices:` text.",
         "   - If a call is blocked, show the reason and do what it says.",
         `   - When every step \`next\` lists belongs to a session container whose session is started, end your turn; each container's session messages you one line when its run ends. On each message, read \`$${sessionStatesVariable}\`, then:`,
         "     - `<slug> finished`: run `next` again.",
