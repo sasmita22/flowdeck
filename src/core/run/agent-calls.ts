@@ -47,7 +47,9 @@ export function agentCallOf({ kind, payload }: AgentCallEvent): AgentCall | unde
       ? { background: true, agentId }
       : undefined;
   }
-  if (kind !== "PreToolUse" && kind !== "PostToolUse") return undefined;
+  if (kind !== "PreToolUse" && kind !== "PostToolUse" && kind !== "PostToolUseFailure") {
+    return undefined;
+  }
   if (payload["tool_name"] !== "Agent") return undefined;
   const input = record(payload["tool_input"]);
   const prompt = text(input["prompt"]) ?? "";
@@ -58,7 +60,7 @@ export function agentCallOf({ kind, payload }: AgentCallEvent): AgentCall | unde
     ...defined({
       agentType: text(response["agentType"]) ?? text(input["subagent_type"]),
       agentId: text(response["agentId"]),
-      status: text(response["status"]),
+      status: kind === "PostToolUseFailure" ? "failed" : text(response["status"]),
     }),
   };
 }

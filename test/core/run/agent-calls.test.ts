@@ -71,6 +71,23 @@ describe("agentCallOf", () => {
     },
   );
 
+  it("maps a failed Agent call to a failed call keyed by its tool_use_id", () => {
+    expect(
+      agentCallOf({ kind: "PostToolUseFailure", payload: fixture("post-tool-use-failure-agent") }),
+    ).toEqual({
+      toolUseId: "toolu_probe_agent",
+      piece: "sessions/s1/plugin/agents/s1.md",
+      agentType: "no-such-agent",
+      status: "failed",
+    });
+  });
+
+  it("ignores a failed tool that is not an Agent call", () => {
+    expect(
+      agentCallOf({ kind: "PostToolUseFailure", payload: fixture("post-tool-use-failure") }),
+    ).toBeUndefined();
+  });
+
   it.each(["Stop", "StopFailure"] as const)("ignores %s even with an Agent payload", (kind) => {
     expect(agentCallOf({ kind, payload: postToolUse })).toBeUndefined();
   });

@@ -62,20 +62,28 @@ describe("buildSessionSettings", () => {
     ]);
   });
 
-  it("forwards PreToolUse, PostToolUse, SubagentStop and Stop to Flowdeck, and nothing else", () => {
+  it("forwards PreToolUse, PostToolUse, PostToolUseFailure, SubagentStop, Stop and StopFailure to Flowdeck, and nothing else", () => {
     const { hooks } = settings() as unknown as { hooks: Record<string, Entry[]> };
 
     expect(Object.keys(hooks).sort()).toStrictEqual([
       "PermissionRequest",
       "PostToolUse",
+      "PostToolUseFailure",
       "PreToolUse",
       "Stop",
+      "StopFailure",
       "SubagentStop",
     ]);
     expect([...commandsOf(hooks.PreToolUse ?? [])].sort()).toStrictEqual(
       [guardCommand, hookCommand].sort(),
     );
-    for (const event of ["PostToolUse", "SubagentStop", "Stop"]) {
+    for (const event of [
+      "PostToolUse",
+      "PostToolUseFailure",
+      "SubagentStop",
+      "Stop",
+      "StopFailure",
+    ]) {
       expect(hooks[event]).toStrictEqual([{ hooks: [{ type: "command", command: hookCommand }] }]);
     }
   });

@@ -1,16 +1,27 @@
-import { assert, describe, expect, it, vi } from "vitest";
+import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, assert, describe, expect, it, vi } from "vitest";
 import {
   buildSessionGoneReason,
   ClaudeBuildAgents,
 } from "../../../src/adapters/claude/claude-build-agents.js";
 import { ClaudeCli } from "../../../src/adapters/claude/claude-cli.js";
+import { HookSocketServer } from "../../../src/adapters/hook-socket/hook-socket-server.js";
+import { buildSessionSettings } from "../../../src/core/compiler/build-session.js";
+import { hookCommand } from "../../../src/core/compiler/hook-settings.js";
 import { agentCallOf, type AgentCall } from "../../../src/core/run/agent-calls.js";
 import { runSocketPath } from "../../../src/core/run/session-types.js";
+import type { BuildStepEvent } from "../../../src/ports/build-agents.js";
 import type { HookEvent } from "../../../src/ports/event-source.js";
 import { FakeEventSource } from "../../fakes/fake-event-source.js";
 import { FailingStopHost } from "../../fakes/fake-failing-stop-host.js";
 import { RacingStopHost } from "../../fakes/fake-racing-stop-host.js";
 import { FakeSessionHost } from "../../fakes/fake-session-host.js";
+import { waitUntil } from "../../fixtures/hook-socket.js";
 
 const rule = "─".repeat(40);
 const pane = (box: string) => [rule, `❯ ${box}`, rule].join("\n");
@@ -535,5 +546,154 @@ describe("ClaudeBuildAgents", () => {
       await expect(agents.close(name)).rejects.toThrow("kill failed");
       expect(await sessions.list()).toEqual([name]);
     });
+  });
+});
+
+const fixture = (file: string) =>
+  JSON.parse(
+    readFileSync(new URL(`../../fixtures/hooks/${file}.json`, import.meta.url), "utf8"),
+  ) as Record<string, unknown>;
+
+const settings = buildSessionSettings({
+  guardCommand: "true",
+  hookCommand: hookCommand({
+    nodePath: process.execPath,
+    hookScriptPath: fileURLToPath(new URL("../../../bin/flowdeck-hook.ts", import.meta.url)),
+  }),
+});
+
+type BuildHookEvent = keyof typeof settings.hooks;
+
+const cleanups: (() => Promise<void>)[] = [];
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+async function openBuildSession(sessionId: string) {
+  const home = await mkdtemp(join(tmpdir(), "fd-"));
+  cleanups.push(() => rm(home, { recursive: true, force: true }));
+  const host = new ClaudeLikeHost();
+  let socketPath = "";
+  const agents = new ClaudeBuildAgents({
+    home,
+    sessions: () => host,
+    cli: (sessions) => new ClaudeCli({ sessions, pollIntervalMs: 1, readyTimeoutMs: 200 }),
+    alivePollMs: 5,
+    events: async (path) => {
+      socketPath = path;
+      await mkdir(dirname(path), { recursive: true });
+      const server = new HookSocketServer({ socketPath: path });
+      await server.start();
+      return { events: server, stop: () => server.stop() };
+    },
+  });
+  await agents.open({
+    sessionName: name,
+    claudeSessionId: sessionId,
+    workspaceDir: join(home, "workspace"),
+    sessionSlugs: ["s1"],
+    kitDir: join(home, "kit"),
+    settingsPath: join(home, "build-settings.json"),
+  });
+  cleanups.push(() => agents.close(name));
+  const submitted = new Promise<void>((resolve) => host.afterSubmit(resolve));
+
+  const fire = (event: BuildHookEvent, payload: Record<string, unknown>) => {
+    const command = settings.hooks[event]?.[0]?.hooks[0]?.command;
+    if (command === undefined) throw new Error(`the build settings have no ${event} hook`);
+    return new Promise<void>((resolve, reject) => {
+      const child = spawn("sh", ["-c", command], {
+        env: { ...process.env, FLOWDECK_SOCK: socketPath },
+        stdio: ["pipe", "ignore", "inherit"],
+      });
+      child.on("error", reject);
+      child.on("exit", () => resolve());
+      child.stdin.end(JSON.stringify(payload));
+    });
+  };
+
+  const calls: AgentCall[] = [];
+  const steps: BuildStepEvent[] = [];
+  const turn = () =>
+    agents.turn(
+      name,
+      "PIECE sessions/s1/plugin/agents/s1.md",
+      (call) => calls.push(call),
+      (step) => steps.push(step),
+    );
+
+  return { submitted, fire, turn, calls, steps };
+}
+
+const stopOf = (sessionId: string) => ({ session_id: sessionId, hook_event_name: "Stop" });
+
+describe("build session hooks through the real hook script and HookSocketServer", () => {
+  it("ends the turn failed with Claude Code's message when the build's StopFailure hook fires", async () => {
+    const payload = fixture("stop-failure");
+    const session = await openBuildSession(String(payload["session_id"]));
+
+    const turning = session.turn();
+    await session.submitted;
+    await session.fire("StopFailure", payload);
+
+    await expect(turning).resolves.toEqual({
+      kind: "failed",
+      reason: payload["last_assistant_message"],
+    });
+  });
+
+  it("gives a build agent's failed step to onStep when the build's PostToolUseFailure hook fires", async () => {
+    const payload = fixture("post-tool-use-failure");
+    const sessionId = String(payload["session_id"]);
+    const session = await openBuildSession(sessionId);
+
+    const turning = session.turn();
+    await session.submitted;
+    await session.fire("PostToolUseFailure", payload);
+    await waitUntil(
+      () => session.steps.length > 0,
+      2000,
+      () => "no PostToolUseFailure step reached onStep",
+    );
+    await session.fire("Stop", stopOf(sessionId));
+
+    await expect(turning).resolves.toEqual({ kind: "stopped" });
+    expect(session.steps).toMatchObject([
+      {
+        kind: "PostToolUseFailure",
+        payload: {
+          tool_use_id: payload["tool_use_id"],
+          error: payload["error"],
+          duration_ms: payload["duration_ms"],
+        },
+      },
+    ]);
+  });
+
+  it("reports a failed main-thread Agent call to onCall when the build's PostToolUseFailure hook fires", async () => {
+    const payload = fixture("post-tool-use-failure-agent");
+    const sessionId = String(payload["session_id"]);
+    const session = await openBuildSession(sessionId);
+
+    const turning = session.turn();
+    await session.submitted;
+    await session.fire("PostToolUseFailure", payload);
+    await waitUntil(
+      () => session.calls.length > 0,
+      2000,
+      () => "no failed Agent call reached onCall",
+    );
+    await session.fire("Stop", stopOf(sessionId));
+
+    await expect(turning).resolves.toEqual({ kind: "stopped" });
+    expect(session.calls).toMatchObject([
+      {
+        toolUseId: "toolu_probe_agent",
+        piece: "sessions/s1/plugin/agents/s1.md",
+        status: "failed",
+      },
+    ]);
+    expect(session.steps).toEqual([]);
   });
 });
