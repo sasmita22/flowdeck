@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   containerHubLine,
+  containerReportLine,
+  containerRoundLine,
   containerStartLine,
   runCloseLine,
   flowdeckPluginFiles,
@@ -274,6 +276,21 @@ describe("containerStartLine", () => {
       ].join(" "),
     );
   });
+});
+
+describe("containerRoundLine", () => {
+  it.each(["continue", "done"] as const)(
+    "is the report line run in round mode, ending with the quoted Loop id and %s",
+    (decision) => {
+      const report = containerReportLine("/w s", "ios", "finished");
+
+      expect(containerRoundLine("/w s", "ios", "loop-1", decision)).toBe(
+        report
+          .replace(" report ", " round ")
+          .replace(/ finished$/, ` ${shellQuote("loop-1")} ${decision}`),
+      );
+    },
+  );
 });
 
 describe("containerHubLine", () => {

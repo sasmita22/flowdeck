@@ -4,6 +4,9 @@ import {
   closeRun,
   editRefusal,
   eventLine,
+  eventLineSchema,
+  loopRoundLine,
+  loopRoundOf,
   adoptClearedHub,
   markCleared,
   openRun,
@@ -456,6 +459,48 @@ describe("eventLine", () => {
       sessionId: "abc",
       payload,
     });
+  });
+});
+
+describe("loopRoundLine", () => {
+  const at = "2026-12-05T00:00:00.000Z";
+
+  it("builds a LoopRound line that eventLineSchema keeps unchanged", () => {
+    const line = loopRoundLine(at, "s-alpha", "l", "continue");
+
+    expect(line).toEqual({
+      at,
+      event: "LoopRound",
+      sessionId: "s-alpha",
+      payload: { node: "l", decision: "continue" },
+    });
+    expect(eventLineSchema.parse(JSON.parse(JSON.stringify(line)))).toEqual(line);
+  });
+});
+
+describe("loopRoundOf", () => {
+  const at = "2026-12-05T00:00:00.000Z";
+  const line = (event: string | null, payload: Record<string, unknown>) => ({
+    at,
+    event,
+    sessionId: "s-alpha",
+    payload,
+  });
+
+  it.each(["continue", "done"] as const)("reads the node and the %s decision", (decision) => {
+    expect(loopRoundOf(loopRoundLine(at, "s-alpha", "l", decision))).toEqual({
+      node: "l",
+      decision,
+    });
+  });
+
+  it.each([
+    ["an Agent PostToolUse", line("PostToolUse", { node: "l", decision: "done" })],
+    ["a Stop", line("Stop", { node: "l", decision: "done" })],
+    ["another decision word", line("LoopRound", { node: "l", decision: "again" })],
+    ["no node", line("LoopRound", { decision: "done" })],
+  ])("reads nothing from %s", (_, event) => {
+    expect(loopRoundOf(event)).toBeUndefined();
   });
 });
 

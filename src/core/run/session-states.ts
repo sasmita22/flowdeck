@@ -9,9 +9,17 @@ export type SessionState = (typeof sessionStates)[number];
 
 export type ContainerSessionState = { slug: string; name: string; state: SessionState };
 
+const isSession = (flow: FlowData, slug: string): boolean =>
+  flow.containers.find((each) => each.slug === slug)?.kind === "session";
+
+const holds = (flow: FlowData, slug: string, type: string): boolean =>
+  flow.steps.some((step) => step.container === slug && step.type === type);
+
+export const gateOnly = (flow: FlowData, slug: string): boolean =>
+  isSession(flow, slug) && !holds(flow, slug, "agent") && holds(flow, slug, "gate");
+
 export const handsOnByReport = (flow: FlowData, slug: string): boolean =>
-  flow.containers.find((each) => each.slug === slug)?.kind === "session" &&
-  flow.steps.some((step) => step.container === slug && step.type === "agent");
+  isSession(flow, slug) && (holds(flow, slug, "agent") || holds(flow, slug, "gate"));
 
 const agentsEnded = (flow: FlowData, events: readonly EventLine[]): Set<string> => {
   const latest = latestOutcomes(events);

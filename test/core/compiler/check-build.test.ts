@@ -22,6 +22,7 @@ import {
   gate,
   loop,
   onMainFlow,
+  onWorkspaceMainFlow,
   thenWire,
   twoSessionWorkflow,
 } from "../../fixtures/flow-builders.js";
@@ -521,6 +522,23 @@ describe("checkBuild", () => {
       expect(failures[0]?.detail).toContain("main");
     });
 
+    it.each(["done", "continue"])(
+      "names the container and the Loop when NODE l's step line lost its %s round line",
+      async (decision) => {
+        const failures = checkBuild(
+          edited(await workspace(stopping()), orchestrator, (content) =>
+            content.replace(new RegExp(`\`[^\`]* round [^\`]* ${decision}\``), "a round line"),
+          ),
+        );
+
+        expect(failures).toEqual([
+          expect.objectContaining({ file: orchestrator, rule: "round", container: "main" }),
+        ]);
+        expect(failures[0]?.detail).toContain("NODE l");
+        expect(failures[0]?.detail).toContain("main");
+      },
+    );
+
     const producing = (): Flow =>
       onMainFlow(
         [
@@ -746,6 +764,28 @@ describe("checkBuild per container", () => {
 
     expect(failures).toContainEqual(expect.objectContaining({ file: path, container: "ios" }));
     expectOnlyIn(failures, "ios");
+  });
+
+  it("asks no round line of a workspace container's Loop", async () => {
+    const laidDown = await laid(
+      onWorkspaceMainFlow(
+        [
+          loop("l"),
+          labelled(agent("la", { parent: "l" }), "Fix the tests"),
+          labelled(agent("s"), "Ship it"),
+        ],
+        [thenWire("l", "la"), thenWire("l", "s")],
+      ),
+    );
+
+    expect(
+      checkBuild({
+        laidDown,
+        readBack: laidDown.map(fillContainerFile),
+        manifest: manifestOf(laidDown),
+        shared: [],
+      }),
+    ).toEqual([]);
   });
 
   it("accepts a reference to a piece under its own container's prefix", async () => {

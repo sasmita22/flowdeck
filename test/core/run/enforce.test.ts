@@ -8,12 +8,19 @@ import {
   endContainer,
   firstSteps,
   nextSteps,
+  openLoop,
   reachedStop,
   type EnforceContext,
   type WorkspaceCall,
 } from "../../../src/core/run/enforce.js";
 import { containerStartLine } from "../../../src/core/compiler/flowdeck-plugin.js";
-import { resumeCommand, type EventLine, type RunState } from "../../../src/core/run/run-folder.js";
+import {
+  loopRoundLine,
+  resumeCommand,
+  type EventLine,
+  type LoopDecision,
+  type RunState,
+} from "../../../src/core/run/run-folder.js";
 import { branchingWorkflow, sessionsWorkflow, wire } from "../../fixtures/flow-builders.js";
 
 const ws = "/fd/workspaces/b1";
@@ -97,7 +104,7 @@ describe("nextSteps", () => {
     expect(nextSteps(chained(), "session-1-build")).toEqual([]);
   });
 
-  it("walks on through a session container with no Agent, whose session never starts to report", () => {
+  it("stops at the Gate of a session container holding only a Gate, whose session asks it", () => {
     const flow: FlowData = {
       start: ["workspace"],
       containers: [
@@ -114,7 +121,7 @@ describe("nextSteps", () => {
       retries: 2,
     };
 
-    expect(nextSteps(flow, "w1")).toEqual(["b1"]);
+    expect(nextSteps(flow, "w1")).toEqual(["g"]);
   });
 
   it("ends at the canvas Stop with no step left", () => {
@@ -696,6 +703,97 @@ describe("endContainer", () => {
   });
 });
 
+describe("a session container holding only a Gate", () => {
+  const step = (node: string, type: string, container: string, next: string[]) => ({
+    node,
+    type,
+    label: node,
+    container,
+    parent: null as string | null,
+    next,
+  });
+  const gamma = (): FlowData["steps"] => [
+    step("g", "gate", "gates", ["go"]),
+    step("go", "output", "gates", []),
+  ];
+  const beta = (): FlowData["steps"] => [
+    step("b", "agent", "beta", ["bo"]),
+    step("bo", "output", "beta", []),
+  ];
+  const run = (
+    first: FlowData["containers"],
+    steps: FlowData["steps"],
+    loops: FlowData["loops"] = [],
+  ): FlowData => ({
+    start: [first[0]?.slug ?? "gates"],
+    containers: [
+      ...first,
+      { slug: "gates", kind: "session", worktree: "gates", next: ["beta"] },
+      { slug: "beta", kind: "session", worktree: "beta", next: ["stop"] },
+    ],
+    steps: [...steps, ...gamma(), ...beta()],
+    loops,
+    retries: 2,
+  });
+  const gatesFirst = () => run([], []);
+  const alphaFirst = () =>
+    run(
+      [{ slug: "alpha", kind: "session", worktree: "alpha", next: ["gates"] }],
+      [step("a", "agent", "alpha", ["ao"]), step("ao", "output", "alpha", [])],
+    );
+  const quietFirst = () =>
+    run(
+      [{ slug: "quiet", kind: "session", worktree: "quiet", next: ["gates"] }],
+      [step("qo", "output", "quiet", [])],
+    );
+  const loopedGate = (): FlowData => ({
+    start: ["gates"],
+    containers: [{ slug: "gates", kind: "session", worktree: "gates", next: ["stop"] }],
+    steps: [
+      step("l", "loop", "gates", ["g", "go"]),
+      { ...step("g", "gate", "gates", []), parent: "l" },
+      step("go", "output", "gates", []),
+    ],
+    loops: [{ node: "l", cap: 2 }],
+    retries: 2,
+  });
+
+  it("opens at its Gate when it comes first", () => {
+    expect(firstSteps(gatesFirst())).toEqual(["g"]);
+  });
+
+  it("walks on through a session container with neither an Agent nor a Gate to the next one", () => {
+    expect(firstSteps(quietFirst())).toEqual(["g"]);
+  });
+
+  it("is handed its Gate by the container before it", () => {
+    expect(endContainer(alphaFirst(), running(["a"]), "alpha", "finished").frontier).toEqual(["g"]);
+  });
+
+  it("drops its Gate and hands on to the next container once it finished", () => {
+    expect(endContainer(gatesFirst(), running(["g"]), "gates", "finished").frontier).toEqual(["b"]);
+  });
+
+  it("clears the frontier once it stopped", () => {
+    expect(endContainer(gatesFirst(), running(["g"]), "gates", "stopped").frontier).toEqual([]);
+  });
+
+  it("reaches its Stop with no Agent outcome", () => {
+    expect(reachedStop(gatesFirst(), "gates", [])).toBe(true);
+  });
+
+  it("does not reach its Stop while a Loop around its Gate is undecided, naming the Loop", () => {
+    expect(reachedStop(loopedGate(), "gates", [])).toBe(false);
+    expect(openLoop(loopedGate(), "gates", [])).toBe("l");
+  });
+
+  it("reaches its Stop once the Loop around its Gate is done", () => {
+    const done = loopRoundLine("2026-12-05T00:00:00.000Z", "s-gates", "l", "done");
+
+    expect(reachedStop(loopedGate(), "gates", [done])).toBe(true);
+  });
+});
+
 describe("reachedStop", () => {
   const step = (node: string, type: string, container: string, next: string[]) => ({
     node,
@@ -759,7 +857,13 @@ describe("reachedStop", () => {
     ],
     ["a Branch output has no wire", true, ending(["y1"]), "alpha", [outcome("a1")]],
     ["a trailing Gate follows the last step", true, ending(), "beta", [outcome("b1")]],
-    ["a Loop body's last step leads out to the Stop", true, ending(), "gamma", [outcome("la")]],
+    [
+      "a Loop body's last step leads out to the Stop with no round recorded",
+      false,
+      ending(),
+      "gamma",
+      [outcome("la")],
+    ],
     [
       "a Loop body's last step leads out to another step",
       false,
@@ -826,5 +930,149 @@ describe("reachedStop", () => {
     ])("when %s, reachedStop is %s", (_case, expected, events) => {
       expect(reachedStop(fixing(), "alpha", events)).toBe(expected);
     });
+  });
+
+  describe("with a Loop in a session container", () => {
+    const inLoop = (node: string, type: string, parent: string, next: string[]) => ({
+      ...step(node, type, "alpha", next),
+      parent,
+    });
+    const container = (steps: FlowData["steps"], loops: FlowData["loops"]): FlowData => ({
+      start: ["alpha"],
+      containers: [{ slug: "alpha", kind: "session", worktree: "alpha", next: ["stop"] }],
+      steps: [...steps, step("ao", "output", "alpha", [])],
+      loops,
+      retries: 2,
+    });
+    const looping = () =>
+      container(
+        [step("l", "loop", "alpha", ["la", "ao"]), inLoop("la", "agent", "l", [])],
+        [{ node: "l", cap: 3 }],
+      );
+    const nested = () =>
+      container(
+        [
+          step("lo", "loop", "alpha", ["li", "ao"]),
+          inLoop("li", "loop", "lo", ["la"]),
+          inLoop("la", "agent", "li", []),
+        ],
+        [
+          { node: "lo", cap: 2 },
+          { node: "li", cap: 3 },
+        ],
+      );
+    const branched = () =>
+      container(
+        [
+          step("l", "loop", "alpha", ["a1", "ao"]),
+          inLoop("a1", "agent", "l", ["br"]),
+          {
+            ...inLoop("br", "branch", "l", ["y1"]),
+            branch: { variable: "fix", producers: ["a1"], yes: ["y1"], no: [] },
+          },
+          inLoop("y1", "agent", "l", []),
+        ],
+        [{ node: "l", cap: 3 }],
+      );
+    const round = (node: string, decision: LoopDecision): EventLine =>
+      loopRoundLine("2026-12-05T00:00:01.000Z", "s-alpha", node, decision);
+    const noFix: EventLine = {
+      ...outcome("a1"),
+      payload: {
+        ...outcome("a1").payload,
+        tool_response: {
+          status: "completed",
+          content: [{ type: "text", text: '```json\n{"fix": false}\n```' }],
+        },
+      },
+    };
+    const malformed: EventLine = { ...round("l", "done"), payload: { node: "l", decision: 1 } };
+
+    it.each<[string, boolean, string | undefined, FlowData, EventLine[]]>([
+      [
+        "one round ran and continue is recorded",
+        false,
+        "l",
+        looping(),
+        [outcome("la"), round("l", "continue")],
+      ],
+      [
+        "done is recorded on round 2 of 3",
+        true,
+        undefined,
+        looping(),
+        [outcome("la"), round("l", "continue"), outcome("la"), round("l", "done")],
+      ],
+      [
+        "done is recorded after round 1",
+        true,
+        undefined,
+        looping(),
+        [outcome("la"), round("l", "done")],
+      ],
+      [
+        "three continue records reach the cap",
+        true,
+        undefined,
+        looping(),
+        [outcome("la"), round("l", "continue"), round("l", "continue"), round("l", "continue")],
+      ],
+      [
+        "two continue records stay under the cap",
+        false,
+        "l",
+        looping(),
+        [outcome("la"), round("l", "continue"), round("l", "continue")],
+      ],
+      [
+        "a continue follows an earlier done",
+        false,
+        "l",
+        looping(),
+        [outcome("la"), round("l", "done"), outcome("la"), round("l", "continue")],
+      ],
+      [
+        "the inner Loop is done and the outer one continues",
+        false,
+        "lo",
+        nested(),
+        [outcome("la"), round("li", "done"), round("lo", "continue")],
+      ],
+      [
+        "both nested Loops are done",
+        true,
+        undefined,
+        nested(),
+        [outcome("la"), round("li", "done"), round("lo", "done")],
+      ],
+      [
+        "the inner Loop continues and the outer one is done",
+        false,
+        "li",
+        nested(),
+        [outcome("la"), round("li", "continue"), round("lo", "done")],
+      ],
+      [
+        "the Branch in the body is answered and no round is recorded",
+        false,
+        "l",
+        branched(),
+        [noFix],
+      ],
+      [
+        "the Branch in the body is answered and done is recorded",
+        true,
+        undefined,
+        branched(),
+        [noFix, round("l", "done")],
+      ],
+      ["the only round record is malformed", false, "l", looping(), [outcome("la"), malformed]],
+    ])(
+      "when %s, reachedStop is %s and the open Loop is %s",
+      (_case, expected, open, flow, events) => {
+        expect(reachedStop(flow, "alpha", events)).toBe(expected);
+        expect(openLoop(flow, "alpha", events)).toBe(open);
+      },
+    );
   });
 });

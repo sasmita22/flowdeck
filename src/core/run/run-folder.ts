@@ -133,6 +133,29 @@ export const eventLineSchema = z.object({
 
 export type EventLine = z.infer<typeof eventLineSchema>;
 
+export const loopDecisions = ["continue", "done"] as const;
+
+export type LoopDecision = (typeof loopDecisions)[number];
+
+const loopRoundEvent = "LoopRound";
+
+const loopRoundSchema = z.object({ node: z.string(), decision: z.enum(loopDecisions) });
+
+export const loopRoundLine = (
+  at: string,
+  sessionId: string,
+  node: string,
+  decision: LoopDecision,
+): EventLine => ({ at, event: loopRoundEvent, sessionId, payload: { node, decision } });
+
+export const loopRoundOf = (
+  line: EventLine,
+): { node: string; decision: LoopDecision } | undefined => {
+  if (line.event !== loopRoundEvent) return undefined;
+  const parsed = loopRoundSchema.safeParse(line.payload);
+  return parsed.success ? parsed.data : undefined;
+};
+
 const containerOf = (state: RunState, sessionId: string | null): string | undefined =>
   Object.entries(state.sessions ?? {}).find(([, session]) => session.sessionId === sessionId)?.[0];
 

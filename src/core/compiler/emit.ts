@@ -181,7 +181,7 @@ const sessionStatesSection = (containers: readonly ManifestContainer[]) =>
         sessionStatesHeading,
         "",
         `- \`$${sessionStatesVariable}\` names a file with one line per session container: its tmux name (the value of its \`FD_SESSION_<SLUG>_TMUX\`), then its state. Read it with \`cat "$${sessionStatesVariable}"\`.`,
-        "- States: `not-started` (its session is not started), `running` (one of its steps is next), `waiting` (its session is up and none of its steps is next yet), `done` (every Agent step of it finished), `failed` (a step of it failed, or its tmux ended before it was done).",
+        "- States: `not-started` (its session is not started), `running` (one of its steps is next), `waiting` (its session is up and none of its steps is next yet), `done` (it reported its end, finished or stopped; one holding neither an Agent nor a Gate is done without a session), `failed` (a step of it failed, or its tmux ended before it was done).",
         "- A session that sent you a question and ended its turn reads `running`; your reply wakes it.",
       ]
     : [];

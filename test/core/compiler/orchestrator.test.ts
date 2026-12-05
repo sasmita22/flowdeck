@@ -22,6 +22,7 @@ import {
   workspaceFlow,
 } from "../../fixtures/flow-builders.js";
 import { handoffFolderLine } from "../../../src/core/flow/handoff.js";
+import { containerRoundLine } from "../../../src/core/compiler/flowdeck-plugin.js";
 
 const scope = { build: "fix-login", repo: "carousell-web", workspace: "/fd/workspaces/b1" };
 
@@ -531,6 +532,35 @@ describe("a session container's report to the workspace session", () => {
     expect(content.endsWith(report)).toBe(true);
   });
 
+  it("tells a Loop to record every round's decision, the last one included", () => {
+    const { content } = skill(
+      flow(
+        [
+          trigger("t"),
+          loop("l", { settings: { condition: "tests pass", cap: 3, onCap: "ask" } }),
+          labelled(agent("la", { parent: "l" }), "Fix"),
+          output("o"),
+        ],
+        [thenWire("t", "l"), thenWire("l", "la"), thenWire("l", "o")],
+      ),
+    );
+    const done = containerRoundLine(scope.workspace, "main", "l", "done");
+    const again = containerRoundLine(scope.workspace, "main", "l", "continue");
+
+    expect(lineOf(content, "l")).toContain(
+      `at most 3 rounds; at the cap, ask in the chat what to do. After each round, the last one included, record its decision: run \`${done}\` if tests pass, otherwise run \`${again}\`. Then go on to NODE o.`,
+    );
+  });
+
+  it("asks a session container's only Gate itself and reports to the workspace session", () => {
+    const { content } = skill(
+      flow([trigger("t"), hardGate("g"), output("o")], [thenWire("t", "g"), thenWire("g", "o")]),
+    );
+
+    expect(lineOf(content, "g")).toContain(stopsAt("g"));
+    expect(content.endsWith(report)).toBe(true);
+  });
+
   it("reports a stop at a Gate in the middle of the container from the Gate's own line", () => {
     const { content } = skill(
       flow(
@@ -564,6 +594,26 @@ describe("a session container's report to the workspace session", () => {
     expect(finishedAt(content)).toEqual([lineOf(content, "o")]);
     expect(lines.indexOf(lineOf(content, "o"))).toBeGreaterThan(
       lines.indexOf(lineOf(content, "g")),
+    );
+  });
+
+  it("leaves a workspace container's Loop line without a round record", () => {
+    const input = workspaceFlow(
+      [
+        trigger("t"),
+        loop("l", { settings: { condition: "tests pass", cap: 3, onCap: "ask" } }),
+        labelled(agent("la", { parent: "l" }), "Fix"),
+        output("o"),
+      ],
+      [thenWire("t", "l"), thenWire("l", "la"), thenWire("l", "o")],
+    );
+    const container = lower(input, { name: scope.build, values: {} }).manifest.containers.find(
+      (each) => each.kind === "workspace",
+    );
+    if (container === undefined) throw new Error("the flow has no workspace container");
+
+    expect(lineOf(orchestratorSkill(container, scope).content, "l")).toMatch(
+      /^\d+\. NODE l \([^)]*\): repeat the steps inside it \(NODE la\) until tests pass, at most 3 rounds; at the cap, ask in the chat what to do\. Then go on to NODE o\.$/,
     );
   });
 

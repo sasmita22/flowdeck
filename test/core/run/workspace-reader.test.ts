@@ -5,6 +5,7 @@ import { flowDataPath, type FlowData } from "../../../src/core/compiler/flow-dat
 import { nodeMarker } from "../../../src/core/run/agent-calls.js";
 import {
   eventLine,
+  loopRoundLine,
   resumeCommand,
   runFolder,
   type RunState,
@@ -313,6 +314,59 @@ describe("readRunDetail", () => {
       expect(before?.steps).toHaveLength(5);
       expect(before?.events).toHaveLength(goodEvents.length);
     });
+  });
+});
+
+describe("readRunDetail of runs written before Loop rounds and Gate-only container sessions", () => {
+  const runDir = runFolder(ws(firstId), "FD-1");
+  const fiveSteps = [
+    { node: "a-failed", state: "failed" },
+    { node: "a-done", state: "done" },
+    { node: "a-next", state: "next" },
+    { node: "a-waiting", state: "waiting" },
+    { node: "a-retry", state: "next" },
+  ];
+  const stepsOf = (detail: Awaited<ReturnType<typeof readRunDetail>>) =>
+    detail?.steps.map(({ node, state }) => ({ node, state }));
+
+  it("reads a run whose frontier holds Agent ids only and whose Gate-only container shows done, as before", async () => {
+    const fs = seeded();
+    await fs.writeFile(
+      `${ws(firstId)}/${flowDataPath}`,
+      canonicalJson({
+        ...flowData,
+        containers: [
+          ...flowData.containers,
+          { slug: "gates", kind: "session", worktree: "gates", next: ["stop"] },
+        ],
+        steps: [...flowData.steps, { ...agentStep("gates-ask"), type: "gate", container: "gates" }],
+      }),
+    );
+    await fs.writeFile(`${runDir}/session-states`, "fd-b1-main running\nfd-b1-gates done\n");
+
+    const detail = await readRunDetail(fs, home, `${firstId}/FD-1`);
+
+    expect(stepsOf(detail)).toEqual(fiveSteps);
+    expect(detail?.sessions).toEqual([
+      { name: "fd-b1-main", state: "running" },
+      { name: "fd-b1-gates", state: "done" },
+    ]);
+    expect(detail?.events).toHaveLength(goodEvents.length);
+  });
+
+  it("lists a LoopRound line among the events and leaves the steps as they were", async () => {
+    const fs = seeded();
+    const round = loopRoundLine("2026-12-03T10:00:07.000Z", "claude-session-1", "l", "continue");
+    await fs.writeFile(
+      `${runDir}/events.jsonl`,
+      `${eventsFile.slice(0, -tornLine.length)}${JSON.stringify(round)}\n${tornLine}`,
+    );
+
+    const detail = await readRunDetail(fs, home, `${firstId}/FD-1`);
+
+    expect(detail?.events.at(-1)).toEqual(round);
+    expect(detail?.events.at(-1)?.event).toBe("LoopRound");
+    expect(stepsOf(detail)).toEqual(fiveSteps);
   });
 });
 

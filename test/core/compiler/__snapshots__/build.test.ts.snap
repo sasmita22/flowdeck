@@ -463,7 +463,7 @@ Run \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/ski
     "sessions/main/plugin/hooks/rules-after-compact.sh": "be6ec85c23c48ecbc8219e52c0fc49b9fbece67d29767c92c2c961e80f6444e1",
     "sessions/main/plugin/skills/run/SKILL.md": "736f838577e394f6d1d020573173f472275e99f27009d857d27344ca243efe56",
     "sessions/main/settings.json": "3307b2607533103219ccfc0764a39cf222a72113b3a4ab12cc88d37fab54f797",
-    "workspace/CLAUDE.md": "9f61a0528575dd1a11fc5c8badc74b0edf22f9fd3c2f0bc6a32f6073f5d3f592",
+    "workspace/CLAUDE.md": "4d6ff4bab110747ba274294b1db375381fa2ae6da17a335971f1073d5fab501b",
     "workspace/plugin/.claude-plugin/plugin.json": "8e0ed1032a519a50555f09a3c50972864cfe372b93977cffffb9b142c2e5baa9",
     "workspace/plugin/hooks/flowdeck-run-log.cjs": "050850cee278af199e84017c4a2e5f726be5aeb73a8a70d9c244dd0f2f1fa6d6",
     "workspace/plugin/hooks/hooks.json": "3516d89189c8f876c4c7a7fb21fe687fba0b38350d927902c70991ab21bb0383",
@@ -472,7 +472,7 @@ Run \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/ski
     "workspace/plugin/skills/run/SKILL.md": "8071df22b68e2ee901a542058654904ea7bc217b1030c7efe033b4027beafe7b",
     "workspace/settings.json": "1ecefb7457ec56704f34c6e34f0bca16b14e7d2e94b4b47326595d50743d77fd"
   },
-  "hash": "9cf330550a0a76b59888d1e956ce51186087394915f022596a435e3f4f73602b",
+  "hash": "8db24f9a68874936529b0ecb12c70ef2a7440726ce9e3610b8a6a325a26a0714",
   "layout": "workspace",
   "outputs": [
     {
@@ -819,7 +819,7 @@ node '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/fl
 ## Session states
 
 - \`$FD_SESSION_STATES\` names a file with one line per session container: its tmux name (the value of its \`FD_SESSION_<SLUG>_TMUX\`), then its state. Read it with \`cat "$FD_SESSION_STATES"\`.
-- States: \`not-started\` (its session is not started), \`running\` (one of its steps is next), \`waiting\` (its session is up and none of its steps is next yet), \`done\` (every Agent step of it finished), \`failed\` (a step of it failed, or its tmux ended before it was done).
+- States: \`not-started\` (its session is not started), \`running\` (one of its steps is next), \`waiting\` (its session is up and none of its steps is next yet), \`done\` (it reported its end, finished or stopped; one holding neither an Agent nor a Gate is done without a session), \`failed\` (a step of it failed, or its tmux ended before it was done).
 - A session that sent you a question and ended its turn reads \`running\`; your reply wakes it.
 
 ## Standard rules

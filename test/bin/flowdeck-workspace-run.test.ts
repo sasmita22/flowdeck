@@ -45,9 +45,13 @@ import { flowDataSchema } from "../../src/core/compiler/flow-data.js";
 import { fullEventLines } from "../../src/core/run/workspace-reader.js";
 import { runsFolder, sessionWorktree } from "../../src/core/run/workspace.js";
 import { writeFakeClaude } from "../../e2e/fake-claude.js";
-import { containerStartLine, runCloseLine } from "../../src/core/compiler/flowdeck-plugin.js";
+import {
+  containerRoundLine,
+  containerStartLine,
+  runCloseLine,
+} from "../../src/core/compiler/flowdeck-plugin.js";
 import { killTmuxServer } from "../fixtures/live-claude.js";
-import { branch, gate, sessionsWorkflow, thenWire, wire } from "../fixtures/flow-builders.js";
+import { branch, gate, loop, sessionsWorkflow, thenWire, wire } from "../fixtures/flow-builders.js";
 import { createTmpRepo, type TmpRepo } from "../fixtures/tmp-repo.js";
 
 const scriptPath = fileURLToPath(new URL("../../bin/flowdeck-workspace-run.ts", import.meta.url));
@@ -1671,6 +1675,132 @@ describe("flowdeck-workspace-run", () => {
         expect(stateOf("FD-12")).toMatchObject({ frontier: [check], ended: { alpha: "finished" } });
       });
     });
+
+    describe("in a container with a Loop around its Draft, capped at 3 rounds", () => {
+      const draft = "session-1-draft";
+      const roundOf = "session-1-loop";
+      const events = () => `${runFolder(ws, "FD-12")}/events.jsonl`;
+      const rounds = () =>
+        fullEventLines(readFileSync(events(), "utf8")).filter((line) => line.event === "LoopRound");
+      const round = (args: readonly string[], sessionId?: string) =>
+        run(
+          "round",
+          args,
+          "",
+          sessionId === undefined ? {} : { CLAUDE_CODE_SESSION_ID: sessionId },
+        );
+      const decided = (decision: string) => {
+        expect(round(["alpha", roundOf, decision], "s-alpha").status).toBe(0);
+      };
+
+      const loopingAlpha = (): Flow => {
+        const base = sessionsWorkflow([
+          { name: "alpha", repo: repo.path, branch: "main", members: ["Draft"] },
+          { name: "beta", repo: repo.path, branch: "main", members: ["Check"] },
+        ]);
+        return parseFlow({
+          ...base,
+          nodes: [
+            ...base.nodes.map((node) => (node.id === draft ? { ...node, parent: roundOf } : node)),
+            loop(roundOf, { settings: { condition: "the draft is good", cap: 3, onCap: "ask" } }),
+          ],
+          wires: [
+            ...base.wires.filter(
+              (each) =>
+                each.from.node !== "workspace-1" &&
+                each.from.node !== "session-1-start" &&
+                each.from.node !== draft,
+            ),
+            thenWire("session-1-start", roundOf),
+            thenWire(roundOf, draft),
+            thenWire(roundOf, "session-1-stop"),
+            wire("workspace-1", "flow-out", "session-1", "flow-in"),
+            wire("session-1", "flow-out", "session-2", "flow-in"),
+            wire("session-2", "flow-out", "canvas-stop", "in"),
+          ],
+          containers: base.containers.map((container) =>
+            container.id === "session-1"
+              ? { ...container, nodes: [...container.nodes, roundOf] }
+              : container,
+          ),
+        });
+      };
+
+      beforeEach(async () => {
+        await lay([], loopingAlpha());
+        open("FD-12 fix the login");
+        writeState({
+          sessionId: hub,
+          hubName: "hub-name",
+          frontier: [draft],
+          sessions: { alpha: sessions().alpha },
+        });
+      });
+
+      it("records a round's decision from the container's own session as one LoopRound line", () => {
+        expect(round(["alpha", roundOf, "continue"], "s-alpha").status).toBe(0);
+
+        expect(rounds()).toEqual([
+          {
+            at: expect.any(String),
+            event: "LoopRound",
+            sessionId: "s-alpha",
+            payload: { node: roundOf, decision: "continue" },
+          },
+        ]);
+      });
+
+      it.each([
+        ["from another session", ["alpha", roundOf, "continue"], "s-hub"],
+        ["for a Loop of another container", ["alpha", "session-2-check", "continue"], "s-alpha"],
+        ["for an id the flow does not have", ["alpha", "nope", "continue"], "s-alpha"],
+        ["with a decision other than continue or done", ["alpha", roundOf, "again"], "s-alpha"],
+      ])("refuses a round %s, appending nothing", (_case, args, sessionId) => {
+        const before = readFileSync(events(), "utf8");
+
+        const result = round(args, sessionId);
+
+        expect(result.status).toBe(1);
+        expect(result.stdout).not.toBe("");
+        expect(readFileSync(events(), "utf8")).toBe(before);
+      });
+
+      it("refuses finished after a round that recorded continue, naming the Loop and its round lines, changing nothing", () => {
+        endedIn(draft, "s-alpha");
+        decided("continue");
+        const before = stateOf("FD-12");
+
+        const result = report(["alpha", "finished"], "s-alpha");
+
+        expect(result.status).toBe(1);
+        expect(result.stdout).toContain(`Loop NODE ${roundOf}`);
+        expect(result.stdout).toContain(containerRoundLine(ws, "alpha", roundOf, "done"));
+        expect(result.stdout).toContain(containerRoundLine(ws, "alpha", roundOf, "continue"));
+        expect(stateOf("FD-12")).toStrictEqual(before);
+        expect(run("next").stdout).not.toContain(containerStartLine(ws, "beta"));
+      });
+
+      it("accepts finished once a later round recorded done, and next starts beta", () => {
+        endedIn(draft, "s-alpha");
+        decided("continue");
+        endedIn(draft, "s-alpha");
+        decided("done");
+
+        expect(report(["alpha", "finished"], "s-alpha").status).toBe(0);
+
+        expect(stateOf("FD-12").ended).toEqual({ alpha: "finished" });
+        expect(run("next").stdout).toContain(containerStartLine(ws, "beta"));
+      });
+
+      it("accepts finished once three rounds recorded continue, reaching the cap", () => {
+        for (let pass = 0; pass < 3; pass += 1) {
+          endedIn(draft, "s-alpha");
+          decided("continue");
+        }
+
+        expect(report(["alpha", "finished"], "s-alpha").status).toBe(0);
+      });
+    });
   });
 
   describe("container sessions through resume, stop and close", () => {
@@ -2088,6 +2218,245 @@ describe("flowdeck-workspace-run", () => {
         expect(stateOf("FD-12").parked ?? []).toEqual([]);
         expect(starts()).toEqual([]);
       });
+    });
+  });
+
+  describe("a session container holding only a Gate", () => {
+    const prefix = "fd-mt-test";
+    const flowSlugs = ["alpha", "gamma", "beta", "quiet"] as const;
+    let bin: string;
+    let names: Record<(typeof flowSlugs)[number], string>;
+    const env = () => ({
+      PATH: `${bin}:${process.env["PATH"] ?? ""}`,
+      FLOWDECK_SESSION_PREFIX: prefix,
+      CLAUDE_CONFIG_DIR: join(home, "claude-config"),
+    });
+    const as = (sessionId: string) => ({ ...env(), CLAUDE_CODE_SESSION_ID: sessionId });
+    const next = () => run("next", [], "", env()).stdout;
+    const writeRunState = (patch: Partial<RunState>) =>
+      writeFileSync(
+        `${runFolder(ws, "FD-12")}/state.json`,
+        canonicalJson({ ...stateOf("FD-12"), ...patch }),
+      );
+    const sessionEnd = (sessionId: string) =>
+      run(
+        "session-end",
+        [],
+        JSON.stringify({
+          hook_event_name: "SessionEnd",
+          session_id: sessionId,
+          reason: "prompt_input_exit",
+          cwd: ws,
+        }),
+        env(),
+      );
+    const starts = () =>
+      existsSync(join(bin, "starts.jsonl"))
+        ? readFileSync(join(bin, "starts.jsonl"), "utf8")
+            .split("\n")
+            .filter(Boolean)
+            .map((line) => (JSON.parse(line) as { argv: string[] }).argv)
+        : [];
+
+    const gated = (first: "alpha" | "quiet" | undefined): Flow => {
+      const specs = [
+        ...(first === "alpha" ? [{ name: "alpha", members: ["Review"] }] : []),
+        ...(first === "quiet" ? [{ name: "quiet", members: [] }] : []),
+        ...(first === "quiet" ? [] : [{ name: "gamma", members: [] }]),
+        { name: "beta", members: ["Check"] },
+      ];
+      const base = sessionsWorkflow(
+        specs.map((spec) => ({ ...spec, repo: repo.path, branch: "main" })),
+      );
+      const ids = specs.map((_, index) => `session-${index + 1}`);
+      const gammaId =
+        first === "quiet" ? undefined : ids[specs.findIndex((spec) => spec.name === "gamma")];
+      const askAt = `${gammaId ?? "none"}-gate`;
+      return parseFlow({
+        ...base,
+        nodes:
+          gammaId === undefined
+            ? base.nodes
+            : [...base.nodes, gate(askAt, { settings: { instruction: "Go on?" } })],
+        wires: [
+          ...base.wires.filter(
+            (each) => each.from.node !== "workspace-1" && each.from.node !== `${gammaId}-start`,
+          ),
+          ...(gammaId === undefined
+            ? []
+            : [thenWire(`${gammaId}-start`, askAt), thenWire(askAt, `${gammaId}-stop`)]),
+          wire("workspace-1", "flow-out", "session-1", "flow-in"),
+          ...ids.slice(1).map((id, index) => wire(ids[index] ?? "", "flow-out", id, "flow-in")),
+          wire(ids.at(-1) ?? "", "flow-out", "canvas-stop", "in"),
+        ],
+        containers: base.containers.map((container) =>
+          container.id === gammaId
+            ? { ...container, nodes: [...container.nodes, askAt] }
+            : container,
+        ),
+      });
+    };
+
+    const setUp = async (first?: "alpha" | "quiet") => {
+      await lay([], gated(first));
+      names = Object.fromEntries(
+        flowSlugs.map((each) => [each, containerSessionName(prefix, basename(ws), each)]),
+      ) as typeof names;
+      for (const each of flowSlugs) mkdirSync(sessionWorktree(ws, each), { recursive: true });
+      bin = join(home, "fake-claude-bin");
+      await writeFakeClaude(bin);
+      writeFileSync(
+        join(bin, "agents.json"),
+        JSON.stringify([{ sessionId: hub, name: "hub-name" }]),
+      );
+      run("open", [], "FD-12 fix the login", env());
+      startSession(hub);
+      writeRunState({ hubName: "hub-name" });
+    };
+    const gateOf = (id: string) => `${id}-gate`;
+    const recordGamma = () =>
+      writeRunState({ sessions: { gamma: { name: names.gamma, sessionId: "s-gamma" } } });
+
+    afterEach(async () => {
+      for (const name of Object.values(names ?? {})) await killTmuxServer(name);
+    });
+
+    it("is named by next with its start line when it comes first, its Gate on the frontier", async () => {
+      await setUp();
+
+      const lines = next();
+
+      expect(lines).toContain(containerStartLine(ws, "gamma"));
+      expect(lines).not.toContain(containerStartLine(ws, "beta"));
+      expect(lines).not.toContain("No step is left.");
+      expect(stateOf("FD-12").frontier).toEqual([gateOf("session-1")]);
+    });
+
+    it("is named by next with its start line once the container before it finished", async () => {
+      await setUp("alpha");
+      writeRunState({ sessions: { alpha: { name: names.alpha, sessionId: "s-alpha" } } });
+      const reviewed = { ...ended(review, true), session_id: "s-alpha" };
+      expect(outcome(reviewed).status).toBe(0);
+      expect(runLog(reviewed).status).toBe(0);
+
+      expect(run("report", ["alpha", "finished"], "", as("s-alpha")).status).toBe(0);
+
+      expect(next()).toContain(containerStartLine(ws, "gamma"));
+    });
+
+    it("gets its own recorded session from start, shown running", async () => {
+      await setUp();
+
+      const result = run("start", ["gamma"], "", env());
+
+      expect(result.status, result.stderr).toBe(0);
+      expect(stateOf("FD-12").sessions?.["gamma"]?.name).toBe(names.gamma);
+      expect(readFileSync(join(runsFolder(ws), "session-states"), "utf8")).toContain(
+        `${names.gamma} running\n`,
+      );
+    });
+
+    it("hands on to the next container once its session reports finished", async () => {
+      await setUp();
+      recordGamma();
+
+      expect(run("report", ["gamma", "finished"], "", as("s-gamma")).status).toBe(0);
+
+      expect(stateOf("FD-12")).toMatchObject({
+        ended: { gamma: "finished" },
+        frontier: ["session-2-check"],
+      });
+      expect(next()).toContain(containerStartLine(ws, "beta"));
+    });
+
+    it("stops the run at its Gate when its session reports stopped, never starting the next container", async () => {
+      await setUp();
+      recordGamma();
+
+      expect(run("report", ["gamma", "stopped"], "", as("s-gamma")).status).toBe(0);
+      expect(
+        runLog({
+          hook_event_name: "Stop",
+          session_id: "s-gamma",
+          last_assistant_message: `Stopping.\n${"STOPPED NODE"} ${gateOf("session-1")}`,
+        }).status,
+      ).toBe(0);
+
+      expect(stateOf("FD-12")).toMatchObject({ ended: { gamma: "stopped" }, frontier: [] });
+      expect(next()).toBe(
+        `Container gamma stopped the run at NODE ${gateOf("session-1")}. Start no other step: tell the user, then close the run with ${runCloseLine(ws)}\n`,
+      );
+      expect(stateOf("FD-12").sessions?.["beta"]).toBeUndefined();
+    });
+
+    it("refuses its report from the hub's session, changing nothing", async () => {
+      await setUp();
+      recordGamma();
+      const before = stateOf("FD-12");
+
+      expect(run("report", ["gamma", "finished"], "", as(hub)).status).toBe(1);
+
+      expect(stateOf("FD-12")).toStrictEqual(before);
+    });
+
+    it("leaves the run running when its session ends after it reported finished", async () => {
+      await setUp();
+      recordGamma();
+      expect(run("report", ["gamma", "finished"], "", as("s-gamma")).status).toBe(0);
+
+      expect(sessionEnd("s-gamma").status).toBe(0);
+
+      expect(stateOf("FD-12").status).toBe("running");
+    });
+
+    it("stops the run when its session ends before it reported", async () => {
+      await setUp();
+      recordGamma();
+
+      expect(sessionEnd("s-gamma").status).toBe(0);
+
+      expect(stateOf("FD-12").status).toBe("stopped");
+    });
+
+    it("stops the run when the hub's session ends", async () => {
+      await setUp();
+      recordGamma();
+
+      expect(sessionEnd(hub).status).toBe(0);
+
+      expect(stateOf("FD-12").status).toBe("stopped");
+    });
+
+    it("is restarted, resuming its session, when the hub resumes while it is unreported and gone", async () => {
+      await setUp();
+      recordGamma();
+      expect(run("stop", [], "", env()).status).toBe(0);
+
+      const result = run(
+        "session-start",
+        [],
+        JSON.stringify({
+          hook_event_name: "SessionStart",
+          source: "resume",
+          session_id: hub,
+          cwd: ws,
+        }),
+        env(),
+      );
+
+      expect(result.status, result.stderr).toBe(0);
+      const argv = starts()[0] ?? [];
+      expect(argv[argv.indexOf("--resume") + 1]).toBe("s-gamma");
+      expect(argv[argv.indexOf("--name") + 1]).toBe(names.gamma);
+    });
+
+    it("skips a session container with neither an Agent nor a Gate, naming the next one", async () => {
+      await setUp("quiet");
+
+      const lines = next();
+
+      expect(lines).toContain(containerStartLine(ws, "beta"));
+      expect(lines).not.toContain(containerStartLine(ws, "quiet"));
     });
   });
 

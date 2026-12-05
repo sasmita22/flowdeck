@@ -5,6 +5,7 @@ import { containerSessionName } from "../../../src/core/run/session-names.js";
 import {
   containerSessionStates,
   finishedContainers,
+  gateOnly,
   parseSessionStates,
   renderSessionStates,
 } from "../../../src/core/run/session-states.js";
@@ -80,13 +81,30 @@ describe("finishedContainers", () => {
     expect(finishedContainers(flow, events).has("alpha")).toBe(false);
   });
 
-  it("finishes a container with no Agent step", () => {
-    expect(finishedContainers(flow, []).has("gates")).toBe(true);
+  it("waits for the report of a container holding only a Gate", () => {
+    expect(finishedContainers(flow, []).has("gates")).toBe(false);
+  });
+
+  it.each(["finished", "stopped"] as const)(
+    "finishes a container holding only a Gate once it reported %s",
+    (end) => {
+      expect(finishedContainers(flow, [], { gates: end }).has("gates")).toBe(true);
+    },
+  );
+
+  it("finishes a session container with neither an Agent nor a Gate step at once", () => {
+    const quiet: FlowData = {
+      ...flow,
+      containers: [...flow.containers, container("quiet")],
+      steps: [...flow.steps, step("quiet-out", "quiet", "output")],
+    };
+
+    expect(finishedContainers(quiet, []).has("quiet")).toBe(true);
   });
 
   it("finishes a container the run records as ended, though its Agent steps have no outcome", () => {
     expect(finishedContainers(flow, [], { alpha: "finished", beta: "stopped" })).toStrictEqual(
-      new Set(["alpha", "beta", "gates"]),
+      new Set(["alpha", "beta"]),
     );
   });
 
@@ -97,7 +115,70 @@ describe("finishedContainers", () => {
           alpha: "finished",
         }),
       ].sort(),
-    ).toStrictEqual(["alpha", "gates", "scout"]);
+    ).toStrictEqual(["alpha", "scout"]);
+  });
+});
+
+describe("gateOnly", () => {
+  const mixed: FlowData = {
+    ...flow,
+    containers: [...flow.containers, container("both"), container("quiet")],
+    steps: [
+      ...flow.steps,
+      step("both-plan", "both"),
+      step("both-ask", "both", "gate"),
+      step("quiet-out", "quiet", "output"),
+    ],
+  };
+
+  it.each([
+    ["a session container with a Gate and no Agent", true, "gates"],
+    ["a session container with an Agent and a Gate", false, "both"],
+    ["a session container with neither an Agent nor a Gate", false, "quiet"],
+  ])("for %s, is %s", (_case, expected, slug) => {
+    expect(gateOnly(mixed, slug)).toBe(expected);
+  });
+});
+
+describe("containerSessionStates of a container holding only a Gate", () => {
+  const state: RunState = {
+    ticket: "FD-12",
+    brief: "Fix FD-12",
+    repo: "/work/repo",
+    branch: "main",
+    worktree: "/fd/ws1/gates",
+    step: null,
+    sessionName: null,
+    sessionId: "s-hub",
+    status: "running",
+    frontier: ["gates-ask"],
+    branches: {},
+    retries: {},
+    failed: null,
+  };
+  const gatesSession = { name: "fd-ws1-gates", sessionId: "s-gates" };
+  const stateOf = (patch: Partial<RunState>) =>
+    containerSessionStates(
+      flow,
+      { ...state, ...patch },
+      [],
+      new Set([gatesSession.name]),
+      "fd",
+      "ws1",
+    ).find(({ slug }) => slug === "gates")?.state;
+
+  it("reads not-started before its session starts", () => {
+    expect(stateOf({})).toBe("not-started");
+  });
+
+  it("reads running once its session is recorded", () => {
+    expect(stateOf({ sessions: { gates: gatesSession } })).toBe("running");
+  });
+
+  it("reads done only once it reported finished", () => {
+    expect(stateOf({ sessions: { gates: gatesSession }, ended: { gates: "finished" } })).toBe(
+      "done",
+    );
   });
 });
 
