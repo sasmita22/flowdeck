@@ -1,27 +1,78 @@
-import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import {
+  appendFileSync,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, resolve } from "node:path";
+import { ClaudeCli } from "../src/adapters/claude/claude-cli.js";
 import { GitWorktree } from "../src/adapters/git/worktree.js";
 import { NodeFileSystem } from "../src/adapters/node-fs/node-file-system.js";
+import { TmuxSessionHost } from "../src/adapters/tmux/tmux-session-host.js";
 import { relockBuild } from "../src/core/compiler/build.js";
 import { canonicalJson } from "../src/core/compiler/canonical-json.js";
 import { flowDataPath, flowDataSchema, type FlowData } from "../src/core/compiler/flow-data.js";
+import { containerStartLine, runCloseLine } from "../src/core/compiler/flowdeck-plugin.js";
+import { sessionEnvNames } from "../src/core/compiler/hook-settings.js";
 import { markerOf } from "../src/core/run/agent-calls.js";
-import { afterStep, decide, firstSteps, type WorkspaceCall } from "../src/core/run/enforce.js";
+import {
+  afterStep,
+  containerSessionRefusal,
+  decide,
+  endContainer,
+  firstSteps,
+  reachedStop,
+  type WorkspaceCall,
+} from "../src/core/run/enforce.js";
 import {
   activeRun,
   activeRunPath,
+  adoptClearedHub,
   closeRun,
+  containerEnds,
   editRefusal,
+  eventLine,
+  markCleared,
   openRun,
   renderStateMd,
+  resumeCommand,
   runFolder,
   runStateSchema,
+  sessionEndStops,
+  sessionStatesFile,
   statusLines,
   stopFilePath,
   stopRun,
   ticketSchema,
+  type ContainerEnd,
+  type EventLine,
   type RunState,
 } from "../src/core/run/run-folder.js";
-import { runsFolder, sessionWorktree, workspaceFolder } from "../src/core/run/workspace.js";
+import {
+  containerSessionName,
+  hubNameOf,
+  sessionEnvExports,
+  sessionPrefix,
+} from "../src/core/run/session-names.js";
+import {
+  containerSessionStates,
+  finishedContainers,
+  renderSessionStates,
+} from "../src/core/run/session-states.js";
+import {
+  runsFolder,
+  sessionFolder,
+  sessionWorktree,
+  workspaceFolder,
+} from "../src/core/run/workspace.js";
+import { runStop } from "../src/core/run/stop-marker.js";
+import { fullEventLines } from "../src/core/run/workspace-reader.js";
 import { withRunLock, withRunLockAsync } from "./run-lock.js";
 
 type Payload = Record<string, unknown>;
@@ -78,11 +129,73 @@ const allRuns = (ws: string): RunState[] =>
         .sort((a, b) => a.ticket.localeCompare(b.ticket))
     : [];
 
+const eventsOf = (ws: string, name: string) =>
+  fullEventLines(readFileSync(`${runFolder(ws, name)}/events.jsonl`, "utf8"));
+
+const currentPrefix = () => sessionPrefix(process.env["FLOWDECK_SESSION_PREFIX"]);
+
+async function aliveSessions(state: RunState): Promise<Set<string>> {
+  const names = Object.values(state.sessions ?? {}).map((session) => session.name);
+  const alive = await Promise.all(
+    names.map(async (name) =>
+      (await new TmuxSessionHost({ socketName: name }).has(name)) ? [name] : [],
+    ),
+  );
+  return new Set(alive.flat());
+}
+
+async function writeSessionStates(
+  ws: string,
+  name: string,
+  pending: readonly EventLine[] = [],
+): Promise<void> {
+  const state = readState(ws, name);
+  const states = containerSessionStates(
+    readFlow(ws),
+    state,
+    [...eventsOf(ws, name), ...pending],
+    await aliveSessions(state),
+    currentPrefix(),
+    basename(ws),
+  );
+  const content = renderSessionStates(states);
+  replace(`${runFolder(ws, name)}/${sessionStatesFile}`, content);
+  replace(`${runsFolder(ws)}/${sessionStatesFile}`, content);
+}
+
 const placeOf = (ws: string, container: FlowData["containers"][number]): string =>
   container.worktree === null ? workspaceFolder(ws) : sessionWorktree(ws, container.worktree);
 
+const sessionPart = (
+  ws: string,
+  container: FlowData["containers"][number],
+  state: RunState,
+): string[] => {
+  if (container.worktree === null) return [];
+  const recorded = state.sessions?.[container.slug];
+  return recorded === undefined
+    ? [`its session is not started: start it with ${containerStartLine(ws, container.slug)}`]
+    : [`session ${recorded.name}`];
+};
+
 const nextLines = (flow: FlowData, ws: string, state: RunState): string[] => {
-  if (state.frontier.length === 0) return ["No step is left."];
+  const stop = runStop(state, eventsOf(ws, state.ticket));
+  if (stop !== undefined) {
+    const at = stop.node === undefined ? "" : ` at NODE ${stop.node}`;
+    return [
+      `Container ${stop.slug} stopped the run${at}. Start no other step: tell the user, then close the run with ${runCloseLine(ws)}`,
+    ];
+  }
+  if (state.frontier.length === 0) {
+    const unreported = Object.entries(state.sessions ?? {}).filter(
+      ([slug]) => state.ended?.[slug] === undefined,
+    );
+    if (unreported.length === 0) return ["No step is left."];
+    return unreported.map(
+      ([slug, { name }]) =>
+        `Container ${slug} has not reported its end yet. Start no step: end your turn; its session ${name} messages you when its run ends.`,
+    );
+  }
   return state.frontier.map((node) => {
     const step = flow.steps.find((each) => each.node === node);
     const container = flow.containers.find((each) => each.slug === step?.container);
@@ -91,6 +204,7 @@ const nextLines = (flow: FlowData, ws: string, state: RunState): string[] => {
     return [
       `${node} (${step.label}): container ${container.slug}, worktree ${placeOf(ws, container)}`,
       ...(branch === undefined ? [] : [`branch ${branch}`]),
+      ...sessionPart(ws, container, state),
     ].join(", ");
   });
 };
@@ -98,11 +212,21 @@ const nextLines = (flow: FlowData, ws: string, state: RunState): string[] => {
 const callOf = (payload: Payload): WorkspaceCall => {
   const input = isRecord(payload["tool_input"]) ? payload["tool_input"] : {};
   const prompt = text(input["prompt"]);
+  const sessionId = text(payload["session_id"]);
   return {
     tool: String(payload["tool_name"] ?? ""),
     inSubagent: text(payload["agent_id"]) !== undefined,
     ...(prompt === undefined ? {} : { prompt }),
+    ...(sessionId === undefined ? {} : { sessionId }),
   };
+};
+
+const realOrAsGiven = (path: string): string => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
 };
 
 async function placeFor(flow: FlowData, ws: string, call: WorkspaceCall, payload: Payload) {
@@ -115,7 +239,7 @@ async function placeFor(flow: FlowData, ws: string, call: WorkspaceCall, payload
   const cwd = text(payload["cwd"]);
   if (cwd === undefined) throw new Error("the hook payload names no cwd");
   const checkout = await git.checkoutAt(sessionWorktree(ws, container.worktree));
-  return { cwd, branch: checkout?.branch };
+  return { cwd: realOrAsGiven(cwd), branch: checkout?.branch };
 }
 
 const deny = (reason: string): void => {
@@ -154,7 +278,7 @@ async function guard(ws: string): Promise<void> {
   }
 }
 
-function outcome(ws: string): void {
+async function outcome(ws: string): Promise<void> {
   const name = activeName(ws);
   if (name === undefined) return;
   const payload = readPayload();
@@ -166,8 +290,13 @@ function outcome(ws: string): void {
   const node = marker.nodeId;
   if (!flow.steps.some((step) => step.node === node && step.type === "agent")) return;
   const ok = payload["hook_event_name"] === "PostToolUse";
-  withRunLock(runFolder(ws, name), () => {
+  await withRunLockAsync(runFolder(ws, name), async () => {
     writeState(ws, afterStep(flow, readState(ws, name), { node, ok }));
+    await writeSessionStates(
+      ws,
+      name,
+      fullEventLines(eventLine(payload, new Date().toISOString())),
+    );
   });
 }
 
@@ -185,20 +314,352 @@ function resumeStopped(ws: string, sessionId: string): void {
   writeFileSync(activeRunPath(ws), stopped.ticket);
 }
 
-function sessionStart(ws: string): void {
+const claudeAgents = (): string => {
+  try {
+    return execFileSync("claude", ["agents", "--json"], {
+      encoding: "utf8",
+      timeout: 10_000,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  } catch {
+    return "";
+  }
+};
+
+const sessionNames = (ws: string, flow: FlowData) => {
+  const prefix = currentPrefix();
+  return flow.containers
+    .filter((container) => container.kind === "session")
+    .map(({ slug }) => ({ slug, name: containerSessionName(prefix, basename(ws), slug) }));
+};
+
+const isContainerSession = (state: RunState | undefined, sessionId: string | undefined) =>
+  Object.values(state?.sessions ?? {}).some((session) => session.sessionId === sessionId);
+
+function exportSessionEnv(ws: string): void {
+  const envFile = text(process.env["CLAUDE_ENV_FILE"]);
+  if (envFile === undefined) return;
+  const lines = sessionEnvExports({
+    names: sessionNames(ws, readFlow(ws)),
+    statesPath: `${runsFolder(ws)}/session-states`,
+  });
+  appendFileSync(envFile, `${lines.join("\n")}\n`);
+}
+
+function recordHubName(ws: string, name: string, sessionId: string): void {
+  if (readState(ws, name).sessionId !== sessionId) return;
+  const hubName = hubNameOf(claudeAgents(), sessionId);
+  if (hubName === undefined) return;
+  withRunLock(runFolder(ws, name), () => {
+    const state = readState(ws, name);
+    if (state.sessionId === sessionId && state.hubName !== hubName)
+      writeState(ws, { ...state, hubName });
+  });
+}
+
+function adoptAfterClear(ws: string, payload: Payload): void {
+  const name = activeName(ws);
+  const cwd = text(payload["cwd"]);
+  if (name === undefined || payload["source"] !== "clear" || cwd === undefined) return;
+  withRunLock(runFolder(ws, name), () => {
+    const state = readState(ws, name);
+    const adopted = adoptClearedHub(state, payload, realOrAsGiven(cwd) === ws);
+    if (adopted !== state) writeState(ws, adopted);
+  });
+}
+
+async function sessionStart(ws: string): Promise<void> {
   const payload = readPayload();
   const sessionId = text(payload["session_id"]);
-  if (payload["source"] === "resume" && sessionId !== undefined) resumeStopped(ws, sessionId);
+  adoptAfterClear(ws, payload);
+  const resumed = payload["source"] === "resume" && sessionId !== undefined;
+  if (resumed) resumeStopped(ws, sessionId);
   const name = activeName(ws);
-  if (name === undefined) return;
-  const state = readState(ws, name);
-  const context = [renderStateMd(state), "Next steps:", ...nextLines(readFlow(ws), ws, state)].join(
-    "\n",
+  const inHub = !isContainerSession(
+    name === undefined ? undefined : readState(ws, name),
+    sessionId,
   );
+  if (inHub) exportSessionEnv(ws);
+  if (name === undefined) return;
+  if (inHub && sessionId !== undefined) recordHubName(ws, name, sessionId);
+  const state = readState(ws, name);
+  const failures =
+    inHub && resumed && state.status === "running" ? await restartContainers(ws, name) : [];
+  const context = [
+    renderStateMd(state),
+    "Next steps:",
+    ...nextLines(readFlow(ws), ws, state),
+    ...failures,
+  ].join("\n");
   const output = {
     hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: context },
   };
   process.stdout.write(`${JSON.stringify(output)}\n`);
+}
+
+async function sessionEnd(ws: string): Promise<void> {
+  try {
+    const name = activeName(ws);
+    if (name === undefined) return;
+    const payload = readPayload();
+    await withRunLockAsync(runFolder(ws, name), async () => {
+      const state = readState(ws, name);
+      const finished = finishedContainers(readFlow(ws), eventsOf(ws, name), state.ended);
+      if (sessionEndStops(state, payload, finished)) {
+        await stopRun(fs, ws);
+      } else {
+        const marked = markCleared(state, payload);
+        if (marked !== state) writeState(ws, marked);
+      }
+      await writeSessionStates(ws, name);
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`flowdeck-workspace-run: ${message.replace(/\s+/g, " ")}\n`);
+  }
+}
+
+const withoutSession = (state: RunState, slug: string, sessionId: string): RunState => {
+  if (state.sessions?.[slug]?.sessionId !== sessionId) return state;
+  return {
+    ...state,
+    sessions: Object.fromEntries(Object.entries(state.sessions).filter(([key]) => key !== slug)),
+  };
+};
+
+type SessionContainer = { slug: string; worktree: string; prefix: string; model: string };
+
+function sessionContainer(flow: FlowData, slug: string): SessionContainer {
+  const container = flow.containers.find(
+    (each) => each.slug === slug && each.kind === "session" && each.worktree !== null,
+  );
+  if (container?.worktree == null) throw new Refusal(`No session container is called ${slug}`);
+  const { worktree, prefix, model } = container;
+  if (prefix === undefined || model === undefined) {
+    throw new Refusal(
+      `flow.json names no plugin prefix or model for ${slug}; this build is too old to start container sessions`,
+    );
+  }
+  return { slug, worktree, prefix, model };
+}
+
+function liveHubName(state: RunState, slug: string): string {
+  if (state.sessionId === null) {
+    throw new Refusal(
+      `No hub session is recorded for run ${state.ticket}; start the run's steps from the hub's Claude session first`,
+    );
+  }
+  const hubName = hubNameOf(claudeAgents(), state.sessionId);
+  if (hubName === undefined) {
+    throw new Refusal(
+      `claude agents lists no session with the hub's id ${state.sessionId}, so ${slug}'s session would not know where to report`,
+    );
+  }
+  return hubName;
+}
+
+async function launchSession(
+  ws: string,
+  ticket: string,
+  container: SessionContainer,
+  session: { name: string; sessionId: string; resume: boolean },
+): Promise<void> {
+  const { slug, worktree, prefix, model } = container;
+  const names = sessionNames(ws, readFlow(ws));
+  const variables = sessionEnvNames(names.map((each) => ({ kind: "session" as const, ...each })));
+  const env = {
+    ...Object.fromEntries(
+      names.flatMap((each) => {
+        const variable = variables.get(each.slug)?.tmux;
+        return each.slug === slug || variable === undefined ? [] : [[variable, each.name]];
+      }),
+    ),
+    CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
+  };
+  const folder = sessionFolder(ws, slug);
+  const configDir = text(process.env["CLAUDE_CONFIG_DIR"]);
+  const cli = new ClaudeCli({
+    sessions: new TmuxSessionHost({ socketName: session.name }),
+    ...(configDir === undefined ? {} : { configDir }),
+  });
+  await cli.start(
+    session.name,
+    sessionWorktree(ws, worktree),
+    { sessionId: session.sessionId, resume: session.resume, name: session.name, model },
+    {
+      settingsPath: `${folder}/settings.json`,
+      pluginDirs: [`${folder}/plugin`],
+      addDir: [workspaceFolder(ws), runsFolder(ws)],
+      rulesFile: `${folder}/CLAUDE.md`,
+      env,
+    },
+  );
+  await cli.waitUntilReady(session.name);
+  await cli.sendPrompt(session.name, `/${prefix}:run`);
+  await withRunLockAsync(runFolder(ws, ticket), () => writeSessionStates(ws, ticket));
+}
+
+async function wakeSession(container: SessionContainer, name: string): Promise<void> {
+  const configDir = text(process.env["CLAUDE_CONFIG_DIR"]);
+  const cli = new ClaudeCli({
+    sessions: new TmuxSessionHost({ socketName: name }),
+    ...(configDir === undefined ? {} : { configDir }),
+  });
+  await cli.waitUntilReady(name);
+  await cli.sendPrompt(name, `/${container.prefix}:run`);
+}
+
+async function startContainer(ws: string, slug: string): Promise<string> {
+  const flow = readFlow(ws);
+  const container = sessionContainer(flow, slug);
+  const ticket = activeName(ws);
+  const state = ticket === undefined ? undefined : readState(ws, ticket);
+  if (state?.status === "stopped" && state.sessionId !== null) {
+    throw new Refusal(
+      `Run ${state.ticket} is stopped; resume it with: ${resumeCommand(ws, state.sessionId)}`,
+    );
+  }
+  if (ticket === undefined || state?.status !== "running")
+    throw new Refusal("No run is in progress");
+  const recorded = state.sessions?.[slug];
+  if (recorded !== undefined) return `${slug}'s session ${recorded.name} is already started`;
+  const hubName = liveHubName(state, slug);
+  const name = sessionNames(ws, flow).find((each) => each.slug === slug)?.name ?? "";
+  if (await new TmuxSessionHost({ socketName: name }).has(name)) {
+    throw new Refusal(
+      `A tmux session called ${name} is running but is not recorded for run ${ticket}; end it before starting ${slug}'s session`,
+    );
+  }
+  const sessionId = randomUUID();
+  const taken = await withRunLockAsync(runFolder(ws, ticket), async () => {
+    const current = readState(ws, ticket);
+    const holder = Object.entries(current.sessions ?? {}).find(
+      ([, session]) => session.name === name,
+    )?.[0];
+    if (holder !== undefined) return holder;
+    writeState(ws, {
+      ...current,
+      hubName,
+      sessions: { ...current.sessions, [slug]: { name, sessionId } },
+    });
+    await writeSessionStates(ws, ticket);
+    return undefined;
+  });
+  if (taken === slug) return `${slug}'s session ${name} is already started`;
+  if (taken !== undefined) {
+    throw new Refusal(`The session name ${name} is already recorded for ${taken}`);
+  }
+  try {
+    await launchSession(ws, ticket, container, { name, sessionId, resume: false });
+  } catch (error) {
+    await withRunLockAsync(runFolder(ws, ticket), async () => {
+      const current = readState(ws, ticket);
+      const cleared = withoutSession(current, slug, sessionId);
+      if (cleared !== current) writeState(ws, cleared);
+      await writeSessionStates(ws, ticket);
+    });
+    throw error;
+  }
+  return `Started ${slug}'s session ${name}`;
+}
+
+const recordedHubName = (state: RunState): string => {
+  if (state.hubName === undefined) {
+    throw new Refusal(
+      `Run ${state.ticket} records no name for its workspace session; write what you would send it into your output and end your turn`,
+    );
+  }
+  return state.hubName;
+};
+
+const reportedLine = (slug: string, end: ContainerEnd, hubName: string) =>
+  end === "finished"
+    ? `Recorded ${slug} as finished. Send \`${slug} finished\` to ${hubName} with SendMessage, then end your turn.`
+    : `Recorded ${slug} as stopped. Send your \`${slug} stopped at NODE <id>: <what the step shows>\` line to ${hubName} with SendMessage, then end your turn.`;
+
+async function reportContainer(ws: string, slug?: string, end?: string): Promise<string> {
+  const ended = containerEnds.find((each) => each === end);
+  if (slug === undefined || ended === undefined) {
+    throw new Refusal("report needs a container slug and finished or stopped");
+  }
+  const flow = readFlow(ws);
+  if (!flow.containers.some((each) => each.slug === slug && each.kind === "session")) {
+    throw new Refusal(`No session container is called ${slug}`);
+  }
+  const ticket = activeName(ws);
+  if (ticket === undefined) throw new Refusal("No run is in progress");
+  const caller = text(process.env["CLAUDE_CODE_SESSION_ID"]);
+  return withRunLockAsync(runFolder(ws, ticket), async () => {
+    const state = readState(ws, ticket);
+    const refusal = containerSessionRefusal(ws, state, slug, caller, `The report for ${slug}`);
+    if (refusal !== undefined) throw new Refusal(refusal);
+    const earlier = state.ended?.[slug];
+    if (earlier !== undefined) {
+      throw new Refusal(
+        `Container ${slug} already reported ${earlier}; send the workspace session that line again instead`,
+      );
+    }
+    if (ended === "finished" && !reachedStop(flow, slug, eventsOf(ws, ticket))) {
+      throw new Refusal(
+        `Container ${slug} has not reached its Stop step, so it is not finished; go on with its next step`,
+      );
+    }
+    const hubName = recordedHubName(state);
+    writeState(ws, endContainer(flow, state, slug, ended));
+    await writeSessionStates(ws, ticket);
+    return reportedLine(slug, ended, hubName);
+  });
+}
+
+async function restartContainers(ws: string, ticket: string): Promise<string[]> {
+  const state = readState(ws, ticket);
+  if (Object.values(state.ended ?? {}).includes("stopped")) return [];
+  const flow = readFlow(ws);
+  const finished = finishedContainers(flow, eventsOf(ws, ticket), state.ended);
+  const alive = await aliveSessions(state);
+  const dead = Object.entries(state.sessions ?? {}).filter(
+    ([slug, session]) => !finished.has(slug) && !alive.has(session.name),
+  );
+  const parked = Object.entries(state.sessions ?? {}).filter(
+    ([slug, session]) =>
+      state.parked?.includes(slug) === true && !finished.has(slug) && alive.has(session.name),
+  );
+  const failures: string[] = [];
+  const prompted: string[] = [];
+  for (const [slug, session] of dead) {
+    try {
+      await launchSession(ws, ticket, sessionContainer(flow, slug), { ...session, resume: true });
+      prompted.push(slug);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      failures.push(`Could not restart ${slug}'s session ${session.name}: ${message}`);
+    }
+  }
+  for (const [slug, session] of parked) {
+    try {
+      await wakeSession(sessionContainer(flow, slug), session.name);
+      prompted.push(slug);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      failures.push(`Could not wake ${slug}'s session ${session.name}: ${message}`);
+    }
+  }
+  if (prompted.length > 0) {
+    withRunLock(runFolder(ws, ticket), () => {
+      const current = readState(ws, ticket);
+      const left = (current.parked ?? []).filter((slug) => !prompted.includes(slug));
+      if (left.length !== (current.parked ?? []).length)
+        writeState(ws, { ...current, parked: left });
+    });
+  }
+  return failures;
+}
+
+async function endSessions(state: RunState): Promise<void> {
+  for (const { name } of Object.values(state.sessions ?? {})) {
+    const host = new TmuxSessionHost({ socketName: name });
+    if (await host.has(name)) await host.stop(name);
+  }
 }
 
 const refuseUnless = <T>(result: { kind: "refused"; reason: string } | T): T => {
@@ -234,6 +695,9 @@ async function open(ws: string): Promise<string> {
       branch: first === undefined ? "" : (branches[first.container.slug] ?? ""),
       worktree: first === undefined ? "" : sessionWorktree(ws, first.container.worktree ?? ""),
     }),
+  );
+  await withRunLockAsync(runFolder(ws, opened.state.ticket), () =>
+    writeSessionStates(ws, opened.state.ticket),
   );
   return [renderStateMd(opened.state), "Next steps:", ...nextLines(flow, ws, opened.state)].join(
     "\n",
@@ -287,10 +751,26 @@ const commands: Record<string, (ws: string, args: string[]) => Promise<string>> 
     const lines = statusLines(ws, allRuns(ws));
     return lines.length === 0 ? "No run yet" : lines.join("\n");
   },
-  stop: async (ws) =>
-    `Run ${refuseUnless(await underActiveLock(ws, () => stopRun(fs, ws))).state.ticket} is stopped`,
-  close: async (ws) =>
-    `Run ${refuseUnless(await underActiveLock(ws, () => closeRun(fs, ws))).state.ticket} is done`,
+  stop: async (ws) => {
+    const { state } = refuseUnless(await underActiveLock(ws, () => stopRun(fs, ws)));
+    await endSessions(state);
+    return `Run ${state.ticket} is stopped`;
+  },
+  close: async (ws) => {
+    const { state } = refuseUnless(await underActiveLock(ws, () => closeRun(fs, ws)));
+    await endSessions(state);
+    return `Run ${state.ticket} is done`;
+  },
+  start: async (ws, [slug]) => {
+    if (slug === undefined) throw new Refusal("start needs a container slug");
+    return startContainer(ws, slug);
+  },
+  report: async (ws, [slug, end]) => reportContainer(ws, slug, end),
+  hub: async (ws) => {
+    const ticket = activeName(ws);
+    if (ticket === undefined) throw new Refusal("No run is in progress");
+    return recordedHubName(readState(ws, ticket));
+  },
   switch: async (ws, [slug, branch]) => {
     if (slug === undefined || branch === undefined) {
       throw new Refusal("switch needs a container slug and a branch");
@@ -312,12 +792,14 @@ const hooks: Record<string, (ws: string) => void | Promise<void>> = {
   guard,
   outcome,
   "session-start": sessionStart,
+  "session-end": sessionEnd,
 };
 
 async function main(): Promise<number> {
-  const [mode = "", ws, ...args] = process.argv.slice(2);
+  const [mode = "", given, ...args] = process.argv.slice(2);
   try {
-    if (ws === undefined) throw new Error("no workspace folder given");
+    if (given === undefined) throw new Error("no workspace folder given");
+    const ws = realpathSync(resolve(given));
     const hook = hooks[mode];
     if (hook !== undefined) {
       await hook(ws);

@@ -19,6 +19,7 @@ import {
   trigger,
   twoSessionWorkflow,
   wire,
+  workspaceFlow,
 } from "../../fixtures/flow-builders.js";
 import { handoffFolderLine } from "../../../src/core/flow/handoff.js";
 
@@ -252,7 +253,7 @@ describe("orchestratorSkill", () => {
     );
 
     expect(line).toMatch(
-      /If its json answer does not set `tests-passed`, end your reply with the line `STOPPED NODE c` and end your turn\./,
+      /If its json answer does not set `tests-passed`, send the workspace session `main stopped at NODE c: <what this step shows>` as the report section says, then end your reply with the line `STOPPED NODE c` and end your turn\./,
     );
   });
 
@@ -269,7 +270,7 @@ describe("orchestratorSkill", () => {
 
     expect(lineOf(content, "x")).toMatch(/^\d+\. NODE x \(Check\): a branch of NODE f/);
     expect(lineOf(content, "x")).toMatch(
-      /If its json answer does not set `tests-passed`, end your reply with the line `STOPPED NODE x` and end your turn\./,
+      /If its json answer does not set `tests-passed`, send the workspace session `main stopped at NODE x: <what this step shows>` as the report section says, then end your reply with the line `STOPPED NODE x` and end your turn\./,
     );
     expect(lineOf(content, "y")).not.toContain("STOPPED NODE");
     expect(lineOf(content, "a")).not.toContain("STOPPED NODE");
@@ -324,13 +325,13 @@ describe("orchestratorSkill", () => {
 
   it("leaves a Conditional Gate's line as it was, with no word of the run's choices", () => {
     expect(lineOf(skill().content, "h")).toMatch(
-      /^\d+\. NODE h \(h\): hard rule: if tests fail, stop the run at once: show report, end your reply with the line `STOPPED NODE h` and end your turn\. Then go on to NODE o\.$/,
+      /^\d+\. NODE h \(h\): hard rule: if tests fail, stop the run at once: show report, send the workspace session `main stopped at NODE h: <what this step shows>` as the report section says, then end your reply with the line `STOPPED NODE h` and end your turn\. Then go on to NODE o\.$/,
     );
   });
 
   it("tells a Conditional Gate to show its Instruction and end its reply with the line naming its node", () => {
     expect(lineOf(skill().content, "h")).toContain(
-      "show report, end your reply with the line `STOPPED NODE h` and end your turn.",
+      "show report, send the workspace session `main stopped at NODE h: <what this step shows>` as the report section says, then end your reply with the line `STOPPED NODE h` and end your turn.",
     );
   });
 
@@ -347,12 +348,12 @@ describe("orchestratorSkill", () => {
     );
 
     expect(failingLoop).toContain(
-      "at the cap, stop the run as failed: end your reply with the line `STOPPED NODE l` and end your turn.",
+      "at the cap, stop the run as failed: send the workspace session `main stopped at NODE l: <what this step shows>` as the report section says, then end your reply with the line `STOPPED NODE l` and end your turn.",
     );
     expect(lineOf(skill().content, "l")).not.toContain("STOPPED NODE");
   });
 
-  it("states a Stop's output as the run's result handed back to the user, not a file a step writes", () => {
+  it("states a Stop's output as the run's result handed back to the workspace session, not a file a step writes", () => {
     const stopped = flow(
       [
         trigger("t"),
@@ -365,13 +366,16 @@ describe("orchestratorSkill", () => {
     expect(line).toMatch(/^\d+\. NODE o \(Done\): /);
     expect(line).toContain("the run ends here");
     expect(line).toContain("`summary` (markdown)");
-    expect(line).toContain("handed back to the user");
+    expect(line).toContain("handed back to the workspace session");
+    expect(line).toContain("send `main finished` as the report section says");
     expect(line).toContain("not a file any step writes");
     expect(line).not.toContain("is ready");
   });
 
   it("refuses a library node, which is expanded before the build", () => {
     const manifest = {
+      kind: "session" as const,
+      slug: "main",
       prefix: "fix-login",
       orchestrator: "run",
       wires: [],
@@ -452,5 +456,134 @@ describe("an orchestrator per container", () => {
     expect(content).not.toContain("session-1-");
     expect(content).not.toContain("fix-login-android");
     expect(content).toContain("fix-login-ios:plan");
+  });
+});
+
+describe("a session container's report to the workspace session", () => {
+  const report = [
+    "## Report to the workspace session",
+    "",
+    "End every run of this skill with one line to the workspace session, sent with SendMessage to the name `node '/fd/workspaces/b1/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs' hub '/fd/workspaces/b1'` prints, then end your turn. Look the name up for each message: it changes whenever the workspace session restarts.",
+    "",
+    "- `main finished`: the run reached its Stop step, or a path with no step left to go on to. First record it with `node '/fd/workspaces/b1/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs' report '/fd/workspaces/b1' 'main' finished`, which prints the name to send it to.",
+    "- `main stopped at NODE <id>: <what the step shows>`: a step's line told you to stop the run. First record it with `node '/fd/workspaces/b1/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs' report '/fd/workspaces/b1' 'main' stopped`, which prints the name to send it to.",
+    "- `main refused: <reason>`: a call was refused, and its reason says to tell the workspace session.",
+    "",
+  ].join("\n");
+
+  const stopsAt = (nodeId: string) =>
+    `send the workspace session \`main stopped at NODE ${nodeId}: <what this step shows>\` as the report section says, then end your reply with the line \`STOPPED NODE ${nodeId}\` and end your turn`;
+
+  const finishedAt = (content: string) =>
+    stepLines(content).filter((line) => line.includes("`main finished`"));
+
+  const hardGate = (id: string) =>
+    gate(id, {
+      settings: { stopWhen: "conditional", condition: "tests fail", instruction: "why" },
+    });
+
+  it("ends the run skill with the report, after every step", () => {
+    const { content } = skill();
+
+    expect(content.endsWith(`\n\n${report}`)).toBe(true);
+  });
+
+  it("reports finished from a Branch container's Stop, whichever path ran", () => {
+    const { content } = skill(
+      flow(
+        [
+          trigger("t"),
+          labelled(agent("r"), "Review"),
+          branch("b", "proceed"),
+          labelled(agent("y"), "Fix"),
+          labelled(agent("n"), "Skip"),
+          output("o"),
+        ],
+        [
+          thenWire("t", "r"),
+          thenWire("r", "b"),
+          wire("b", "yes", "y", "in"),
+          wire("b", "no", "n", "in"),
+          thenWire("y", "o"),
+          thenWire("n", "o"),
+        ],
+      ),
+    );
+
+    expect(finishedAt(content)).toEqual([lineOf(content, "o")]);
+    expect(content.endsWith(report)).toBe(true);
+  });
+
+  it("reports finished from a Loop container's Stop, not from the Loop's body", () => {
+    const { content } = skill(
+      flow(
+        [
+          trigger("t"),
+          loop("l", { settings: { condition: "tests pass", cap: 3, onCap: "ask" } }),
+          labelled(agent("la", { parent: "l" }), "Fix"),
+          output("o"),
+        ],
+        [thenWire("t", "l"), thenWire("l", "la"), thenWire("l", "o")],
+      ),
+    );
+
+    expect(finishedAt(content)).toEqual([lineOf(content, "o")]);
+    expect(content.endsWith(report)).toBe(true);
+  });
+
+  it("reports a stop at a Gate in the middle of the container from the Gate's own line", () => {
+    const { content } = skill(
+      flow(
+        [
+          trigger("t"),
+          labelled(agent("a1"), "Code"),
+          hardGate("g"),
+          labelled(agent("a2"), "Ship"),
+          output("o"),
+        ],
+        [thenWire("t", "a1"), thenWire("a1", "g"), thenWire("g", "a2"), thenWire("a2", "o")],
+      ),
+    );
+
+    expect(lineOf(content, "g")).toContain(stopsAt("g"));
+    expect(lineOf(content, "a1")).not.toContain("stopped at NODE");
+    expect(lineOf(content, "a2")).not.toContain("stopped at NODE");
+  });
+
+  it("reports finished only after a Gate that is the container's last step", () => {
+    const { content } = skill(
+      flow(
+        [trigger("t"), labelled(agent("a1"), "Code"), hardGate("g"), output("o")],
+        [thenWire("t", "a1"), thenWire("a1", "g"), thenWire("g", "o")],
+      ),
+    );
+    const lines = stepLines(content);
+
+    expect(lineOf(content, "a1")).not.toContain("finished");
+    expect(lineOf(content, "g")).toContain(stopsAt("g"));
+    expect(finishedAt(content)).toEqual([lineOf(content, "o")]);
+    expect(lines.indexOf(lineOf(content, "o"))).toBeGreaterThan(
+      lines.indexOf(lineOf(content, "g")),
+    );
+  });
+
+  it("leaves the workspace container's run skill to the hub, with no report and the user as its reader", () => {
+    const input = workspaceFlow(
+      [trigger("t"), labelled(agent("a1"), "Code"), hardGate("g"), output("o")],
+      [thenWire("t", "a1"), thenWire("a1", "g"), thenWire("g", "o")],
+    );
+    const container = lower(input, { name: scope.build, values: {} }).manifest.containers.find(
+      (each) => each.kind === "workspace",
+    );
+    if (container === undefined) throw new Error("the flow has no workspace container");
+    const { content } = orchestratorSkill(container, scope);
+
+    expect(content).not.toContain("## Report to the workspace session");
+    expect(lineOf(content, "g")).toContain(
+      "end your reply with the line `STOPPED NODE g` and end your turn.",
+    );
+    expect(lineOf(content, "g")).not.toContain("workspace session");
+    expect(lineOf(content, "o")).toContain("handed back to the user");
+    expect(content).not.toContain("finished`");
   });
 });

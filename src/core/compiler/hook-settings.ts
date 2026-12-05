@@ -1,6 +1,6 @@
-import { runsFolder, sessionFolder, sessionWorktree } from "../run/workspace.js";
 import { noForcePushPath, rulesAfterCompactPath } from "./guard-hooks.js";
 import type { ManifestContainer } from "./lower.js";
+import { pluginCopiesFolder } from "./plugin-copies.js";
 
 type HookEntry = {
   matcher?: string;
@@ -17,6 +17,7 @@ export type HookSettings = {
     StopFailure: HookEntry;
     PermissionRequest: HookEntry;
     SessionStart: HookEntry;
+    SessionEnd: HookEntry;
   };
 };
 
@@ -56,9 +57,22 @@ export function runLogCommand(kind: ManifestContainer["kind"]): string {
   return `node "\${CLAUDE_PLUGIN_ROOT}/${script}" "\${CLAUDE_PLUGIN_ROOT}/${workspaceUp[kind]}"`;
 }
 
-export function hookSettings(command: string, runLog?: string): HookSettings {
-  const runLogEntries: HookEntry =
-    runLog === undefined ? [] : [{ hooks: [{ type: "command", command: runLog }] }];
+export function workspaceRunCommand(mode: string): string {
+  const script = `${pluginCopiesFolder}/flowdeck/hooks/flowdeck-workspace-run.cjs`;
+  const ws = `\${CLAUDE_PLUGIN_ROOT}/${workspaceUp.session}`;
+  return `node "${ws}/${script}" ${mode} "${ws}"`;
+}
+
+const single = (command: string): HookEntry => [{ hooks: [{ type: "command", command }] }];
+
+export function hookSettings(
+  command: string,
+  runLog?: string,
+  workspaceRun?: (mode: string) => string,
+): HookSettings {
+  const runLogEntries: HookEntry = runLog === undefined ? [] : single(runLog);
+  const run = (mode: string): HookEntry =>
+    workspaceRun === undefined ? [] : single(workspaceRun(mode));
   const socket: HookEntry[number] = { hooks: [{ type: "command", command }] };
   const entry: HookEntry = [socket, ...runLogEntries];
   const permission: HookEntry = [
@@ -80,16 +94,19 @@ export function hookSettings(command: string, runLog?: string): HookSettings {
         socket,
         guard("Bash", noForcePushPath.replace(/^plugin\//, "")),
         ...runLogEntries,
+        ...run("guard"),
       ],
-      PostToolUse: entry,
-      PostToolUseFailure: entry,
+      PostToolUse: [...entry, ...run("outcome")],
+      PostToolUseFailure: [...entry, ...run("outcome")],
       SubagentStop: entry,
       StopFailure: entry,
       PermissionRequest: permission,
       SessionStart: [
         guard("compact", rulesAfterCompactPath.replace(/^plugin\//, "")),
         ...runLogEntries,
+        ...run("session-start"),
       ],
+      SessionEnd: [...runLogEntries, ...run("session-end")],
     },
   };
 }
@@ -133,7 +150,7 @@ export function claudeCommand(
   return `env ${unset} claude ${session}${nameFlag}${modelFlag}${settings}${plugin}${added}${rules}${mcp}`;
 }
 
-export type SessionEnvNames = { tmux: string; id: string };
+export type SessionEnvNames = { tmux: string };
 
 const envSlug = (slug: string) => slug.toUpperCase().replace(/[^A-Z0-9]+/g, "_");
 
@@ -148,51 +165,9 @@ export function sessionEnvNames(
     let stem = base;
     for (let n = 2; taken.has(stem); n += 1) stem = `${base}_${n}`;
     taken.add(stem);
-    names.set(slug, { tmux: `${stem}_TMUX`, id: `${stem}_ID` });
+    names.set(slug, { tmux: `${stem}_TMUX` });
   }
   return names;
 }
 
-export const workspaceTmuxVariable = "FD_WORKSPACE_TMUX";
-
 export const sessionStatesVariable = "FD_SESSION_STATES";
-
-export const runChoicesVariable = "FD_RUN_CHOICES";
-
-const forwardedVariables = [
-  "FLOWDECK_SOCK",
-  nodeVariable,
-  scriptVariable,
-  workspaceTmuxVariable,
-] as const;
-
-export function containerStartCommand({
-  container,
-  buildDir,
-  workspaceDir,
-  env,
-  peers = [],
-}: {
-  container: ManifestContainer;
-  buildDir: string;
-  workspaceDir: string;
-  env: SessionEnvNames;
-  peers?: readonly string[];
-}): string {
-  const folder = sessionFolder(buildDir, container.slug);
-  const worktree = container.worktree ?? sessionWorktree(buildDir, container.slug);
-  const tmux = `"$${env.tmux}"`;
-  const forwarded = [
-    ...[...forwardedVariables, ...[...peers].sort()].map((name) => `-e ${name}="$${name}"`),
-    "-e CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1",
-  ].join(" ");
-  const claude = claudeCommand(
-    { sessionId: `"$${env.id}"`, name: tmux, model: container.model },
-    `${folder}/settings.json`,
-    [`${folder}/plugin`],
-    undefined,
-    [workspaceDir, runsFolder(buildDir)],
-    `${folder}/CLAUDE.md`,
-  );
-  return `tmux -L ${tmux} new-session -d -s ${tmux} -c ${shellQuote(worktree)} ${forwarded} ${claude} ${shellQuote(`/${container.prefix}:run`)}"\${${runChoicesVariable}:+ $${runChoicesVariable}}"`;
-}

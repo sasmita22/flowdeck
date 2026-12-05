@@ -1,9 +1,20 @@
 import type { FlowData } from "../compiler/flow-data.js";
+import { containerStartLine } from "../compiler/flowdeck-plugin.js";
 import { markerOf } from "./agent-calls.js";
-import type { RunState } from "./run-folder.js";
+import type { NodeType } from "../flow/schema.js";
+import { registry } from "../nodes/registry.js";
+import { resumeCommand, type ContainerEnd, type EventLine, type RunState } from "./run-folder.js";
+import { reportOf } from "./activity.js";
+import { handsOnByReport } from "./session-states.js";
+import { agentOutcomes } from "./workspace-reader.js";
 import { sessionWorktree } from "./workspace.js";
 
-export type WorkspaceCall = { tool: string; prompt?: string; inSubagent: boolean };
+export type WorkspaceCall = {
+  tool: string;
+  prompt?: string;
+  inSubagent: boolean;
+  sessionId?: string;
+};
 
 export type EnforceContext = {
   ws: string;
@@ -35,12 +46,15 @@ const entriesOf = (flow: FlowData, slug: string): string[] => {
 const containerEntries = (flow: FlowData, slugs: readonly string[]): string[] =>
   slugs.filter((slug) => slug !== stop).flatMap((slug) => entriesOf(flow, slug));
 
+const containerOf = (flow: FlowData, slug: string) =>
+  flow.containers.find((each) => each.slug === slug);
+
 function after(flow: FlowData, step: Step): string[] {
   if (step.next.length > 0) return step.next;
   const parent = stepOf(flow, step.parent);
   if (parent !== undefined) return after(flow, parent);
-  const container = flow.containers.find((each) => each.slug === step.container);
-  return containerEntries(flow, container?.next ?? []);
+  if (handsOnByReport(flow, step.container)) return [];
+  return containerEntries(flow, containerOf(flow, step.container)?.next ?? []);
 }
 
 function agentsFrom(flow: FlowData, ids: readonly string[]): string[] {
@@ -64,6 +78,76 @@ export const firstSteps = (flow: FlowData): string[] =>
 export function nextSteps(flow: FlowData, node: string): string[] {
   const step = stepOf(flow, node);
   return step === undefined ? [] : agentsFrom(flow, after(flow, step));
+}
+
+const outPorts = (step: Step): number =>
+  (registry[step.type as NodeType]?.ports ?? []).filter((port) => port.direction === "out").length;
+
+type TakenPath = (step: Step) => string[] | undefined;
+
+function leaves(flow: FlowData, step: Step, taken: TakenPath): boolean {
+  const onward = step.next.filter((id) => stepOf(flow, id)?.parent !== step.node);
+  if (onward.length > 0) return onward.every((id) => endsAt(flow, id, taken));
+  const parent = stepOf(flow, step.parent);
+  return parent === undefined || leaves(flow, parent, taken);
+}
+
+function endsAt(flow: FlowData, id: string, taken: TakenPath): boolean {
+  const step = stepOf(flow, id);
+  if (step === undefined || step.type === "agent") return false;
+  if (step.type === "output") return true;
+  if (step.type === "branch") {
+    const path = taken(step);
+    if (path !== undefined) {
+      return path.length === 0
+        ? leaves(flow, { ...step, next: [] }, taken)
+        : path.every((to) => endsAt(flow, to, taken));
+    }
+    const unwired = step.next.length < outPorts(step);
+    return (
+      (unwired && leaves(flow, { ...step, next: [] }, taken)) ||
+      step.next.some((to) => endsAt(flow, to, taken))
+    );
+  }
+  const body = step.next.filter((to) => stepOf(flow, to)?.parent === step.node);
+  return body.length > 0 ? body.every((to) => endsAt(flow, to, taken)) : leaves(flow, step, taken);
+}
+
+const fencedJson = /```json[^\n]*\n([\s\S]*?)```/g;
+
+function answerOf(payload: Record<string, unknown>, variable: string): boolean | undefined {
+  const block = [...(reportOf(payload) ?? "").matchAll(fencedJson)].at(-1)?.[1];
+  if (block === undefined) return undefined;
+  try {
+    const value: unknown = (JSON.parse(block) as Record<string, unknown>)[variable];
+    return typeof value === "boolean" ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const takenPath =
+  (outcomes: ReturnType<typeof agentOutcomes>): TakenPath =>
+  ({ branch }) => {
+    if (branch === undefined) return undefined;
+    const latest = outcomes
+      .filter(({ node, event }) => event === "PostToolUse" && branch.producers.includes(node))
+      .at(-1);
+    const answer = latest === undefined ? undefined : answerOf(latest.payload, branch.variable);
+    if (answer === undefined) return undefined;
+    return answer ? branch.yes : branch.no;
+  };
+
+export function reachedStop(flow: FlowData, slug: string, events: readonly EventLine[]): boolean {
+  const own = new Set(
+    flow.steps.filter((step) => step.container === slug).map((step) => step.node),
+  );
+  const outcomes = agentOutcomes(events);
+  const last = outcomes.filter(({ node }) => own.has(node)).at(-1);
+  const step = stepOf(flow, last?.node ?? null);
+  return (
+    last?.event === "PostToolUse" && step !== undefined && leaves(flow, step, takenPath(outcomes))
+  );
 }
 
 const allow = (state: RunState | undefined): Decision => ({ kind: "allow", state });
@@ -91,6 +175,45 @@ function misplaced(
   return `Step ${step.node} runs in ${worktree} on branch ${branch ?? "(unknown)"}, but this session is in ${cwd} on branch ${found ?? "(none)"}; cd into the worktree and check out the branch first`;
 }
 
+function wrongSession(
+  flow: FlowData,
+  state: RunState,
+  step: Step,
+  call: WorkspaceCall,
+  ws: string,
+): string | undefined {
+  const container = flow.containers.find((each) => each.slug === step.container);
+  const from = call.sessionId ?? "(none)";
+  if (container?.worktree == null) {
+    if (state.sessionId === null) {
+      return `No hub session is recorded for run ${state.ticket}, so workspace step ${step.node} cannot run yet; dispatch it from the hub's Claude session`;
+    }
+    if (call.sessionId === state.sessionId) return undefined;
+    return `Step ${step.node} runs only in the run's hub session ${state.sessionId}, but this session is ${from}; resume that session with \`${resumeCommand(ws, state.sessionId)}\`, or stop the run with /flowdeck:stop and resume it from /flowdeck:status`;
+  }
+  return containerSessionRefusal(ws, state, container.slug, call.sessionId, `Step ${step.node}`);
+}
+
+export function containerSessionRefusal(
+  ws: string,
+  state: RunState,
+  slug: string,
+  sessionId: string | undefined,
+  subject: string,
+): string | undefined {
+  const recorded = state.sessions?.[slug];
+  if (recorded === undefined) {
+    return `${subject} runs in container ${slug}'s own session, which has not been started; start it with ${containerStartLine(ws, slug)}`;
+  }
+  if (sessionId === recorded.sessionId) return undefined;
+  return `${subject} runs in container ${slug}'s session ${recorded.name} (${recorded.sessionId}), but this session is ${sessionId ?? "(none)"}; leave it to that session`;
+}
+
+const parked = (state: RunState, slug: string): RunState =>
+  state.parked?.includes(slug) === true
+    ? state
+    : { ...state, parked: [...(state.parked ?? []), slug] };
+
 export function decide(
   flow: FlowData,
   state: RunState | undefined,
@@ -99,17 +222,27 @@ export function decide(
 ): Decision {
   if (state === undefined) return allow(state);
   const dispatch = call.tool === "Agent" && !call.inSubagent;
+  const caller = Object.entries(state.sessions ?? {}).find(
+    ([, session]) => session.sessionId === call.sessionId,
+  )?.[0];
+  const inContainer = caller !== undefined;
+  const audience = inContainer ? "the workspace session" : "the user";
   if (context.stopped && (dispatch || call.inSubagent)) {
-    return deny(
-      state,
-      `Run ${state.ticket} is stopped; end your turn and tell the user, who can resume it from /flowdeck:status`,
-    );
+    return inContainer
+      ? deny(
+          parked(state, caller),
+          `Run ${state.ticket} is stopped; end your turn and tell the workspace session, which can resume it from /flowdeck:status`,
+        )
+      : deny(
+          state,
+          `Run ${state.ticket} is stopped; end your turn and tell the user, who can resume it from /flowdeck:status`,
+        );
   }
   if (!dispatch) return allow(state);
   if (state.status === "failed") {
     return deny(
       state,
-      `Run ${state.ticket} failed at step ${state.failed ?? "unknown"}; stop and tell the user`,
+      `Run ${state.ticket} failed at step ${state.failed ?? "unknown"}; stop and tell ${audience}`,
     );
   }
   const marker = markerOf(call.prompt ?? "");
@@ -129,6 +262,8 @@ export function decide(
       `Step ${node} is not next; the steps allowed next are: ${labelled(flow, state.frontier)}`,
     );
   }
+  const session = wrongSession(flow, state, step, call, context.ws);
+  if (session !== undefined) return deny(state, session);
   const place = misplaced(flow, state, step, context);
   if (place !== undefined) return deny(state, place);
   if (!retry) return allow(state);
@@ -136,7 +271,7 @@ export function decide(
   if (count > flow.retries) {
     return deny(
       { ...state, status: "failed", failed: node },
-      `Step ${node} failed ${count} times in a row; run ${state.ticket} has failed; stop and tell the user`,
+      `Step ${node} failed ${count} times in a row; run ${state.ticket} has failed; stop and tell ${audience}`,
     );
   }
   return allow({ ...state, retries: { ...state.retries, [node]: count } });
@@ -149,8 +284,34 @@ export function afterStep(
 ): RunState {
   if (!ok) return { ...state, step: node, failed: node };
   const retries = Object.fromEntries(Object.entries(state.retries).filter(([id]) => id !== node));
-  const frontier = [
-    ...new Set([...state.frontier.filter((id) => id !== node), ...nextSteps(flow, node)]),
-  ];
+  const added = unended(flow, state.ended ?? {}, nextSteps(flow, node));
+  const frontier = [...new Set([...state.frontier.filter((id) => id !== node), ...added])];
   return { ...state, step: node, failed: null, frontier, retries };
+}
+
+function unended(flow: FlowData, ended: NonNullable<RunState["ended"]>, ids: string[]): string[] {
+  if (Object.values(ended).includes("stopped")) return [];
+  return ids.filter((id) => {
+    const container = stepOf(flow, id)?.container;
+    return container === undefined || ended[container] === undefined;
+  });
+}
+
+export function endContainer(
+  flow: FlowData,
+  state: RunState,
+  slug: string,
+  end: ContainerEnd,
+): RunState {
+  const own = new Set(
+    flow.steps.filter((step) => step.container === slug).map((step) => step.node),
+  );
+  const ended = { ...state.ended, [slug]: end };
+  const handed = unended(
+    flow,
+    ended,
+    agentsFrom(flow, containerEntries(flow, containerOf(flow, slug)?.next ?? [])),
+  );
+  const kept = end === "stopped" ? [] : state.frontier.filter((id) => !own.has(id));
+  return { ...state, frontier: [...new Set([...kept, ...handed])], ended };
 }

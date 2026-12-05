@@ -73,6 +73,7 @@ describe("createBuildProgressRelay", () => {
         resumeCommand: null,
         events: [],
         steps: [],
+        sessions: [],
       },
     });
     relay.onPush({ push: "session", runId: "run-1", value: "fd-run-x" });

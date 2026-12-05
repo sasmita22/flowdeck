@@ -961,15 +961,23 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
 
   const stopRun = async (runId: string) => {
     const run = await workspaceRunOrRefuse(runId);
-    return options.runLock.withLock(run.dir, async () => {
+    const stopped = await options.runLock.withLock(run.dir, async () => {
       const active = await activeWorkspaceRun(options.fs, run.ws).catch(() => undefined);
       if (active?.ticket !== run.name || active.status !== "running") {
         throw new Error(`Run ${run.name} is not in progress`);
       }
-      const stopped = await stopWorkspaceRun(options.fs, run.ws);
-      if (stopped.kind === "refused") throw new Error(stopped.reason);
-      return { stopped: true };
+      const result = await stopWorkspaceRun(options.fs, run.ws);
+      if (result.kind === "refused") throw new Error(result.reason);
+      return result.state;
     });
+    for (const { name } of Object.values(stopped.sessions ?? {})) {
+      try {
+        await options.endSession?.(name);
+      } catch (error) {
+        console.log(`engine: run ${run.name} session ${name} not ended (${messageOf(error)})`);
+      }
+    }
+    return { stopped: true };
   };
 
   const removeRun = async (runId: string): Promise<void> => {

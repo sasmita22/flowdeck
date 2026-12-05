@@ -1,4 +1,12 @@
-import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
+import { resolve } from "node:path";
 import { canonicalJson } from "../src/core/compiler/canonical-json.js";
 import {
   activeRunPath,
@@ -42,7 +50,7 @@ function log(ws: string): void {
 try {
   const [ws] = process.argv.slice(2);
   if (ws === undefined) throw new Error("no workspace folder given");
-  log(ws);
+  log(realpathSync(resolve(ws)));
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error);
   process.stderr.write(`flowdeck-run-log: ${message.replace(/\s+/g, " ")}\n`);

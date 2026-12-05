@@ -1704,6 +1704,7 @@ describe("following runs from disk", () => {
       { node: "plan", state: done.includes("plan") ? "done" : "next" },
       { node: "build", state: done.includes("plan") ? "next" : "waiting" },
     ],
+    sessions: [],
   });
 
   const summary = (ticket: string, status: "running" | "stopped" | "done") => ({

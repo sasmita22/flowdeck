@@ -3,19 +3,18 @@ import { repoFolder, sessionFolder, sessionWorktree, workspaceFolder } from "../
 import { handoffFolderLine } from "../flow/handoff.js";
 import { emptyReport } from "./build-report.js";
 import { canonicalJson } from "./canonical-json.js";
-import { flowdeckPluginFiles } from "./flowdeck-plugin.js";
+import { containerHubLine, containerStartLine, flowdeckPluginFiles } from "./flowdeck-plugin.js";
 import { guardHookFiles } from "./guard-hooks.js";
 import { sha256Hex } from "./hash.js";
 import {
   buildHookCommand,
-  containerStartCommand,
   hookSettings,
   runLogCommand,
+  workspaceRunCommand,
   runLogScriptPath,
   sessionEnvNames,
   type SessionEnvNames,
   sessionStatesVariable,
-  workspaceTmuxVariable,
 } from "./hook-settings.js";
 import type { BuildFile, lower, Manifest, ManifestContainer } from "./lower.js";
 import { orchestratorSkill } from "./orchestrator.js";
@@ -55,16 +54,20 @@ const withRules = (summary: readonly string[]) => `${summary.join("\n")}\n\n${st
 export const replyFallbackLine =
   "- If you cannot go on without the reply, write the open question into your output and end your turn; the workspace's reply wakes you. Never wait inside a turn.";
 
-export const namedSendLine =
-  "- Send each message only to the name in the variable given for its session. If a send fails, never send it to another address, even one ListAgents shows: write the failed send and the message into your output, and end your turn if you cannot go on without it.";
+const failedSendRule =
+  "If a send fails, never send it to another address, even one ListAgents shows: write the failed send and the message into your output, and end your turn if you cannot go on without it.";
+
+export const namedSendLine = `- Send each message only to the name in the variable given for its session. ${failedSendRule}`;
+
+export const sessionNamedSendLine = `- Send each message only to the name these rules give for its session: for the workspace session, the name the workspace script's hub or report command prints; for a connected session, the name in its variable. ${failedSendRule}`;
 
 const readOnlyWorkspace = (dir: string) => [
   `- Workspace folder (read only): ${workspaceFolder(dir)}; never edit or write files in it`,
   "- Changes the workspace needs go to the workspace session by message",
   "- Never ask or raise anything to the user; only the workspace session talks to the user",
-  `- Send every issue, question and change the workspace needs to the workspace session with SendMessage, addressed to the name in the environment variable ${workspaceTmuxVariable}`,
+  `- Send every issue, question and change the workspace needs to the workspace session with SendMessage, addressed to the name \`${containerHubLine(dir)}\` prints; look it up for each message, since it changes whenever the workspace session restarts`,
   replyFallbackLine,
-  namedSendLine,
+  sessionNamedSendLine,
 ];
 
 export const connectedSessionsHeading = "## Connected sessions";
@@ -124,22 +127,11 @@ export function workspaceClaudeMd(
 export const sessionEntryHeading = (container: Pick<ManifestContainer, "name" | "slug">) =>
   `### Session container ${container.name} (${container.slug})`;
 
-const sessionList = (
-  containers: readonly ManifestContainer[],
-  buildDir: string,
-  connections: Connections,
-): string[] => {
+const sessionList = (containers: readonly ManifestContainer[], buildDir: string): string[] => {
   const names = sessionEnvNames(containers);
   const entries = containers.flatMap((container) => {
     const env = names.get(container.slug);
     if (container.kind !== "session" || env === undefined) return [];
-    const command = containerStartCommand({
-      container,
-      buildDir,
-      workspaceDir: workspaceFolder(buildDir),
-      env,
-      peers: peersOf(container.slug, connections, containers, names).map((peer) => peer.tmux),
-    });
     return [
       "",
       sessionEntryHeading(container),
@@ -149,10 +141,10 @@ const sessionList = (
       `- Branch: ${container.branch ?? ""}`,
       `- Worktree: ${container.worktree ?? ""}`,
       `- Model: ${container.model}`,
-      `- Variables: ${env.tmux} holds its tmux name, ${env.id} its Claude session id`,
+      `- Variables: ${env.tmux} holds its tmux name`,
       "",
       "```sh",
-      command,
+      containerStartLine(buildDir, container.slug),
       "```",
     ];
   });
@@ -161,8 +153,8 @@ const sessionList = (
     "",
     "## Session containers",
     "",
-    "- The workspace session's environment holds each container's variables below, set fresh for every run",
-    "- Run a container's start command as written, from a shell, at most once per run; it returns at once, and the container then runs its own Start to Stop in its own tmux session",
+    "- The workspace session's environment holds each container's tmux variable below",
+    "- Run a container's start command as written, from a shell, when `next` names its step; it starts the container's own Claude session in its own tmux session and returns, and that session then runs the container's Start to Stop",
     ...entries,
   ];
 };
@@ -190,7 +182,7 @@ const sessionStatesSection = (containers: readonly ManifestContainer[]) =>
         sessionStatesHeading,
         "",
         `- \`$${sessionStatesVariable}\` names a file with one line per session container: its tmux name (the value of its \`FD_SESSION_<SLUG>_TMUX\`), then its state. Read it with \`cat "$${sessionStatesVariable}"\`.`,
-        "- States: `not-started`, `running`, `waiting` (it waits for a permission answer), `done` (it reached its Stop), `failed` (it failed, a Gate stopped it on its condition, or its tmux ended before its Stop).",
+        "- States: `not-started` (its session is not started), `running` (one of its steps is next), `waiting` (its session is up and none of its steps is next yet), `done` (every Agent step of it finished), `failed` (a step of it failed, or its tmux ended before it was done).",
         "- A session that sent you a question and ended its turn reads `running`; your reply wakes it.",
       ]
     : [];
@@ -209,7 +201,7 @@ const workspaceSessionClaudeMd = (
     "- Only this session talks to the user: raise every issue the sessions send here, coordinate the user and all sessions, and send each decision back to the session with SendMessage, addressed to the name in its tmux variable below",
     namedSendLine,
     ...sortedValues(build.values),
-    ...sessionList(containers, target.workspace, connections),
+    ...sessionList(containers, target.workspace),
     ...sessionStatesSection(containers),
     ...pairList(containers, connections),
   ]);
@@ -249,6 +241,7 @@ const containerFiles = (
       ...(session ? { deny: workspaceDeny(target.workspace, target.realDir) } : {}),
     },
     enableAllProjectMcpServers: true,
+    ...(session ? { crossSessionInbound: "accept" } : {}),
     ...(build.permissionMode === "bypassPermissions"
       ? { skipDangerousModePermissionPrompt: true }
       : {}),
@@ -274,7 +267,13 @@ const containerFiles = (
     { path: `${root}/settings.json`, content: canonicalJson(settings) },
     {
       path: `${root}/plugin/hooks/hooks.json`,
-      content: canonicalJson(hookSettings(buildHookCommand, runLogCommand(container.kind))),
+      content: canonicalJson(
+        hookSettings(
+          buildHookCommand,
+          runLogCommand(container.kind),
+          session ? workspaceRunCommand : undefined,
+        ),
+      ),
     },
     { path: `${root}/${runLogScriptPath}`, content: target.runLogScript },
     {

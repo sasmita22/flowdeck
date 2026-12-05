@@ -12,6 +12,7 @@ const runState = (status: "running" | "done", runId = "run-1"): EnginePush => ({
     resumeCommand: null,
     events: [],
     steps: [{ node: "p1", state: status === "done" ? "done" : "next" }],
+    sessions: [],
   },
 });
 

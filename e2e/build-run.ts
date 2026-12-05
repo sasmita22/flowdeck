@@ -8,7 +8,12 @@ import {
   type BuildIdentity,
 } from "../src/core/compiler/build-identity.js";
 import { flowDataPath, flowDataSchema } from "../src/core/compiler/flow-data.js";
-import { activeRunPath, runFolder, type RunState } from "../src/core/run/run-folder.js";
+import {
+  activeRunPath,
+  runFolder,
+  sessionStatesFile,
+  type RunState,
+} from "../src/core/run/run-folder.js";
 import { buildDialogTestIds, controlTestIds, pageTestIds } from "../src/app/renderer/test-ids.js";
 
 export type BuildValues = Record<string, string | boolean>;
@@ -63,7 +68,11 @@ export function writeRunFolder(
   home: string,
   workspaceId: string,
   name: string,
-  { state, events = [] }: { state: Partial<RunState>; events?: readonly object[] },
+  {
+    state,
+    events = [],
+    sessionStates,
+  }: { state: Partial<RunState>; events?: readonly object[]; sessionStates?: string },
 ): string {
   const ws = workspaceDir(home, workspaceId);
   const folder = runFolder(ws, name);
@@ -89,6 +98,7 @@ export function writeRunFolder(
     join(folder, "events.jsonl"),
     events.map((event) => `${JSON.stringify(event)}\n`).join(""),
   );
+  if (sessionStates !== undefined) writeFileSync(join(folder, sessionStatesFile), sessionStates);
   if (full.status === "running") writeFileSync(activeRunPath(ws), name);
   return workspaceRunId(workspaceId, name);
 }

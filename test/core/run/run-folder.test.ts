@@ -4,10 +4,13 @@ import {
   closeRun,
   editRefusal,
   eventLine,
+  adoptClearedHub,
+  markCleared,
   openRun,
   renderStateMd,
   runName,
   runStateSchema,
+  sessionEndStops,
   statusLines,
   stopRun,
   ticketSchema,
@@ -84,6 +87,13 @@ describe("runName", () => {
     expect(named).toBe(`${`${"a".repeat(30)}-${"b".repeat(30)}`.slice(0, 40)}-1`);
     expect(ticketSchema.safeParse(named).success).toBe(true);
   });
+
+  it.each(["session states", "Session-States", "session states please"])(
+    "never names a run %j session-states",
+    (brief) => {
+      expect(runName(brief, [])).not.toBe("session-states");
+    },
+  );
 });
 
 describe("openRun", () => {
@@ -287,14 +297,145 @@ describe("runStateSchema", () => {
   });
 });
 
+describe("runStateSchema and clearedSessionId", () => {
+  it("parses a state with a cleared session id and one without", () => {
+    const cleared: RunState = { ...state, sessionId: "s-hub", clearedSessionId: "s-hub" };
+
+    expect(runStateSchema.parse(JSON.parse(canonicalJson(cleared)))).toEqual(cleared);
+    expect(runStateSchema.parse(JSON.parse(canonicalJson(state)))).toEqual(state);
+  });
+});
+
+describe("runStateSchema and sessions", () => {
+  it("parses a state with container sessions and one without", () => {
+    const withSessions: RunState = {
+      ...state,
+      sessions: { alpha: { name: "fd-w1-alpha", sessionId: "s-alpha" } },
+    };
+
+    expect(runStateSchema.parse(JSON.parse(canonicalJson(withSessions)))).toEqual(withSessions);
+    expect(runStateSchema.parse(JSON.parse(canonicalJson(state)))).not.toHaveProperty("sessions");
+  });
+});
+
+describe("statusLines with container sessions", () => {
+  it("prints the hub's resume line and no container's id", () => {
+    const lines = statusLines(ws, [
+      {
+        ...state,
+        status: "stopped",
+        sessionId: "s-hub",
+        sessions: { alpha: { name: "fd-w1-alpha", sessionId: "s-alpha" } },
+      },
+    ]);
+
+    expect(lines).toContain(`cd ${ws} && claude --resume s-hub`);
+    expect(lines.join("\n")).not.toContain("s-alpha");
+  });
+});
+
+describe("sessionEndStops", () => {
+  const none = new Set<string>();
+  const hub: RunState = {
+    ...state,
+    sessionId: "s-hub",
+    sessions: { alpha: { name: "fd-w1-alpha", sessionId: "s-alpha" } },
+  };
+  const ended = (sessionId: string, reason = "logout") => ({
+    hook_event_name: "SessionEnd",
+    session_id: sessionId,
+    reason,
+  });
+
+  it("stops a running run when its hub session ends", () => {
+    expect(sessionEndStops(hub, ended("s-hub"), none)).toBe(true);
+  });
+
+  it("leaves the run when another session ends", () => {
+    expect(sessionEndStops(hub, ended("s-other"), none)).toBe(false);
+  });
+
+  it.each(["stopped", "failed", "done"] as const)("leaves a %s run alone", (status) => {
+    expect(sessionEndStops({ ...hub, status }, ended("s-hub"), none)).toBe(false);
+  });
+
+  it("leaves a run with no recorded hub session alone", () => {
+    expect(sessionEndStops(state, ended("s-hub"), none)).toBe(false);
+  });
+
+  it("stops the run when a container's session ends before its container finished", () => {
+    expect(sessionEndStops(hub, ended("s-alpha"), none)).toBe(true);
+  });
+
+  it("leaves the run when a container's session ends after its container finished", () => {
+    expect(sessionEndStops(hub, ended("s-alpha"), new Set(["alpha"]))).toBe(false);
+  });
+
+  it("keeps the run going when the hub's conversation is cleared", () => {
+    expect(sessionEndStops(hub, ended("s-hub", "clear"), none)).toBe(false);
+  });
+});
+
+describe("markCleared", () => {
+  const hub: RunState = { ...state, sessionId: "s-hub" };
+
+  it("records the hub's id as cleared when the hub's conversation is cleared", () => {
+    expect(markCleared(hub, { session_id: "s-hub", reason: "clear" })).toStrictEqual({
+      ...hub,
+      clearedSessionId: "s-hub",
+    });
+  });
+
+  it.each([
+    ["another reason", { session_id: "s-hub", reason: "logout" }],
+    ["another session", { session_id: "s-other", reason: "clear" }],
+  ])("leaves the state unchanged for %s", (_name, payload) => {
+    expect(markCleared(hub, payload)).toBe(hub);
+  });
+});
+
+describe("adoptClearedHub", () => {
+  const cleared: RunState = { ...state, sessionId: "s-hub", clearedSessionId: "s-hub" };
+  const started = (source: string) => ({
+    hook_event_name: "SessionStart",
+    source,
+    session_id: "s-hub2",
+  });
+
+  it("makes the new session the hub after the hub's conversation was cleared in the workspace", () => {
+    expect(adoptClearedHub(cleared, started("clear"), true)).toStrictEqual({
+      ...state,
+      sessionId: "s-hub2",
+    });
+  });
+
+  it.each([
+    ["a start outside the workspace", cleared, started("clear"), false],
+    ["a fresh start", cleared, started("startup"), true],
+    ["a resume", cleared, started("resume"), true],
+    ["a hub that was not cleared", { ...state, sessionId: "s-hub" }, started("clear"), true],
+    [
+      "a cleared id that is not the hub's",
+      { ...cleared, clearedSessionId: "s-other" },
+      started("clear"),
+      true,
+    ],
+  ] as const)("leaves the state unchanged for %s", (_name, before, payload, inWorkspace) => {
+    expect(adoptClearedHub(before, payload, inWorkspace)).toBe(before);
+  });
+});
+
 describe("ticketSchema", () => {
   it("accepts a plain ticket id", () => {
     expect(ticketSchema.safeParse("FD-1").success).toBe(true);
   });
 
-  it.each(["../x", "a/b", "", "active", "app-handoff"])("refuses %j", (ticket) => {
-    expect(ticketSchema.safeParse(ticket).success).toBe(false);
-  });
+  it.each(["../x", "a/b", "", "active", "app-handoff", "session-states"])(
+    "refuses %j",
+    (ticket) => {
+      expect(ticketSchema.safeParse(ticket).success).toBe(false);
+    },
+  );
 });
 
 describe("eventLine", () => {
@@ -321,6 +462,24 @@ describe("eventLine", () => {
 describe("withSession", () => {
   it("records the payload's session_id exactly", () => {
     expect(withSession(state, { session_id: "abc" }).sessionId).toBe("abc");
+  });
+
+  it("keeps the hub's id once it is recorded", () => {
+    expect(withSession({ ...state, sessionId: "s-hub" }, { session_id: "s-other" }).sessionId).toBe(
+      "s-hub",
+    );
+  });
+
+  it("never records a container session's id as the hub's", () => {
+    const containers: RunState = {
+      ...state,
+      sessions: { alpha: { name: "fd-w1-alpha", sessionId: "s-alpha" } },
+    };
+
+    expect(withSession(containers, { session_id: "s-alpha" }).sessionId).toBeNull();
+    expect(
+      withSession({ ...containers, sessionId: "s-hub" }, { session_id: "s-alpha" }).sessionId,
+    ).toBe("s-hub");
   });
 
   it.each([{}, { session_id: 7 }, { session_id: null }])(

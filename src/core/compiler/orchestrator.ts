@@ -3,11 +3,12 @@ import type { Wire } from "../flow/schema.js";
 import { agentPrompt, agentTurnNode, agentType, producedRows } from "../nodes/agent/execute.js";
 import { producersOf } from "../nodes/branch/execute.js";
 import { stopMarker } from "../run/stop-marker.js";
-import type { BuildFile, ManifestNode } from "./lower.js";
+import { containerHubLine, containerReportLine } from "./flowdeck-plugin.js";
+import type { BuildFile, ManifestContainer, ManifestNode } from "./lower.js";
 import { pieceOf } from "./pieces.js";
 import { scopeLine, type ScopeParts } from "./scope-line.js";
 
-type OrchestratorManifest = {
+type OrchestratorManifest = Pick<ManifestContainer, "kind" | "slug"> & {
   prefix: string;
   nodes: ManifestNode[];
   wires: Wire[];
@@ -24,8 +25,22 @@ const nodeList = (ids: readonly string[]) => ids.map((id) => `NODE ${id}`).join(
 
 const quoted = (value: string) => JSON.stringify(value);
 
-const stopInstruction = (nodeId: string) =>
+const endWithMarker = (nodeId: string) =>
   `end your reply with the line \`${stopMarker(nodeId)}\` and end your turn`;
+
+const reportHeading = "## Report to the workspace session";
+
+export const reportSection = (slug: string, ws: string): string =>
+  [
+    reportHeading,
+    "",
+    `End every run of this skill with one line to the workspace session, sent with SendMessage to the name \`${containerHubLine(ws)}\` prints, then end your turn. Look the name up for each message: it changes whenever the workspace session restarts.`,
+    "",
+    `- \`${slug} finished\`: the run reached its Stop step, or a path with no step left to go on to. First record it with \`${containerReportLine(ws, slug, "finished")}\`, which prints the name to send it to.`,
+    `- \`${slug} stopped at NODE <id>: <what the step shows>\`: a step's line told you to stop the run. First record it with \`${containerReportLine(ws, slug, "stopped")}\`, which prints the name to send it to.`,
+    `- \`${slug} refused: <reason>\`: a call was refused, and its reason says to tell the workspace session.`,
+    "",
+  ].join("\n");
 
 type StepNode = Pick<ManifestNode, "id" | "type" | "parent">;
 
@@ -53,8 +68,17 @@ export const forkOf = (
   into(wires, id).find((from) => nodes.find((node) => node.id === from)?.type === "fork");
 
 export function orchestratorSkill(manifest: OrchestratorManifest, scope: ScopeParts): BuildFile {
-  const { prefix, nodes, wires, orchestrator } = manifest;
+  const { prefix, nodes, wires, orchestrator, kind, slug } = manifest;
   const byId = new Map(nodes.map((node) => [node.id, node]));
+  const session = kind === "session";
+
+  const stopInstruction = (nodeId: string) =>
+    session
+      ? `send the workspace session \`${slug} stopped at NODE ${nodeId}: <what this step shows>\` as the report section says, then ${endWithMarker(nodeId)}`
+      : endWithMarker(nodeId);
+  const resultGoesTo = session
+    ? `handed back to the workspace session, not a file any step writes; send \`${slug} finished\` as the report section says.`
+    : "handed back to the user, not a file any step writes.";
 
   const dispatch = (node: ManifestNode) =>
     `\`${agentType(prefix, pieceOf(node))}\` with the prompt ${quoted(agentPrompt(agentTurnNode(node)))}`;
@@ -109,7 +133,7 @@ export function orchestratorSkill(manifest: OrchestratorManifest, scope: ScopePa
       case "library":
         throw new Error("library nodes are expanded before the build");
       case "output":
-        return `the run ends here; its result is \`${text(settings.name)}\` (${text(settings.type)}), handed back to the user, not a file any step writes.`;
+        return `the run ends here; its result is \`${text(settings.name)}\` (${text(settings.type)}), ${resultGoesTo}`;
     }
   };
 
@@ -141,6 +165,7 @@ export function orchestratorSkill(manifest: OrchestratorManifest, scope: ScopePa
       "",
       ...steps,
       "",
+      ...(session ? [reportSection(slug, scope.workspace)] : []),
     ].join("\n"),
   };
 }

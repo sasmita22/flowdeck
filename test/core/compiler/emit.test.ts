@@ -4,18 +4,23 @@ import { layDown } from "../../../src/core/compiler/build.js";
 import { emptyReport } from "../../../src/core/compiler/build-report.js";
 import { canonicalJson } from "../../../src/core/compiler/canonical-json.js";
 import { emit, workspaceClaudeMd, type EmitTarget } from "../../../src/core/compiler/emit.js";
-import { flowdeckPluginFiles } from "../../../src/core/compiler/flowdeck-plugin.js";
 import { guardHookFiles } from "../../../src/core/compiler/guard-hooks.js";
 import {
+  containerHubLine,
+  containerStartLine,
+  flowdeckPluginFiles,
+} from "../../../src/core/compiler/flowdeck-plugin.js";
+import {
   buildHookCommand,
-  containerStartCommand,
   hookSettings,
   runLogCommand,
   sessionEnvNames,
+  workspaceRunCommand,
 } from "../../../src/core/compiler/hook-settings.js";
 import { lower, type ManifestContainer } from "../../../src/core/compiler/lower.js";
 import { orchestratorSkill } from "../../../src/core/compiler/orchestrator.js";
 import { standardRules } from "../../../src/core/compiler/standard-rules.js";
+import { sessionStates } from "../../../src/core/run/session-states.js";
 import type { Flow } from "../../../src/core/flow/schema.js";
 import { newCanvasFlow } from "../../../src/app/renderer/canvas/store.js";
 import {
@@ -235,6 +240,7 @@ describe("emit", () => {
       env: { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" },
       permissions: { defaultMode: "acceptEdits", deny: loginDeny },
       enableAllProjectMcpServers: true,
+      crossSessionInbound: "accept",
     });
   });
 
@@ -277,6 +283,7 @@ describe("emit", () => {
         env: { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" },
         permissions: { defaultMode: "bypassPermissions", deny: loginDeny },
         enableAllProjectMcpServers: true,
+        crossSessionInbound: "accept",
         skipDangerousModePermissionPrompt: true,
       });
     });
@@ -289,10 +296,12 @@ describe("emit", () => {
     );
   });
 
-  it("writes hook settings that run the hook the session's environment names, then the session's run log", () => {
+  it("writes hook settings that run the hook the session's environment names, the session's run log, then the workspace script", () => {
     const hooks = fileAt(emitted(), inRoot("plugin/hooks/hooks.json"));
 
-    expect(hooks).toBe(canonicalJson(hookSettings(buildHookCommand, runLogCommand("session"))));
+    expect(hooks).toBe(
+      canonicalJson(hookSettings(buildHookCommand, runLogCommand("session"), workspaceRunCommand)),
+    );
   });
 
   it("writes the lowered manifest with a sha256 per emitted file but the report, as canonical JSON, without a hash", () => {
@@ -481,6 +490,61 @@ describe("emit per container", () => {
     },
   );
 
+  describe("the workspace script's hooks and inbound messages", () => {
+    type Hooks = Record<string, { hooks: { command: string }[] }[]>;
+    const hooksOf = async (container: string) =>
+      (json(await laidDown(), `${container}/plugin/hooks/hooks.json`) as { hooks: Hooks }).hooks;
+    const modes = [
+      ["PreToolUse", "guard"],
+      ["PostToolUse", "outcome"],
+      ["PostToolUseFailure", "outcome"],
+      ["SessionStart", "session-start"],
+      ["SessionEnd", "session-end"],
+    ] as const;
+    const commands = (hooks: Hooks) =>
+      Object.values(hooks).flatMap((entries) =>
+        entries.flatMap((entry) => entry.hooks.map((hook) => hook.command)),
+      );
+
+    it.each(["android", "ios"])(
+      "registers guard, outcome, session-start and session-end in the %s session",
+      async (slug) => {
+        const hooks = await hooksOf(`sessions/${slug}`);
+
+        for (const [event, mode] of modes) {
+          expect(
+            hooks[event]?.at(-1)?.hooks.map((hook) => hook.command),
+            event,
+          ).toEqual([workspaceRunCommand(mode)]);
+        }
+      },
+    );
+
+    it("registers none of them in the workspace container", async () => {
+      const hooks = await hooksOf("workspace");
+
+      expect(commands(hooks).some((command) => command.includes("flowdeck-workspace-run"))).toBe(
+        false,
+      );
+    });
+
+    it.each(["android", "ios"])(
+      "accepts cross-session messages in the %s session and keeps background tasks off",
+      async (slug) => {
+        const settings = json(await laidDown(), `sessions/${slug}/settings.json`);
+
+        expect(settings.crossSessionInbound).toBe("accept");
+        expect(settings.env).toStrictEqual({ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" });
+      },
+    );
+
+    it("leaves cross-session messages to the default in the workspace container", async () => {
+      expect(json(await laidDown(), "workspace/settings.json")).not.toHaveProperty(
+        "crossSessionInbound",
+      );
+    });
+  });
+
   it("does not deny the workspace session Edit on its own folder", async () => {
     const settings = json(await laidDown(), "workspace/settings.json");
 
@@ -606,13 +670,8 @@ describe("emit per container", () => {
         .filter((container) => container.kind === "session")
         .map((container) => ({
           container,
-          env: names.get(container.slug) ?? { tmux: "", id: "" },
-          command: containerStartCommand({
-            container,
-            buildDir: dir,
-            workspaceDir: `${dir}/workspace`,
-            env: names.get(container.slug) ?? { tmux: "", id: "" },
-          }),
+          env: names.get(container.slug) ?? { tmux: "" },
+          command: containerStartLine(dir, container.slug),
         }));
       return { text: fileAt(files, "workspace/CLAUDE.md"), sessions };
     };
@@ -649,13 +708,15 @@ describe("emit per container", () => {
       expect(text).toMatch(/run .*as written/i);
     });
 
-    it("says a start command runs at most once per run and returns while the container works on", async () => {
+    it("says to run a start command when next names the container's step, and that it starts the container's own session", async () => {
       const { text } = await listed();
 
-      expect(text).toContain("at most once per run; it returns at once");
+      expect(text).toContain(
+        "- Run a container's start command as written, from a shell, when `next` names its step; it starts the container's own Claude session in its own tmux session and returns, and that session then runs the container's Start to Stop",
+      );
     });
 
-    it("gives each command the container's tmux variable, plugin, settings, the workspace folder, its model and its orchestrator with the run's choices", async () => {
+    it("gives each container one Variables line naming only its tmux variable, and no raw tmux command", async () => {
       const { text, sessions } = await listed();
       const lines = text.split("\n");
 
@@ -664,30 +725,24 @@ describe("emit per container", () => {
         "FD_SESSION_IOS_TMUX",
       ]);
       for (const { container, env } of sessions) {
-        const command = lines.find((line) => line.includes(`-L "$${env.tmux}"`)) ?? "";
-        expect(command, container.slug).not.toBe("");
-        expect(command).toContain(`--plugin-dir '${dir}/sessions/${container.slug}/plugin'`);
-        expect(command).toContain(`--settings '${dir}/sessions/${container.slug}/settings.json'`);
-        expect(command).toContain(`--add-dir '${dir}/workspace'`);
-        expect(command).toContain(`--model '${container.model}'`);
         expect(
-          command.endsWith(`'/${container.prefix}:run'"\${FD_RUN_CHOICES:+ $FD_RUN_CHOICES}"`),
-        ).toBe(true);
+          lines.filter((line) => line.startsWith("- Variables: ") && line.includes(env.tmux)),
+          container.slug,
+        ).toEqual([`- Variables: ${env.tmux} holds its tmux name`]);
       }
+      expect(text).not.toContain("tmux -L");
+      expect(text).not.toContain("new-session");
     });
 
-    it("says each container's tmux and session id variables are set in the workspace session's environment", async () => {
+    it("says each container's tmux variable is in the workspace session's environment, with no session id variable", async () => {
       const { text, sessions } = await listed();
 
-      for (const { env } of sessions) {
-        expect(text).toContain(env.tmux);
-        expect(text).toContain(env.id);
-      }
-      expect(
-        text
-          .split("\n")
-          .some((line) => /environment/i.test(line) && /workspace session/i.test(line)),
-      ).toBe(true);
+      for (const { env } of sessions) expect(text).toContain(env.tmux);
+      expect(text).not.toContain("_ID");
+      expect(text).not.toContain("set fresh for every run");
+      expect(text.split("\n")).toContain(
+        "- The workspace session's environment holds each container's tmux variable below",
+      );
     });
 
     it("holds no value that changes from run to run, so its hash stays the same", async () => {
@@ -706,7 +761,7 @@ describe("emit per container", () => {
       "## Session states",
       "",
       '- `$FD_SESSION_STATES` names a file with one line per session container: its tmux name (the value of its `FD_SESSION_<SLUG>_TMUX`), then its state. Read it with `cat "$FD_SESSION_STATES"`.',
-      "- States: `not-started`, `running`, `waiting` (it waits for a permission answer), `done` (it reached its Stop), `failed` (it failed, a Gate stopped it on its condition, or its tmux ended before its Stop).",
+      "- States: `not-started` (its session is not started), `running` (one of its steps is next), `waiting` (its session is up and none of its steps is next yet), `done` (every Agent step of it finished), `failed` (a step of it failed, or its tmux ended before it was done).",
       "- A session that sent you a question and ended its turn reads `running`; your reply wakes it.",
       "",
     ].join("\n");
@@ -715,6 +770,15 @@ describe("emit per container", () => {
       const { summary } = summaryOf(fileAt(await laidDown(), "workspace/CLAUDE.md"));
 
       expect(summary).toContain(`\n\n${stateLines}`);
+    });
+
+    it("names exactly the states the session-states file holds, in its order", async () => {
+      const { summary } = summaryOf(fileAt(await laidDown(), "workspace/CLAUDE.md"));
+      const line = summary.split("\n").find((each) => each.startsWith("- States: ")) ?? "";
+
+      expect([...line.matchAll(/`([a-z-]+)`/g)].map(([, word]) => word)).toEqual([
+        ...sessionStates,
+      ]);
     });
 
     it("lays down no build without session containers", async () => {
@@ -750,17 +814,6 @@ describe("emit per container", () => {
         expect(text).not.toContain("then wait for its reply before going on");
       },
     );
-
-    it("keeps each session's Variables line as the e2e fake parses it", async () => {
-      const text = fileAt(await laidDown(), "workspace/CLAUDE.md");
-
-      expect(text.split("\n")).toEqual(
-        expect.arrayContaining([
-          "- Variables: FD_SESSION_ANDROID_TMUX holds its tmux name, FD_SESSION_ANDROID_ID its Claude session id",
-          "- Variables: FD_SESSION_IOS_TMUX holds its tmux name, FD_SESSION_IOS_ID its Claude session id",
-        ]),
-      );
-    });
   });
 
   describe("connections", () => {
@@ -779,13 +832,15 @@ describe("emit per container", () => {
       "- If you cannot go on without the reply, write the open question into your output and end your turn; the workspace's reply wakes you. Never wait inside a turn.";
     const sessionLines = [
       "- Never ask or raise anything to the user; only the workspace session talks to the user",
-      "- Send every issue, question and change the workspace needs to the workspace session with SendMessage, addressed to the name in the environment variable FD_WORKSPACE_TMUX",
+      `- Send every issue, question and change the workspace needs to the workspace session with SendMessage, addressed to the name \`${containerHubLine(dir)}\` prints; look it up for each message, since it changes whenever the workspace session restarts`,
       replyLine,
     ];
     const workspaceLine =
       "- Only this session talks to the user: raise every issue the sessions send here, coordinate the user and all sessions, and send each decision back to the session with SendMessage, addressed to the name in its tmux variable below";
-    const sendLine =
-      "- Send each message only to the name in the variable given for its session. If a send fails, never send it to another address, even one ListAgents shows: write the failed send and the message into your output, and end your turn if you cannot go on without it.";
+    const failedSend =
+      "If a send fails, never send it to another address, even one ListAgents shows: write the failed send and the message into your output, and end your turn if you cannot go on without it.";
+    const workspaceSendLine = `- Send each message only to the name in the variable given for its session. ${failedSend}`;
+    const sessionSendLine = `- Send each message only to the name these rules give for its session: for the workspace session, the name the workspace script's hub or report command prints; for a connected session, the name in its variable. ${failedSend}`;
     const lineAfter = (text: string, line: string) => {
       const lines = summaryOf(text).summary.split("\n");
       const at = lines.indexOf(line);
@@ -800,8 +855,6 @@ describe("emit per container", () => {
         "",
         "",
       ].join("\n");
-    const startCommandOf = (text: string, tmux: string) =>
-      text.split("\n").find((line) => line.includes(`-L "$${tmux}"`)) ?? "";
 
     it("lists android's one peer, ios, by its tmux variable, and not web", async () => {
       const { summary } = summaryOf(fileAt(await connected(), "sessions/android/CLAUDE.md"));
@@ -841,19 +894,35 @@ describe("emit per container", () => {
       expect(summary.split("\n").filter((line) => line.includes(") and "))).toHaveLength(1);
     });
 
-    it("forwards ios's tmux variable into android's start command, and no peer variable into web's", async () => {
-      const text = fileAt(await connected(), "workspace/CLAUDE.md");
+    it.each<[string, () => Promise<{ path: string; content: string }[]>]>([
+      ["connected", connected],
+      ["unconnected", () => laidDown(threeSessions())],
+    ])(
+      "reads only variables something sets, in every text file of the workspace but the scripts (%s)",
+      async (_label, build) => {
+        const files = (await build()).filter((file) => !file.path.endsWith(".cjs"));
+        const set = new Set([
+          "FD_SESSION_ANDROID_TMUX",
+          "FD_SESSION_IOS_TMUX",
+          "FD_SESSION_WEB_TMUX",
+          "FD_SESSION_<SLUG>_TMUX",
+          "FD_SESSION_STATES",
+        ]);
 
-      expect(startCommandOf(text, "FD_SESSION_ANDROID_TMUX")).toContain(
-        ' -e FD_SESSION_IOS_TMUX="$FD_SESSION_IOS_TMUX" ',
-      );
-      expect(startCommandOf(text, "FD_SESSION_IOS_TMUX")).toContain(
-        ' -e FD_SESSION_ANDROID_TMUX="$FD_SESSION_ANDROID_TMUX" ',
-      );
-      const web = startCommandOf(text, "FD_SESSION_WEB_TMUX");
-      expect(web).not.toBe("");
-      expect(web).not.toContain("-e FD_SESSION_");
-    });
+        const read = files.flatMap((file) =>
+          [...file.content.matchAll(/FD_[A-Za-z0-9_<>]+/g)].map(
+            ([name]) => `${file.path}: ${name}`,
+          ),
+        );
+
+        expect(read.length).toBeGreaterThan(0);
+        expect(read.filter((at) => !set.has(at.slice(at.indexOf(": ") + 2)))).toEqual([]);
+        for (const file of files) {
+          expect(file.content, file.path).not.toContain("FD_RUN_CHOICES");
+          expect(file.content, file.path).not.toContain("_ID");
+        }
+      },
+    );
 
     it("records the pair in the manifest", async () => {
       expect(json(await connected(), "manifest.json").connections).toEqual([["android", "ios"]]);
@@ -886,10 +955,21 @@ describe("emit per container", () => {
 
         for (const slug of ["android", "ios", "web"])
           expect(lineAfter(fileAt(files, `sessions/${slug}/CLAUDE.md`), replyLine), slug).toBe(
-            sendLine,
+            sessionSendLine,
           );
       },
     );
+
+    it("names the hub line, not a variable, as the source of the workspace session's name in a lone session's send rule", async () => {
+      const text = fileAt(
+        await laidDown(sessionsWorkflow([{ name: "main", repo: "/work/repo", branch: "main" }])),
+        "sessions/main/CLAUDE.md",
+      );
+      const rule = lineAfter(text, replyLine) ?? "";
+
+      expect(text).not.toMatch(/FD_[A-Z_]+_TMUX/);
+      expect(rule).toContain("for the workspace session, the name the workspace script's hub");
+    });
 
     it.each<[string, Flow]>([
       ["with sessions", threeSessions(["session-1", "session-2"])],
@@ -902,13 +982,12 @@ describe("emit per container", () => {
       async (_label, flow) => {
         const text = fileAt(await laidDown(flow), "workspace/CLAUDE.md");
 
-        expect(lineAfter(text, workspaceLine)).toBe(sendLine);
+        expect(lineAfter(text, workspaceLine)).toBe(workspaceSendLine);
       },
     );
 
-    it("writes no peer section, pair list, forwarded peer variable or manifest key without connections", async () => {
+    it("writes no peer section, pair list or manifest key without connections", async () => {
       const files = await laidDown(threeSessions());
-      const text = fileAt(files, "workspace/CLAUDE.md");
 
       for (const path of [
         "workspace/CLAUDE.md",
@@ -917,15 +996,6 @@ describe("emit per container", () => {
         "sessions/web/CLAUDE.md",
       ]) {
         expect(fileAt(files, path), path).not.toContain("## Connected sessions");
-      }
-      for (const tmux of [
-        "FD_SESSION_ANDROID_TMUX",
-        "FD_SESSION_IOS_TMUX",
-        "FD_SESSION_WEB_TMUX",
-      ]) {
-        const command = startCommandOf(text, tmux);
-        expect(command, tmux).not.toBe("");
-        expect(command, tmux).not.toContain("-e FD_SESSION_");
       }
       expect(json(files, "manifest.json")).not.toHaveProperty("connections");
     });

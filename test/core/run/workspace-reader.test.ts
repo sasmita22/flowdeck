@@ -269,6 +269,51 @@ describe("readRunDetail", () => {
       }),
     );
   });
+
+  describe("the run's container sessions", () => {
+    const statesPath = `${runFolder(ws(firstId), "FD-1")}/session-states`;
+
+    it("lists each session of runs/<ticket>/session-states in file order", async () => {
+      const fs = seeded();
+      await fs.writeFile(
+        statesPath,
+        "fd-b1-web running\nfd-b1-ios not-started\nfd-b1-android done\n",
+      );
+
+      const detail = await readRunDetail(fs, home, `${firstId}/FD-1`);
+
+      expect(detail?.sessions).toEqual([
+        { name: "fd-b1-web", state: "running" },
+        { name: "fd-b1-ios", state: "not-started" },
+        { name: "fd-b1-android", state: "done" },
+      ]);
+    });
+
+    it("skips a malformed line and keeps the rest", async () => {
+      const fs = seeded();
+      await fs.writeFile(
+        statesPath,
+        "fd-b1-web running\nweb running\nfd-b1-ios sleeping\nfd-b1-android failed extra\n\nfd-b1-mac failed\n",
+      );
+
+      const detail = await readRunDetail(fs, home, `${firstId}/FD-1`);
+
+      expect(detail?.sessions).toEqual([
+        { name: "fd-b1-web", state: "running" },
+        { name: "fd-b1-mac", state: "failed" },
+      ]);
+    });
+
+    it("lists no session for a run without the file and a state.json without sessions, and reads the rest as before", async () => {
+      const fs = seeded();
+      const before = await readRunDetail(fs, home, `${firstId}/FD-1`);
+
+      expect(before?.sessions).toEqual([]);
+      expect(before?.status).toBe("running");
+      expect(before?.steps).toHaveLength(5);
+      expect(before?.events).toHaveLength(goodEvents.length);
+    });
+  });
 });
 
 describe("parseRunId", () => {
