@@ -291,7 +291,8 @@ describe("an app restart", () => {
 
       events.publish({ kind: "Stop", sessionId: spec.claudeSessionId, payload: {} });
 
-      await vi.waitFor(async () => expect(await builtNamed(name)).toBeDefined(), { timeout: 3000 });
+      await vi.waitFor(() => expect(endPush(pendingId)).toBeDefined(), { timeout: 3000 });
+      expect(await builtNamed(name)).toBeDefined();
       expect(progress.listPendingBuilds()).toEqual([]);
       expect(after.turns.length).toBeGreaterThan(0);
       expect(after.turns.every((turn) => turn.sessionName === spec.sessionName)).toBe(true);
@@ -393,7 +394,8 @@ describe("an app restart", () => {
       await vi.waitFor(() => expect(after.opened).toHaveLength(1));
       events.publish({ kind: "Stop", sessionId: spec.claudeSessionId, payload: {} });
 
-      await vi.waitFor(async () => expect(await builtNamed(name)).toBeDefined(), { timeout: 3000 });
+      await vi.waitFor(() => expect(endPush(pendingId)).toBeDefined(), { timeout: 3000 });
+      expect(await builtNamed(name)).toBeDefined();
       expect(loaded).toHaveBeenCalledWith({ flowId: pending.flowId, version: pending.version });
       expect(endPush(pendingId)?.progress).toMatchObject({ outcomeLabel: "Built · v1" });
       const built = await builtNamed(name);
@@ -639,9 +641,8 @@ describe("an app restart", () => {
           expect(after.turns).toEqual([]);
           events.publish({ kind: "Stop", sessionId: spec.claudeSessionId, payload: {} });
         }
-        await vi.waitFor(async () => expect(await builtNamed(name)).toBeDefined(), {
-          timeout: 3000,
-        });
+        await vi.waitFor(() => expect(endPush(pendingId)).toBeDefined(), { timeout: 3000 });
+        expect(await builtNamed(name)).toBeDefined();
         expect(endPush(pendingId)?.progress).toMatchObject({ outcomeLabel: "Built · v1" });
       },
     );

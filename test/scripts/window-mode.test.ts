@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { hideWindow, withWindowMode } from "../../scripts/window-mode.js";
+import { hideWindow, testDisplayFlags, withWindowMode } from "../../scripts/window-mode.js";
+import { testWindowBounds } from "../../src/app/main/window-size.js";
 
 describe("hideWindow", () => {
   it.each([
@@ -25,5 +26,13 @@ describe("withWindowMode", () => {
 
   it("drops an inherited hide flag for a person's run, so the window shows", () => {
     expect(withWindowMode({ FLOWDECK_HIDE_WINDOW: "", PATH: "/bin" })).toEqual({ PATH: "/bin" });
+  });
+});
+
+describe("testDisplayFlags", () => {
+  it("opens every test launch at 1536x864, whatever the display", () => {
+    expect(
+      testWindowBounds(testDisplayFlags, { x: 0, y: 0, width: 1512, height: 851 }),
+    ).toMatchObject({ width: 1536, height: 864 });
   });
 });

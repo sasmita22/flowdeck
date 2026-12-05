@@ -1,5 +1,7 @@
+import { existsSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FORWARD_CAP_MS, PRETOOL_CAP_MS, STDIN_CAP_MS } from "../../../bin/hook-limits.ts";
 import {
@@ -351,14 +353,24 @@ describe("flowdeck-hook", () => {
   }
 
   it("counts the hook's own run time, not when the test process sees it exit", async () => {
-    const running = runHook({ socketPath, stdin: await readFixture("stop") });
+    const exitMarker = join(dir, "exited");
+    const stdin = await readFixture("stop");
+    const blockedMs = 300;
+    const pause = new Int32Array(new SharedArrayBuffer(4));
+    const started = performance.now();
+    const running = runHook({ socketPath, stdin, env: { HOOK_TEST_EXIT_MARKER: exitMarker } });
     await new Promise((resolve) => setImmediate(resolve));
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1200);
+    while (!existsSync(exitMarker)) {
+      if (performance.now() - started > 10_000) throw new Error("the hook never exited");
+      Atomics.wait(pause, 0, 0, 1);
+    }
+    Atomics.wait(pause, 0, 0, blockedMs);
 
     const run = await running;
+    const parentMs = performance.now() - started;
 
     expect(run.code).toBe(0);
-    expect(run.ms).toBeLessThan(FORWARD_CAP_MS);
+    expect(run.ms).toBeLessThanOrEqual(parentMs - blockedMs);
   });
 
   it("exits 0 before the forward cap when there is no socket file", async () => {

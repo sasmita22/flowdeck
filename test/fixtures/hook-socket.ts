@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 const hookPath = fileURLToPath(new URL("../../bin/flowdeck-hook.ts", import.meta.url));
 const maxSocketPath = 104;
 const reportRunTimeOnFd3 =
-  '--import=data:text/javascript,import fs from "node:fs";process.on("exit",()=>fs.writeSync(3,String(performance.now())))';
+  '--import=data:text/javascript,import fs from "node:fs";process.on("exit",()=>{fs.writeSync(3,String(performance.now()));const marker=process.env.HOOK_TEST_EXIT_MARKER;if(marker)fs.writeFileSync(marker,"")})';
 
 export function hasCode(error: unknown, ...codes: string[]): boolean {
   return error instanceof Error && "code" in error && codes.includes(error.code as string);

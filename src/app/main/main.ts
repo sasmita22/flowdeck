@@ -28,7 +28,7 @@ import { createRunRelay, stopEngine } from "./run.js";
 import { createToolRelay } from "./tool-relay.js";
 import { createWindowGuard, type WindowGuard } from "./window-guard.js";
 import { workspaceInfoHandler } from "./workspace.js";
-import { defaultWindowBounds, minimumWindowSize } from "./window-size.js";
+import { defaultWindowBounds, minimumWindowSize, testWindowBounds } from "./window-size.js";
 
 const rendererIndexPath = join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`);
 
@@ -120,7 +120,7 @@ function openWindow(windowGuard: WindowGuard) {
   const minimumSize = minimumWindowSize(workArea);
   return appWindow(windowGuard, {
     title: "Flowdeck",
-    ...defaultWindowBounds(workArea),
+    ...(testWindowBounds(process.argv, workArea) ?? defaultWindowBounds(workArea)),
     minWidth: minimumSize.width,
     minHeight: minimumSize.height,
   });
