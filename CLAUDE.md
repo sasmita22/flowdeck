@@ -32,8 +32,10 @@ and `/plugin install workflows@agent-workflow`. How tickets run through it is in
 E2E and drive runs started by an agent (Claude Code sets `CLAUDECODE=1`) keep the app window
 hidden; runs started from your own terminal show it. Force either way with
 `FLOWDECK_SHOW_WINDOW=1` or `FLOWDECK_HIDE_WINDOW=1`. Test launches always draw at 1x
-in sRGB (`--force-device-scale-factor=1 --force-color-profile=srgb`), so screenshots match on any
-display.
+in sRGB in a fixed 1536x864 window, CI's size
+(`--force-device-scale-factor=1 --force-color-profile=srgb --flowdeck-test-window-size=1536x864`),
+so screenshots match on any display. On a screen shorter than 864 px, macOS shrinks a shown
+window's height to fit, so screenshots match only from hidden runs there.
 
 ## Architecture
 

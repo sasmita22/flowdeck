@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { defaultWindowBounds, minimumWindowSize } from "../../../src/app/main/window-size.js";
+import {
+  defaultWindowBounds,
+  minimumWindowSize,
+  testWindowBounds,
+} from "../../../src/app/main/window-size.js";
 
 const area = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
 
@@ -23,5 +27,31 @@ describe("minimumWindowSize", () => {
 
   it("is the work area where it is smaller", () => {
     expect(minimumWindowSize(area(0, 0, 900, 600))).toEqual({ width: 900, height: 600 });
+  });
+});
+
+describe("testWindowBounds", () => {
+  const sizeSwitch = "--flowdeck-test-window-size=1536x864";
+
+  it("is undefined without the switch, so a normal launch keeps its 80% size", () => {
+    expect(testWindowBounds(["--force-device-scale-factor=1"], area(0, 0, 1920, 1080))).toBe(
+      undefined,
+    );
+  });
+
+  it("matches the 80% size of a 1080p display, so CI's window does not move", () => {
+    const workArea = area(0, 0, 1920, 1080);
+    expect(testWindowBounds([sizeSwitch], workArea)).toEqual(defaultWindowBounds(workArea));
+    expect(testWindowBounds([sizeSwitch], workArea)).toEqual(area(192, 108, 1536, 864));
+  });
+
+  it("keeps the fixed size on a smaller work area, centred and not shrunk", () => {
+    expect(testWindowBounds([sizeSwitch], area(0, 0, 1512, 851))).toEqual(area(-12, -6, 1536, 864));
+  });
+
+  it("is undefined for a malformed size", () => {
+    expect(testWindowBounds(["--flowdeck-test-window-size=wide"], area(0, 0, 1920, 1080))).toBe(
+      undefined,
+    );
   });
 });
