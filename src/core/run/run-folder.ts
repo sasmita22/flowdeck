@@ -6,8 +6,14 @@ export const activeRunFile = "active";
 export const handoffFolderName = "handoff";
 
 export const sessionStatesFile = "session-states";
+export const hubPermissionModeFile = "hub-permission-mode";
 
-const reservedNames: readonly string[] = [activeRunFile, "app-handoff", sessionStatesFile];
+const reservedNames: readonly string[] = [
+  activeRunFile,
+  "app-handoff",
+  sessionStatesFile,
+  hubPermissionModeFile,
+];
 
 export const ticketSchema = z
   .string()
@@ -39,13 +45,14 @@ export const runStateSchema = z.object({
   sessions: z.record(z.string(), z.object({ name: z.string(), sessionId: z.string() })).optional(),
   ended: z.record(z.string(), z.enum(containerEnds)).optional(),
   parked: z.array(z.string()).optional(),
+  choices: z.string().optional(),
 });
 
 export type RunState = z.infer<typeof runStateSchema>;
 
 export type RunInput = Pick<
   RunState,
-  "brief" | "frontier" | "branches" | "repo" | "branch" | "worktree"
+  "brief" | "frontier" | "branches" | "repo" | "branch" | "worktree" | "choices"
 >;
 
 export type Refused = { kind: "refused"; reason: string };
@@ -265,6 +272,7 @@ export async function openRun(
     branches: input.branches,
     retries: {},
     failed: null,
+    ...(input.choices === undefined ? {} : { choices: input.choices }),
   };
   await writeState(fs, ws, state);
   await fs.writeFile(`${folder}/events.jsonl`, "");

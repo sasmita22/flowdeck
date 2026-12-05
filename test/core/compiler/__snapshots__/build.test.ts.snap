@@ -191,6 +191,7 @@ BRIEF
    - For an Agent step of the workspace container, \`cd\` into /fd-home/workspaces/b1111111-0000-4000-8000-000000000001/workspace, then dispatch it the way its orchestrator skill (plugin/skills/run/SKILL.md in that folder) does: the Agent tool with \`subagent_type\` \`<prefix>:<piece>\` and a prompt whose first line is \`NODE <id>\`.
    - Never dispatch a step of a session container yourself. If its session is not started, run the start line \`next\` prints for it, once; that container's own session runs its steps.
    - Ask each Gate and Loop question of the workspace container in this chat, worded as its orchestrator skill words it.
+   - If \`open\` or \`next\` prints a \`Run choices: …\` line, those are the run's choices: apply them to the workspace container's Gates and Branches as its orchestrator skill words the \`Run choices:\` text.
    - If a call is blocked, show the reason and do what it says.
    - When every step \`next\` lists belongs to a session container whose session is started, end your turn; each container's session messages you one line when its run ends. On each message, read \`$FD_SESSION_STATES\`, then:
      - \`<slug> finished\`: run \`next\` again.
@@ -449,7 +450,7 @@ Run \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/ski
     ".claude/skills/flowdeck/hooks/hooks.json": "9cadbde363b605317aba8b4665f27d38a5dec7eb528fa86ce29c13ae001eab6b",
     ".claude/skills/flowdeck/skills/edit/SKILL.md": "d16ad44d47f6933f489c1b829e39cf31de72ad6596e282c4e13df2b57dcdbd38",
     ".claude/skills/flowdeck/skills/help/SKILL.md": "52f6a7d161cd70e7cbcf1f736540a0f7fd7c3b014945c5d99974c357590d7e97",
-    ".claude/skills/flowdeck/skills/run/SKILL.md": "3670c9847ff76c17d83e2b0492c7e5fd259319bf1567f112876bc6cc8ada70ff",
+    ".claude/skills/flowdeck/skills/run/SKILL.md": "e06908b50fedc5a20d183f7ca9d472f8e76ce6ca0f8ada8343453f31bf49acff",
     ".claude/skills/flowdeck/skills/status/SKILL.md": "4453549ddbcc39bfbd8f5730245faf5d895f74d450112aa3d5c340c6f6b15649",
     ".claude/skills/flowdeck/skills/stop/SKILL.md": "77a4164e51d4d58e589b8947d32872cb7184bb29db03f83909f2d5cfb499de3c",
     "flow.json": "39b137af275ca4d818759844185930974212509e3fee790d5cea1160eab13e84",
@@ -472,7 +473,7 @@ Run \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/ski
     "workspace/plugin/skills/run/SKILL.md": "8071df22b68e2ee901a542058654904ea7bc217b1030c7efe033b4027beafe7b",
     "workspace/settings.json": "1ecefb7457ec56704f34c6e34f0bca16b14e7d2e94b4b47326595d50743d77fd"
   },
-  "hash": "8db24f9a68874936529b0ecb12c70ef2a7440726ce9e3610b8a6a325a26a0714",
+  "hash": "39eb022010756c41002bc0628cb451bbd8d8f46b5e9c809b35e749b244588a6a",
   "layout": "workspace",
   "outputs": [
     {

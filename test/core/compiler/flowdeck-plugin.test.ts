@@ -151,6 +151,12 @@ describe("flowdeckPluginFiles", () => {
       }
     });
 
+    it("tells the hub to apply the run's choices that open or next print", () => {
+      expect(skill("run")).toContain(
+        "If `open` or `next` prints a `Run choices: …` line, those are the run's choices: apply them to the workspace container's Gates and Branches as its orchestrator skill words the `Run choices:` text.",
+      );
+    });
+
     describe("the run skill and the session containers", () => {
       const lines = () => skill("run").split("\n");
       const lineWith = (...words: string[]) =>
