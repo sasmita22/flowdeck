@@ -1,16 +1,13 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { guardHookFiles } from "../../../src/core/compiler/guard-hooks.js";
 import {
-  buildHookCommand,
   claudeCommand,
-  hookCommand,
   hookSettings,
   PARENT_SESSION_VARS,
-  permissionHookTimeoutSeconds,
   runLogCommand,
   sessionEnvNames,
   shellQuote,
@@ -39,40 +36,41 @@ const guardOn = (entries: readonly GuardEntry[], matcher: string) => {
 };
 
 describe("hookSettings", () => {
-  const command = "'/Users/x/my node/bin/node' '/Users/x/flow deck/bin/flowdeck-hook.ts'";
   const runLog = runLogCommand("workspace");
-  const settings = () =>
-    hookSettings(
-      hookCommand({
-        nodePath: "/Users/x/my node/bin/node",
-        hookScriptPath: "/Users/x/flow deck/bin/flowdeck-hook.ts",
-      }),
-      runLog,
-    );
+  const settings = () => hookSettings(runLog);
   const runLogEntry = { hooks: [{ type: "command", command: runLog }] };
+  const allCommands = (hooks: Record<string, GuardEntry[]>) =>
+    Object.values(hooks).flatMap((entries) =>
+      entries.flatMap((entry) => entry.hooks.map((hook) => hook.command)),
+    );
 
-  it("waits a day for a permission answer", () => {
-    expect(permissionHookTimeoutSeconds).toBe(86_400);
-  });
+  it.each([
+    ["without", undefined],
+    ["with", workspaceRunCommand],
+  ] as const)(
+    "writes no env-gated socket hook and no permission deadline %s the workspace run script",
+    (_, workspaceRun) => {
+      const { hooks } = hookSettings(runLogCommand("session"), workspaceRun) as unknown as {
+        hooks: Record<string, GuardEntry[]>;
+      };
+      const commands = allCommands(hooks);
 
-  it("keeps one fire-and-forget hook per event kind and a timed permission hook first, unchanged", () => {
-    const entry = { hooks: [{ type: "command", command }] };
-    const { hooks } = settings();
+      expect(commands.length).toBeGreaterThan(0);
+      for (const text of commands) {
+        expect(text).not.toContain("FLOWDECK_HOOK_NODE");
+        expect(text).not.toContain("FLOWDECK_HOOK_SCRIPT");
+        expect(text).not.toContain("--permission-deadline-ms");
+      }
+    },
+  );
 
-    expect(hooks.Stop[0]).toStrictEqual(entry);
-    expect(hooks.PreToolUse[0]).toStrictEqual(entry);
-    expect(hooks.PostToolUse[0]).toStrictEqual(entry);
-    expect(hooks.SubagentStop[0]).toStrictEqual(entry);
-    expect(hooks.StopFailure[0]).toStrictEqual(entry);
-    expect(hooks.PermissionRequest[0]).toStrictEqual({
-      hooks: [
-        {
-          type: "command",
-          command: `${command} --permission-deadline-ms=86340000`,
-          timeout: 86_400,
-        },
-      ],
-    });
+  it("runs the run log on every event, and only the run log on PermissionRequest", () => {
+    const { hooks } = settings() as unknown as { hooks: Record<string, GuardEntry[]> };
+
+    for (const [event, entries] of Object.entries(hooks)) {
+      expect(entries, event).toContainEqual(runLogEntry);
+    }
+    expect(hooks.PermissionRequest).toStrictEqual([runLogEntry]);
   });
 
   it.each([
@@ -84,10 +82,7 @@ describe("hookSettings", () => {
     "StopFailure",
     "PermissionRequest",
   ] as const)("runs the run log last on %s", (event) => {
-    const entries = settings().hooks[event];
-
-    expect(entries.length).toBeGreaterThan(1);
-    expect(entries.at(-1)).toStrictEqual(runLogEntry);
+    expect(settings().hooks[event].at(-1)).toStrictEqual(runLogEntry);
   });
 
   it("keeps the rules hook after compaction and adds an unmatched run log on SessionStart", () => {
@@ -98,21 +93,13 @@ describe("hookSettings", () => {
     expect(SessionStart.at(-1)).toStrictEqual(runLogEntry);
   });
 
-  it("runs the build's env-gated hook command first on PreToolUse", () => {
-    expect(hookSettings(buildHookCommand, runLog).hooks.PreToolUse[0]?.hooks[0]?.command).toBe(
-      buildHookCommand,
-    );
-  });
-
   it.each(["workspace", "session"] as const)(
     "names no machine path in any %s hook command",
     (kind) => {
-      const { hooks } = hookSettings(buildHookCommand, runLogCommand(kind)) as unknown as {
+      const { hooks } = hookSettings(runLogCommand(kind)) as unknown as {
         hooks: Record<string, GuardEntry[]>;
       };
-      const commands = Object.values(hooks).flatMap((entries) =>
-        entries.flatMap((entry) => entry.hooks.map((hook) => hook.command)),
-      );
+      const commands = allCommands(hooks);
 
       expect(commands.length).toBeGreaterThan(0);
       for (const hookCommandText of commands) {
@@ -141,7 +128,7 @@ describe("hookSettings", () => {
       "StopFailure",
       "SubagentStop",
     ]);
-    expect(hooks.PreToolUse).toHaveLength(3);
+    expect(hooks.PreToolUse).toHaveLength(2);
     expect(guardOn(hooks.PreToolUse ?? [], "Bash")).toContain(
       "${CLAUDE_PLUGIN_ROOT}/hooks/no-force-push.sh",
     );
@@ -153,8 +140,7 @@ describe("hookSettings", () => {
 
   describe("with the workspace run script, as a session container registers it", () => {
     const sessionRunLog = runLogCommand("session");
-    const withWorkspaceRun = () =>
-      hookSettings(buildHookCommand, sessionRunLog, workspaceRunCommand);
+    const withWorkspaceRun = () => hookSettings(sessionRunLog, workspaceRunCommand);
     const lastCommand = (entries: readonly GuardEntry[]) =>
       entries.at(-1)?.hooks.map((hook) => hook.command);
 
@@ -174,8 +160,42 @@ describe("hookSettings", () => {
       expect(lastCommand(withWorkspaceRun().hooks[event])).toEqual([workspaceRunCommand(mode)]);
     });
 
+    it("runs the guards, the run log and the workspace script in that order", () => {
+      const commandsOf = (entries: readonly GuardEntry[]) =>
+        entries.map((entry) => entry.hooks.map((hook) => hook.command));
+      const { hooks } = withWorkspaceRun() as unknown as { hooks: Record<string, GuardEntry[]> };
+      const noForcePush = 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/no-force-push.sh"';
+      const rulesAfterCompact = 'bash "${CLAUDE_PLUGIN_ROOT}/hooks/rules-after-compact.sh"';
+
+      expect(commandsOf(hooks.PreToolUse ?? [])).toEqual([
+        [noForcePush],
+        [sessionRunLog],
+        [workspaceRunCommand("guard")],
+      ]);
+      expect(commandsOf(hooks.PostToolUse ?? [])).toEqual([
+        [sessionRunLog],
+        [workspaceRunCommand("outcome")],
+      ]);
+      expect(commandsOf(hooks.PostToolUseFailure ?? [])).toEqual([
+        [sessionRunLog],
+        [workspaceRunCommand("outcome")],
+      ]);
+      expect(commandsOf(hooks.SessionStart ?? [])).toEqual([
+        [rulesAfterCompact],
+        [sessionRunLog],
+        [workspaceRunCommand("session-start")],
+      ]);
+      expect(commandsOf(hooks.SessionEnd ?? [])).toEqual([
+        [sessionRunLog],
+        [workspaceRunCommand("session-end")],
+      ]);
+      for (const event of ["Stop", "SubagentStop", "StopFailure", "PermissionRequest"]) {
+        expect(commandsOf(hooks[event] ?? []), event).toEqual([[sessionRunLog]]);
+      }
+    });
+
     it("keeps every event's entries before the workspace script as they were", () => {
-      const without = hookSettings(buildHookCommand, sessionRunLog).hooks;
+      const without = hookSettings(sessionRunLog).hooks;
       const withRun = withWorkspaceRun().hooks;
 
       for (const event of Object.keys(without) as (keyof typeof without)[]) {
@@ -192,16 +212,11 @@ describe("hookSettings", () => {
           without[event],
         );
       }
-      expect(withRun.PreToolUse[0]?.hooks[0]?.command).toBe(buildHookCommand);
     });
 
-    it("is today's settings without the third argument", () => {
-      expect(hookSettings(buildHookCommand, sessionRunLog)).toStrictEqual(
-        hookSettings(buildHookCommand, sessionRunLog, undefined),
-      );
-      expect(JSON.stringify(hookSettings(buildHookCommand, sessionRunLog))).not.toContain(
-        "flowdeck-workspace-run",
-      );
+    it("is today's settings without the second argument", () => {
+      expect(hookSettings(sessionRunLog)).toStrictEqual(hookSettings(sessionRunLog, undefined));
+      expect(JSON.stringify(hookSettings(sessionRunLog))).not.toContain("flowdeck-workspace-run");
     });
   });
 
@@ -251,16 +266,6 @@ describe("hookSettings", () => {
       expect(result.stdout).toContain(standardRules.text);
     });
   });
-
-  it("ends the hook's own deadline a minute before Claude Code's timeout", () => {
-    expect(settings().hooks.PermissionRequest[0]?.hooks).toStrictEqual([
-      {
-        type: "command",
-        command: `${command} --permission-deadline-ms=${(permissionHookTimeoutSeconds - 60) * 1000}`,
-        timeout: permissionHookTimeoutSeconds,
-      },
-    ]);
-  });
 });
 
 describe("runLogCommand", () => {
@@ -280,59 +285,6 @@ describe("runLogCommand", () => {
     expect(await import("../../../src/core/compiler/hook-settings.js")).not.toHaveProperty(
       "appSessionRunLogFlag",
     );
-  });
-});
-
-describe("the build's hook command", () => {
-  it("names no machine path", () => {
-    expect(buildHookCommand).not.toMatch(/\//);
-  });
-
-  it("runs the node and hook script that the session's environment names, spaces and all", () => {
-    const folder = mkdtempSync(join(tmpdir(), "fd hook "));
-    try {
-      const script = join(folder, "my hook.cjs");
-      writeFileSync(script, "process.stdout.write('hook ran ' + process.argv.slice(2).join(' '))");
-
-      const output = execFileSync("/bin/sh", ["-c", `${buildHookCommand} --flag`], {
-        env: {
-          PATH: "",
-          FLOWDECK_HOOK_NODE: process.execPath,
-          FLOWDECK_HOOK_SCRIPT: script,
-        },
-        encoding: "utf8",
-      });
-
-      expect(output).toBe("hook ran --flag");
-    } finally {
-      rmSync(folder, { recursive: true, force: true });
-    }
-  });
-
-  const quietly = (env: Record<string, string>) =>
-    spawnSync("/bin/sh", ["-c", `${buildHookCommand} --flag`], {
-      env: { PATH: "", ...env },
-      input: JSON.stringify({ hook_event_name: "Stop" }),
-      encoding: "utf8",
-    });
-
-  it("exits 0 and prints nothing when the session's environment names no node and no hook script", () => {
-    const result = quietly({});
-
-    expect(result.status).toBe(0);
-    expect(result.stdout).toBe("");
-    expect(result.stderr).toBe("");
-  });
-
-  it.each([
-    ["only the node", { FLOWDECK_HOOK_NODE: process.execPath }],
-    ["only the hook script", { FLOWDECK_HOOK_SCRIPT: "/nowhere/flowdeck-hook.cjs" }],
-  ])("exits 0 and prints nothing when the environment names %s", (_, env) => {
-    const result = quietly(env);
-
-    expect(result.status).toBe(0);
-    expect(result.stdout).toBe("");
-    expect(result.stderr).toBe("");
   });
 });
 

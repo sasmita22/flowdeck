@@ -11,7 +11,6 @@ import {
   flowdeckPluginFiles,
 } from "../../../src/core/compiler/flowdeck-plugin.js";
 import {
-  buildHookCommand,
   hookSettings,
   runLogCommand,
   sessionEnvNames,
@@ -296,12 +295,10 @@ describe("emit", () => {
     );
   });
 
-  it("writes hook settings that run the hook the session's environment names, the session's run log, then the workspace script", () => {
+  it("writes hook settings that run the session's run log, then the workspace script", () => {
     const hooks = fileAt(emitted(), inRoot("plugin/hooks/hooks.json"));
 
-    expect(hooks).toBe(
-      canonicalJson(hookSettings(buildHookCommand, runLogCommand("session"), workspaceRunCommand)),
-    );
+    expect(hooks).toBe(canonicalJson(hookSettings(runLogCommand("session"), workspaceRunCommand)));
   });
 
   it("writes the lowered manifest with a sha256 per emitted file but the report, as canonical JSON, without a hash", () => {
@@ -516,6 +513,30 @@ describe("emit per container", () => {
             hooks[event]?.at(-1)?.hooks.map((hook) => hook.command),
             event,
           ).toEqual([workspaceRunCommand(mode)]);
+        }
+      },
+    );
+
+    it.each([
+      ["workspace", "workspace"],
+      ["sessions/android", "session"],
+      ["sessions/ios", "session"],
+    ] as const)(
+      "writes no env-gated socket hook or permission deadline in %s, and its run log on every event",
+      async (container, kind) => {
+        const hooks = await hooksOf(container);
+        const runLog = runLogCommand(kind);
+
+        expect(Object.keys(hooks)).toContain("PermissionRequest");
+        for (const [event, entries] of Object.entries(hooks)) {
+          expect(
+            entries.flatMap((entry) => entry.hooks.map((hook) => hook.command)),
+            event,
+          ).toContain(runLog);
+        }
+        for (const command of commands(hooks)) {
+          expect(command).not.toContain("FLOWDECK_HOOK_");
+          expect(command).not.toContain("--permission-deadline-ms");
         }
       },
     );

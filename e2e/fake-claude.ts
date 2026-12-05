@@ -48,48 +48,6 @@ const send = (event) => {
 };
 const stop = () => send({ hook_event_name: "Stop", last_assistant_message: "ok" });
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
-const hookFiles = [
-  flag("--settings"),
-  ...argv.flatMap((arg, at) => (arg === "--plugin-dir" ? [resolve(argv[at + 1] ?? "", "hooks", "hooks.json")] : [])),
-].filter((path) => path !== undefined && existsSync(path));
-const toolStartCommand = () =>
-  hookFiles
-    .map((path) => JSON.parse(readFileSync(path, "utf8")).hooks?.PreToolUse?.[0]?.hooks?.[0]?.command)
-    .find((command) => command !== undefined);
-const startTool = (event) =>
-  new Promise((done) => {
-    const line = JSON.stringify({ session_id: sessionId, ...event, flowdeck_hook_at: Date.now() });
-    const command = toolStartCommand();
-    if (command === undefined) {
-      const socket = connect(sock, () => socket.write(line + "\\n"));
-      socket.setEncoding("utf8");
-      socket.on("data", (chunk) => chunk.includes("\\n") && socket.destroy());
-      socket.on("close", done);
-      socket.on("error", done);
-      return;
-    }
-    const { spawn } = require("node:child_process");
-    const hook = spawn("sh", ["-c", command], { stdio: ["pipe", "ignore", "ignore"] });
-    hook.on("exit", done);
-    hook.on("error", done);
-    hook.stdin.end(line);
-  });
-const commitInOtherRepo = () => {
-  if (plannedStep.commitIn === undefined) return;
-  const { execFileSync } = require("node:child_process");
-  const identity = ["-c", "user.name=Fake Claude", "-c", "user.email=fake@flowdeck.invalid", "-c", "commit.gpgsign=false"];
-  execFileSync("git", ["-C", plannedStep.commitIn, ...identity, "commit", "--quiet", "--allow-empty", "-m", "fake change"]);
-};
-const dispatched = /subagent_type "([^"]+)" and the prompt "NODE ([^\\\\"]+)/;
-const turnsFile = resolve(__dirname, "turns.json");
-const plannedTurns = existsSync(turnsFile) ? JSON.parse(readFileSync(turnsFile, "utf8")) : {};
-const writesFile = resolve(__dirname, "writes.json");
-const plannedWrites = existsSync(writesFile) ? JSON.parse(readFileSync(writesFile, "utf8")) : {};
-const writeFor = (nodeId) => {
-  for (const [path, content] of Object.entries(plannedWrites[nodeId] ?? {})) {
-    writeFileSync(resolve(process.cwd(), path), content);
-  }
-};
 const stepFile = resolve(__dirname, "step.json");
 const plannedStep = existsSync(stepFile) ? JSON.parse(readFileSync(stepFile, "utf8")) : {};
 const fullOutputTail = "END-OF-FULL-OUTPUT";
@@ -98,23 +56,6 @@ const stepOutput = () => {
   if (chars === undefined) return "traced\\n";
   const body = "0123456789abcdef".repeat(Math.ceil(chars / 16)).slice(0, Math.max(0, chars - fullOutputTail.length));
   return body + fullOutputTail;
-};
-const stepEnd = (nodeId, step) =>
-  (plannedStep.fails ?? []).includes(nodeId)
-    ? { hook_event_name: "PostToolUseFailure", ...step, error: "Fake step failed in " + nodeId + "." }
-    : {
-        hook_event_name: "PostToolUse",
-        ...step,
-        tool_response: { stdout: stepOutput(), stderr: "", interrupted: false },
-        duration_ms: 7,
-      };
-const outcomeOf = (nodeId) => {
-  const planned = plannedTurns[nodeId] ?? "done";
-  if (!planned.endsWith("-once")) return planned;
-  const seen = resolve(__dirname, "once-" + nodeId);
-  if (existsSync(seen)) return "done";
-  writeFileSync(seen, "");
-  return planned.slice(0, -"-once".length);
 };
 const directivePattern = /fake: (fail|hang|pause|met)(?: ([A-Za-z0-9_-]+))?/g;
 const directivesIn = (text) => [...text.matchAll(directivePattern)].map(([, verb, slug]) => ({ verb, slug }));
@@ -129,65 +70,11 @@ const agentFileText = (agentType) => {
 const fence = "\\x60\\x60\\x60";
 const setPattern = /fake: set ([A-Za-z0-9_.-]+) (yes|no)\\b/g;
 const setsIn = (text) => [...text.matchAll(setPattern)].map(([, name, word]) => [name, word === "yes"]);
-const setsOf = (text, agentType) => {
-  const inPrompt = setsIn(text);
-  return inPrompt.length > 0 ? inPrompt : setsIn(agentFileText(agentType));
-};
 const replyWith = (sets) =>
   sets.length === 0
     ? "ok"
     : "Done.\\n" + fence + "json\\n{" + sets.map(([name, value]) => JSON.stringify(name) + ": " + value).join(", ") + "}\\n" + fence;
 const endedMarker = (id) => resolve(__dirname, "ended-" + id);
-const runTurn = async (text) => {
-  const match = dispatched.exec(text);
-  if (match === null) return setTimeout(stop, 50);
-  const [, agentType, nodeId] = match;
-  const sets = setsOf(text, agentType);
-  appendFileSync(resolve(__dirname, "dispatched"), nodeId + "\\n");
-  const outcome = outcomeOf(nodeId);
-  if (outcome === "hold") return;
-  if (outcome === "fail") return setTimeout(stop, 50);
-  writeFor(nodeId);
-  const agentId = "fake-agent-" + nodeId;
-  const agentCall = {
-    tool_name: "Agent",
-    tool_use_id: "fake-" + nodeId + "-" + Date.now(),
-    tool_input: { subagent_type: agentType, prompt: "NODE " + nodeId + "\\nGo" },
-  };
-  const step = {
-    agent_id: agentId,
-    agent_type: agentType,
-    tool_name: "Bash",
-    tool_use_id: "fake-step-" + nodeId + "-" + Date.now(),
-    tool_input: { command: plannedStep.command ?? "echo traced", description: "Echo a word" },
-  };
-  const stepStart = { hook_event_name: "PreToolUse", ...step };
-  const hooks = [
-    { hook_event_name: "PreToolUse", ...agentCall },
-    stepStart,
-    stepEnd(nodeId, step),
-    {
-      hook_event_name: "PostToolUse",
-      ...agentCall,
-      tool_response: {
-        agentType,
-        agentId,
-        status: "completed",
-        content: [{ type: "text", text: "Fake report from " + nodeId + "." }],
-      },
-    },
-  ];
-  await pause(50);
-  for (const hook of hooks) {
-    if (hook.hook_event_name === "PreToolUse") await startTool(hook);
-    else send({ ...hook, flowdeck_hook_at: Date.now() });
-    if (hook === stepStart) commitInOtherRepo();
-    await pause(30);
-  }
-  await pause(100);
-  send({ hook_event_name: "Stop", last_assistant_message: replyWith(sets) });
-};
-
 const unfilledLine = /^@unfilled.*\\n\\n?/m;
 const descriptionLine = /^description: (.*)$/m;
 const described = (content) =>
@@ -564,7 +451,6 @@ if (argv[0] === "session") {
     for (const key of chunk) {
       if (key === "\\r" || key === "\\n") {
         if (typed !== "") recordPrompt(typed);
-        if (typed !== "") runTurn(typed);
         typed = "";
       } else if (key === "\\x7f") typed = typed.slice(0, -1);
       else if (key !== "\\x1b") typed += key;
@@ -590,13 +476,6 @@ export async function writeFakeClaude(bin: string): Promise<void> {
   await writeFile(join(bin, "fake-claude.cjs"), fakeClaude);
   await writeShim(bin, fakeShim(bin));
 }
-
-export async function fakeClaudeDispatched(home: string): Promise<string[]> {
-  const text = await readFile(join(home, "fake-claude-bin", "dispatched"), "utf8").catch(() => "");
-  return text.split("\n").filter((line) => line !== "");
-}
-
-export type FakeAgentTurn = "done" | "fail" | "hold" | "fail-once" | "hold-once";
 
 export type BlueprintCall = { name: string; input?: Record<string, unknown> };
 
@@ -625,12 +504,7 @@ export type FakeClaudeLaunchOptions = LaunchOptions & {
   unfilledInRound1?: string;
   question?: { nodeId: string; otherNodeId?: string; text: string };
   usage?: { userHome: string; model: string; inputTokens: number; outputTokens: number };
-  turns?: Record<string, FakeAgentTurn>;
-  writes?: Record<string, Record<string, string>>;
-  stepCommand?: string;
   stepOutputChars?: number;
-  stepFails?: string[];
-  stepCommitIn?: string;
 };
 
 export async function launchWithFakeClaude(options: FakeClaudeLaunchOptions): Promise<LaunchedApp> {
@@ -641,12 +515,7 @@ export async function launchWithFakeClaude(options: FakeClaudeLaunchOptions): Pr
     unfilledInRound1,
     question,
     usage,
-    turns,
-    writes,
-    stepCommand,
     stepOutputChars,
-    stepFails,
-    stepCommitIn,
     ...launchOptions
   } = options;
   const bin = join(options.home, "fake-claude-bin");
@@ -654,18 +523,8 @@ export async function launchWithFakeClaude(options: FakeClaudeLaunchOptions): Pr
   if (pieceMs !== undefined) await writeFile(join(bin, "piece-ms"), String(pieceMs));
   if (unfilledInRound1 !== undefined) await writeFile(join(bin, "unfilled-once"), unfilledInRound1);
   if (question !== undefined) await writeFile(join(bin, "question"), JSON.stringify(question));
-  if (turns !== undefined) await writeFile(join(bin, "turns.json"), JSON.stringify(turns));
-  if (writes !== undefined) await writeFile(join(bin, "writes.json"), JSON.stringify(writes));
-  if (
-    [stepCommand, stepOutputChars, stepFails, stepCommitIn].some((value) => value !== undefined)
-  ) {
-    const step = {
-      command: stepCommand,
-      outputChars: stepOutputChars,
-      fails: stepFails,
-      commitIn: stepCommitIn,
-    };
-    await writeFile(join(bin, "step.json"), JSON.stringify(step));
+  if (stepOutputChars !== undefined) {
+    await writeFile(join(bin, "step.json"), JSON.stringify({ outputChars: stepOutputChars }));
   }
   if (usage !== undefined) {
     const { model, inputTokens, outputTokens } = usage;

@@ -139,12 +139,6 @@ const nodeTexts = (node: Node, box: Bounds): string[] => {
 
 type PictureWire = { from: string; to: string; points: Point[]; routed: boolean };
 
-type PictureLayout = {
-  boxes: Map<string, Bounds>;
-  bodies: Map<string, Bounds>;
-  wires: PictureWire[];
-};
-
 const layoutOf = (flow: Flow) => {
   const notes = flow.notes ?? [];
   const byId = new Map(flow.nodes.map((node) => [node.id, node]));
@@ -267,15 +261,6 @@ const layoutOf = (flow: Flow) => {
   });
 
   return { notes, boxes, frames, containerFrames, wires, view };
-};
-
-export const pictureLayout = (flow: Flow): PictureLayout => {
-  const { boxes, frames, wires } = layoutOf(flow);
-  return {
-    boxes,
-    bodies: new Map(frames.map(({ container, box }) => [container.id, box])),
-    wires,
-  };
 };
 
 const elbowPath = (points: readonly Point[]): string => {

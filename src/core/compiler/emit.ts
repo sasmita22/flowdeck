@@ -7,7 +7,6 @@ import { containerHubLine, containerStartLine, flowdeckPluginFiles } from "./flo
 import { guardHookFiles } from "./guard-hooks.js";
 import { sha256Hex } from "./hash.js";
 import {
-  buildHookCommand,
   hookSettings,
   runLogCommand,
   workspaceRunCommand,
@@ -268,11 +267,7 @@ const containerFiles = (
     {
       path: `${root}/plugin/hooks/hooks.json`,
       content: canonicalJson(
-        hookSettings(
-          buildHookCommand,
-          runLogCommand(container.kind),
-          session ? workspaceRunCommand : undefined,
-        ),
+        hookSettings(runLogCommand(container.kind), session ? workspaceRunCommand : undefined),
       ),
     },
     { path: `${root}/${runLogScriptPath}`, content: target.runLogScript },

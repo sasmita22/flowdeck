@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ClaudeCli } from "../../src/adapters/claude/claude-cli.js";
-import { hookCommand, hookSettings } from "../../src/core/compiler/hook-settings.js";
+import { hookCommand } from "../../src/core/compiler/hook-settings.js";
 import type { HookEvent } from "../../src/ports/event-source.js";
 import {
   driveTwoTurns,
@@ -27,11 +27,35 @@ const stop = (sessionId: string, turn: string): HookEvent => ({
 });
 
 describe("twoTurnsSettings", () => {
-  it("adds acceptEdits to the hook settings so the Write tool runs without a prompt", () => {
-    expect(twoTurnsSettings({ nodePath: "/n", hookScriptPath: "/h" })).toEqual({
-      ...hookSettings(hookCommand({ nodePath: "/n", hookScriptPath: "/h" })),
-      permissions: { defaultMode: "acceptEdits" },
-    });
+  const paths = { nodePath: "/my node/node", hookScriptPath: "/flow deck/flowdeck-hook.ts" };
+  const settings = () => twoTurnsSettings(paths);
+  const commandsOn = (entries: { hooks: { command: string }[] }[] | undefined) =>
+    (entries ?? []).flatMap((entry) => entry.hooks.map((hook) => hook.command));
+
+  it("sets only acceptEdits so the Write tool runs without a prompt", () => {
+    expect(settings().permissions).toStrictEqual({ defaultMode: "acceptEdits" });
+  });
+
+  it("registers hooks on exactly the events a build session registers them on", () => {
+    expect(Object.keys(settings().hooks).sort()).toEqual([
+      "PermissionRequest",
+      "PostToolUse",
+      "PreToolUse",
+      "Stop",
+      "SubagentStop",
+    ]);
+  });
+
+  it.each(["Stop", "PostToolUse"] as const)("forwards %s to the hook script", (event) => {
+    expect(commandsOn(settings().hooks[event])).toEqual([hookCommand(paths)]);
+  });
+
+  it("runs no env-gated hook and no permission deadline", () => {
+    const hooks = settings().hooks as Record<string, { hooks: { command: string }[] }[]>;
+    for (const command of Object.values(hooks).flatMap(commandsOn)) {
+      expect(command).not.toContain("FLOWDECK_HOOK_");
+      expect(command).not.toContain("--permission-deadline-ms");
+    }
   });
 });
 

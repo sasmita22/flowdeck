@@ -163,7 +163,7 @@ export function ActivityList({
     <ol style={{ listStyle: "none", margin: 0, padding: 0, minWidth: 0 }}>
       {entries.map((entry) => (
         <li key={entry.id} style={{ minWidth: 0 }}>
-          <button
+          <div
             data-testid={`activity-entry-${entry.id}`}
             data-node-id={entry.nodeId}
             data-kind={entry.kind}
@@ -184,7 +184,7 @@ export function ActivityList({
             )}
             <strong>{runNodeLabel(labels, entry.nodeId)}</strong>{" "}
             {entryText(entry, { ended: stepsEnded })}
-          </button>
+          </div>
           {withSteps && <StepDetail entry={entry} fullText={fullText} />}
         </li>
       ))}

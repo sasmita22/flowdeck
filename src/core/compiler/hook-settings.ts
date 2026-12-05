@@ -4,7 +4,7 @@ import { pluginCopiesFolder } from "./plugin-copies.js";
 
 type HookEntry = {
   matcher?: string;
-  hooks: { type: "command"; command: string; timeout?: number }[];
+  hooks: { type: "command"; command: string }[];
 }[];
 
 export type HookSettings = {
@@ -21,20 +21,11 @@ export type HookSettings = {
   };
 };
 
-export const permissionHookTimeoutSeconds = 86_400;
-
-const permissionDeadlineMs = (permissionHookTimeoutSeconds - 60) * 1000;
-
 export function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
 type HookPaths = { nodePath: string; hookScriptPath: string };
-
-const nodeVariable = "FLOWDECK_HOOK_NODE";
-const scriptVariable = "FLOWDECK_HOOK_SCRIPT";
-
-export const buildHookCommand = `[ -z "$${nodeVariable}" ] || [ -z "$${scriptVariable}" ] || "$${nodeVariable}" "$${scriptVariable}"`;
 
 export function hookCommand(paths: HookPaths): string {
   return `${shellQuote(paths.nodePath)} ${shellQuote(paths.hookScriptPath)}`;
@@ -66,41 +57,25 @@ export function workspaceRunCommand(mode: string): string {
 const single = (command: string): HookEntry => [{ hooks: [{ type: "command", command }] }];
 
 export function hookSettings(
-  command: string,
-  runLog?: string,
+  runLog: string,
   workspaceRun?: (mode: string) => string,
 ): HookSettings {
-  const runLogEntries: HookEntry = runLog === undefined ? [] : single(runLog);
+  const runLogEntries = single(runLog);
   const run = (mode: string): HookEntry =>
     workspaceRun === undefined ? [] : single(workspaceRun(mode));
-  const socket: HookEntry[number] = { hooks: [{ type: "command", command }] };
-  const entry: HookEntry = [socket, ...runLogEntries];
-  const permission: HookEntry = [
-    {
-      hooks: [
-        {
-          type: "command",
-          command: `${command} --permission-deadline-ms=${permissionDeadlineMs}`,
-          timeout: permissionHookTimeoutSeconds,
-        },
-      ],
-    },
-    ...runLogEntries,
-  ];
   return {
     hooks: {
-      Stop: entry,
+      Stop: runLogEntries,
       PreToolUse: [
-        socket,
         guard("Bash", noForcePushPath.replace(/^plugin\//, "")),
         ...runLogEntries,
         ...run("guard"),
       ],
-      PostToolUse: [...entry, ...run("outcome")],
-      PostToolUseFailure: [...entry, ...run("outcome")],
-      SubagentStop: entry,
-      StopFailure: entry,
-      PermissionRequest: permission,
+      PostToolUse: [...runLogEntries, ...run("outcome")],
+      PostToolUseFailure: [...runLogEntries, ...run("outcome")],
+      SubagentStop: runLogEntries,
+      StopFailure: runLogEntries,
+      PermissionRequest: runLogEntries,
       SessionStart: [
         guard("compact", rulesAfterCompactPath.replace(/^plugin\//, "")),
         ...runLogEntries,

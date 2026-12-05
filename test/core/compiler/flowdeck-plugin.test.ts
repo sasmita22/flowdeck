@@ -232,7 +232,7 @@ describe("flowdeckPluginFiles", () => {
     });
 
     it("logs the run on exactly the events the container hooks log it on", () => {
-      const runLogEvents = Object.entries(hookSettings("socket", "run-log").hooks)
+      const runLogEvents = Object.entries(hookSettings("run-log").hooks)
         .filter(([, entries]) =>
           entries.some((entry) => entry.hooks.some((hook) => hook.command === "run-log")),
         )

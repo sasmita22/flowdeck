@@ -52,7 +52,7 @@ export function createBuildActivity({
     save([entry]);
   };
   const fold = (event: BuildStepEvent) => {
-    const folded = foldHookEvent(feed, [], event);
+    const folded = foldHookEvent(feed, event);
     feed = folded.feed;
     save(folded.changed);
     for (const { entryId, field, text } of folded.cut) {

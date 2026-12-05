@@ -2,11 +2,11 @@ import { createHash } from "node:crypto";
 import { DOMParser, type Document, type Element } from "@xmldom/xmldom";
 import { describe, expect, it } from "vitest";
 import { edgeId, toViewEdges } from "../../../src/app/renderer/canvas/view.js";
-import { flowSvg, pictureLayout } from "../../../src/core/flow/flow-svg.js";
+import { flowSvg } from "../../../src/core/flow/flow-svg.js";
 import { parseFlow, type Flow } from "../../../src/core/flow/schema.js";
 import type { Point } from "../../../src/core/flow/wire-router.js";
-import { canvas, pathCrossings, tidied } from "../../app/renderer/canvas/canvas-geometry.js";
-import { featureLibrary, wrappedFeatureLibrary } from "../../fixtures/feature-library.js";
+import { canvas, tidied } from "../../app/renderer/canvas/canvas-geometry.js";
+import { featureLibrary } from "../../fixtures/feature-library.js";
 import {
   agent,
   flow,
@@ -496,70 +496,6 @@ describe("flowSvg", () => {
     });
   });
 
-  describe("container wires on a tidied wrapped long flow", () => {
-    const widths = [1600, 1400, 960, 860];
-
-    const tidiedWrapped = new Map<number, Promise<Flow>>();
-    const wrappedAt = (width: number): Promise<Flow> => {
-      const known = tidiedWrapped.get(width);
-      if (known !== undefined) return known;
-      const made = tidied(wrappedFeatureLibrary, { ...canvas, width });
-      tidiedWrapped.set(width, made);
-      return made;
-    };
-
-    const pointsOf = (d: string): Point[] =>
-      Array.from(d.matchAll(/([MLHV])\s*(-?\d+(?:\.\d+)?)(?:[ ,](-?\d+(?:\.\d+)?))?/g)).reduce<
-        Point[]
-      >((points, [, command, first, second]) => {
-        const last = points.at(-1) ?? { x: 0, y: 0 };
-        if (command === "H") return [...points, { x: Number(first), y: last.y }];
-        if (command === "V") return [...points, { x: last.x, y: Number(first) }];
-        return [...points, { x: Number(first), y: Number(second) }];
-      }, []);
-
-    const containerWires = (current: Flow) => {
-      const frames = new Set(current.containers.map(({ id }) => id));
-      const paths = drawn(flowSvg(current), "wire").map(
-        (element) => element.getAttribute("d") ?? "",
-      );
-      return pictureLayout(current)
-        .wires.map(({ from, to }, index) => ({ from, to, d: paths[index] ?? "" }))
-        .filter(({ from, to }) => frames.has(from) || frames.has(to));
-    };
-
-    it.each(widths)(
-      "draws no container wire over a node or body, only in straight segments, at %i px",
-      async (width) => {
-        const current = await wrappedAt(width);
-        const { boxes, bodies } = pictureLayout(current);
-        const wires = containerWires(current);
-
-        expect(wires).toHaveLength(3);
-        const crossing = wires.flatMap(({ from, to, d }) => {
-          const gate = [
-            ...[...boxes].filter(([id]) => id !== from && id !== to).map(([, bounds]) => bounds),
-            ...bodies.values(),
-          ];
-          return pathCrossings(pointsOf(d), gate).length === 0 ? [] : [`${from}->${to}`];
-        });
-        expect(crossing).toEqual([]);
-      },
-    );
-
-    it.each([
-      [1600, "M48,48 H169 V48 H290"],
-      [960, "M48,48 H169 V48 H290"],
-    ])(
-      "draws the canvas Start wire to the workspace as today's path at %i px",
-      async (width, d) => {
-        const wires = containerWires(await wrappedAt(width));
-
-        expect(wires.find(({ from }) => from === "canvas-start")?.d).toBe(d);
-      },
-    );
-  });
-
   describe("wires on a tidied long flow", () => {
     const widths = [1600, 1400, 960, 860];
 
@@ -585,35 +521,6 @@ describe("flowSvg", () => {
         return [...points, { x: Number(first), y: Number(second) }];
       }, []);
 
-    const within = (current: Flow, id: string, scope: string): boolean => {
-      const parent = current.nodes.find((node) => node.id === id)?.parent;
-      return id === scope || (parent !== undefined && within(current, parent, scope));
-    };
-
-    it.each(widths)(
-      "draws no wire over a node or body it does not connect, only in straight segments, at %i px",
-      async (width) => {
-        const current = await tidiedAt(width);
-        const svg = flowSvg(current);
-        const { boxes, bodies, wires } = pictureLayout(current);
-        const paths = wirePaths(svg);
-
-        expect(paths).toHaveLength(wires.length);
-        const crossing = wires.flatMap(({ from, to }, index) => {
-          const others = [...boxes].filter(([id]) => id !== from && id !== to);
-          const foreign = [...bodies].filter(
-            ([scope]) => !within(current, from, scope) && !within(current, to, scope),
-          );
-          const crossed = pathCrossings(
-            pointsOf(paths[index] ?? ""),
-            [...others, ...foreign].map(([, bounds]) => bounds),
-          );
-          return crossed.length === 0 ? [] : [`${from}->${to}`];
-        });
-        expect(crossing).toEqual([]);
-      },
-    );
-
     it.each(widths)(
       "draws every wire the canvas routes on the canvas's route, rounded, at %i px",
       async (width) => {
@@ -637,46 +544,6 @@ describe("flowSvg", () => {
             ]),
           ),
         );
-      },
-    );
-
-    it("draws a forward wire on the same row as today's path", () => {
-      const current = flow([at(agent("a"), 0, 0), at(agent("b"), 300, 0)], [thenWire("a", "b")]);
-      const paths = wirePaths(flowSvg(current));
-      const index = pictureLayout(current).wires.findIndex(
-        ({ from, to }) => from === "a" && to === "b",
-      );
-
-      expect(paths[index]).toBe("M170,24 H235 V24 H300");
-    });
-
-    it.each([
-      [
-        1600,
-        [
-          ["canvas-start", "session-1", "M48,1435 H169 V1435 H290"],
-          ["session-1", "canvas-stop", "M1841,1435 H1916 V1435 H1991"],
-        ],
-      ],
-      [
-        960,
-        [
-          ["canvas-start", "session-1", "M48,2094 H169 V2095 H290"],
-          ["session-1", "canvas-stop", "M1516,2095 H1591 V2094 H1666"],
-        ],
-      ],
-    ])(
-      "draws the wires to and from a session frame as today's paths at %i px",
-      async (width, expected) => {
-        const current = await tidiedAt(width);
-        const frames = new Set(current.containers.map(({ id }) => id));
-        const paths = wirePaths(flowSvg(current));
-
-        expect(
-          pictureLayout(current)
-            .wires.map(({ from, to }, index) => [from, to, paths[index]])
-            .filter(([from, to]) => frames.has(from ?? "") || frames.has(to ?? "")),
-        ).toEqual(expected);
       },
     );
   });

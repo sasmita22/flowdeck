@@ -1,9 +1,6 @@
 import { createServer, type Server, type Socket } from "node:net";
 import { EventBus } from "../../core/event-bus.js";
-import { denied } from "../../core/run/permission.js";
 import type { EventSource, HookEvent, HookEventKind } from "../../ports/event-source.js";
-import type { PermissionDecision, PermissionSource } from "../../ports/permission-source.js";
-import type { ToolStartSource } from "../../ports/tool-start-source.js";
 import { hasCode, removeStaleSocket } from "../unix-socket/stale-socket.js";
 
 const maxLineLength = 10 * 1024 * 1024;
@@ -25,23 +22,13 @@ function reportToStderr(reason: string, line: string): void {
   process.stderr.write(`Rejected hook event (${reason}): ${line}\n`);
 }
 
-type PermissionHandler = (
-  payload: Record<string, unknown>,
-  signal: AbortSignal,
-) => Promise<PermissionDecision>;
-
-type ToolStartHandler = (payload: Record<string, unknown>) => Promise<void>;
-
-const permissionRequest = "PermissionRequest";
 const toolStart = "PreToolUse";
 
-export class HookSocketServer implements EventSource, PermissionSource, ToolStartSource {
+export class HookSocketServer implements EventSource {
   private readonly socketPath: string;
   private readonly onRejected: (reason: string, line: string) => void;
   private readonly bus = new EventBus<HookEvent>();
   private readonly connections = new Set<Socket>();
-  private readonly permissionHandlers = new Map<string, PermissionHandler>();
-  private readonly toolStartHandlers = new Map<string, ToolStartHandler>();
   private readonly server: Server = createServer((socket) => this.accept(socket));
 
   constructor(options: {
@@ -77,24 +64,6 @@ export class HookSocketServer implements EventSource, PermissionSource, ToolStar
     handler: (event: HookEvent) => void,
   ): () => void {
     return this.bus.subscribe(kind, sessionId, handler);
-  }
-
-  onRequest(sessionId: string, handler: PermissionHandler): () => void {
-    this.permissionHandlers.set(sessionId, handler);
-    return () => {
-      if (this.permissionHandlers.get(sessionId) === handler) {
-        this.permissionHandlers.delete(sessionId);
-      }
-    };
-  }
-
-  onToolStart(sessionId: string, handler: ToolStartHandler): () => void {
-    this.toolStartHandlers.set(sessionId, handler);
-    return () => {
-      if (this.toolStartHandlers.get(sessionId) === handler) {
-        this.toolStartHandlers.delete(sessionId);
-      }
-    };
   }
 
   private accept(socket: Socket): void {
@@ -145,55 +114,21 @@ export class HookSocketServer implements EventSource, PermissionSource, ToolStar
     const payload = value as Record<string, unknown>;
     const kind = payload["hook_event_name"];
     const sessionId = payload["session_id"];
-    if (kind === permissionRequest) {
-      void this.answer(socket, payload, sessionId);
-      return;
-    }
     if (!isHookEventKind(kind)) {
       this.onRejected("unknown hook_event_name", line);
       return;
     }
     if (typeof sessionId !== "string" || sessionId === "") {
       this.onRejected("missing session_id", line);
-      if (kind === toolStart) void this.release(socket, payload, undefined);
+      if (kind === toolStart) this.release(socket);
       return;
     }
     this.bus.publish({ kind, sessionId, payload });
-    if (kind === toolStart) void this.release(socket, payload, sessionId);
+    if (kind === toolStart) this.release(socket);
   }
 
-  private async release(
-    socket: Socket,
-    payload: Record<string, unknown>,
-    sessionId: string | undefined,
-  ): Promise<void> {
-    const handler = sessionId === undefined ? undefined : this.toolStartHandlers.get(sessionId);
-    await Promise.resolve()
-      .then(() => handler?.(payload))
-      .catch(() => undefined);
+  private release(socket: Socket): void {
     if (socket.destroyed || socket.writableEnded) return;
     socket.end("\n");
-  }
-
-  private async answer(
-    socket: Socket,
-    payload: Record<string, unknown>,
-    sessionId: unknown,
-  ): Promise<void> {
-    const handler =
-      typeof sessionId === "string" ? this.permissionHandlers.get(sessionId) : undefined;
-    const closed = new AbortController();
-    socket.once("close", () => closed.abort());
-    let decision: PermissionDecision;
-    try {
-      decision =
-        handler === undefined
-          ? denied("No run is listening")
-          : await handler(payload, closed.signal);
-    } catch (error) {
-      decision = denied(error instanceof Error ? error.message : String(error));
-    }
-    if (socket.destroyed || socket.writableEnded) return;
-    socket.end(JSON.stringify(decision) + "\n");
   }
 }
