@@ -80,7 +80,6 @@ export class ClaudeBuildAgents implements BuildAgents {
     kitDir,
     settingsPath,
     model,
-    env,
     attach,
   }: BuildAgentsOpenSpec): Promise<void> {
     const socket = runSocketPath(this.deps.home, sessionName);
@@ -104,7 +103,6 @@ export class ClaudeBuildAgents implements BuildAgents {
           kitDir,
         ],
         env: {
-          ...env,
           FLOWDECK_SOCK: socket.path,
           CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
         },

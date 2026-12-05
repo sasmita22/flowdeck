@@ -456,7 +456,6 @@ describe.skipIf(process.env.FLOWDECK_LIVE !== "1" || draftsOnly)("AT-12 (live)",
         kitDir: kit.dir,
         settingsPath,
         model: "haiku",
-        env: {},
       }),
     );
   };

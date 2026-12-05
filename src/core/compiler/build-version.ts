@@ -107,7 +107,6 @@ export type BuildFlowDeps = Omit<BuildDeps, "workspace"> & {
       kitDir: string;
       settingsPath: string;
       model?: string;
-      env: Readonly<Record<string, string>>;
       attach?: true;
     }): Promise<void>;
     turn(
@@ -725,7 +724,6 @@ export async function runBuild(
       kitDir: deps.kit.dir,
       settingsPath: deps.settingsPath,
       model: flow.settings.buildModel,
-      env: {},
       ...(resume === undefined ? {} : { attach: true as const }),
     });
     await (resume === undefined ? opened : untilStopped(deps.signal, opened));

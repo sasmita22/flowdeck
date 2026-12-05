@@ -498,7 +498,6 @@ export async function blueprintResults(home: string): Promise<BlueprintResult[]>
 }
 
 export type FakeClaudeLaunchOptions = LaunchOptions & {
-  ownBin?: string;
   basePath?: string;
   pieceMs?: number;
   unfilledInRound1?: string;
@@ -509,7 +508,6 @@ export type FakeClaudeLaunchOptions = LaunchOptions & {
 
 export async function launchWithFakeClaude(options: FakeClaudeLaunchOptions): Promise<LaunchedApp> {
   const {
-    ownBin,
     basePath,
     pieceMs,
     unfilledInRound1,
@@ -530,19 +528,7 @@ export async function launchWithFakeClaude(options: FakeClaudeLaunchOptions): Pr
     const { model, inputTokens, outputTokens } = usage;
     await writeFile(join(bin, "usage"), JSON.stringify({ model, inputTokens, outputTokens }));
   }
-  if (ownBin !== undefined) {
-    await writeShim(
-      bin,
-      [
-        'pluginDirs=0; for arg in "$@"; do [ "$arg" = --plugin-dir ] && pluginDirs=$((pluginDirs + 1)); done',
-        `[ "$pluginDirs" -ge 2 ] && ${fakeShim(bin)}`,
-        `exec "${join(ownBin, "claude")}" "$@"`,
-      ].join("\n"),
-    );
-  }
-  const path = [bin, ownBin, basePath ?? process.env["PATH"] ?? ""]
-    .filter((dir) => dir !== undefined && dir !== "")
-    .join(":");
+  const path = [bin, basePath ?? process.env["PATH"] ?? ""].filter((dir) => dir !== "").join(":");
   const home = usage === undefined ? {} : { HOME: usage.userHome };
   const configDir = join(usage?.userHome ?? options.home, ".claude");
   return launchOnCanvas({

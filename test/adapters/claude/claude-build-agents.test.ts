@@ -23,7 +23,6 @@ const spec = {
   sessionSlugs: ["main"],
   kitDir: "/fd/kit/0123456789ab",
   settingsPath: "/fd/workspaces/alpha/build-settings.json",
-  env: { FLOWDECK_HOOK_NODE: "/opt/node", FLOWDECK_HOOK_SCRIPT: "/fd/hooks/flowdeck-hook.cjs" },
 };
 
 class ClaudeLikeHost extends FakeSessionHost {
@@ -201,13 +200,12 @@ describe("ClaudeBuildAgents", () => {
       expect(t.started().command).not.toContain("--model");
     });
 
-    it("gives Claude the hook socket, background tasks off, and the spec's env", async () => {
+    it("gives Claude only the hook socket and background tasks off", async () => {
       const t = harness();
 
       await t.agents.open(spec);
 
       expect(t.started().env).toEqual({
-        ...spec.env,
         FLOWDECK_SOCK: socketPath(),
         CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
       });
