@@ -4,7 +4,6 @@ import { connect, type Socket } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HookSocketServer } from "../../../src/adapters/hook-socket/hook-socket-server.js";
 import type { HookEvent, HookEventKind } from "../../../src/ports/event-source.js";
-import type { PermissionDecision } from "../../../src/ports/permission-source.js";
 import {
   hasCode,
   makeSocketPath,
@@ -38,6 +37,12 @@ function sendRaw(socketPath: string, data: string | Buffer, end = true): Promise
     if (end) client.end();
   });
 }
+
+const within = <T>(promise: Promise<T>, ms: number): Promise<T | "timeout"> =>
+  Promise.race([
+    promise,
+    new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), ms)),
+  ]);
 
 type Reply = { data: string; closed: Promise<void> };
 
@@ -180,101 +185,29 @@ describe("HookSocketServer", () => {
   }, 10_000);
 
   describe("permission requests", () => {
-    let request: Record<string, unknown> & { session_id: string };
-    let line: string;
-
-    beforeEach(async () => {
-      request = await parseFixture("permission-request");
-      line = JSON.stringify({ ...request, flowdeck_hook_at: 1 }) + "\n";
-    });
-
-    it("hands the request to its session's handler and replies with the decision line, then closes", async () => {
+    it("refuses a permission request, publishes nothing, writes nothing back and keeps answering tool starts", async () => {
       const server = await startServer();
-      const handled: Record<string, unknown>[] = [];
-      server.onRequest(request.session_id, async (payload) => {
-        handled.push(payload);
-        return { behavior: "allow" };
-      });
-
-      const reply = await ask(socketPath, line).done;
-
-      expect(reply).toBe('{"behavior":"allow"}\n');
-      expect(handled).toEqual([{ ...request, flowdeck_hook_at: 1 }]);
-      expect(rejected).not.toHaveBeenCalled();
-    });
-
-    it("replies deny when no run is listening for that session", async () => {
-      const server = await startServer();
-      const other = vi.fn(async (): Promise<PermissionDecision> => ({ behavior: "allow" }));
-      server.onRequest("another-session", other);
-
-      const reply = await ask(socketPath, line).done;
-
-      expect(reply.endsWith("\n")).toBe(true);
-      expect(JSON.parse(reply)).toEqual({ behavior: "deny", message: "No run is listening" });
-      expect(other).not.toHaveBeenCalled();
-    });
-
-    it("does not publish the request to event subscribers", async () => {
-      const server = await startServer();
+      const request = await parseFixture("permission-request");
+      const line = JSON.stringify({ ...request, flowdeck_hook_at: 1 });
+      const preToolUse = await parseFixture("pre-tool-use");
       const seen: HookEvent[] = [];
       for (const kind of kinds) server.subscribe(kind, request.session_id, (e) => seen.push(e));
-      server.onRequest(request.session_id, async () => ({ behavior: "allow" }));
-
-      await ask(socketPath, line).done;
-      await expectBarrier(server);
-
-      expect(seen).toEqual([]);
-      expect(rejected).not.toHaveBeenCalled();
-    });
-
-    it("aborts the handler's signal when the client closes before an answer", async () => {
-      const server = await startServer();
-      let signal: AbortSignal | undefined;
-      server.onRequest(request.session_id, (_payload, handed) => {
-        signal = handed;
-        return new Promise<PermissionDecision>(() => {});
-      });
       const client = connect(socketPath);
-      client.write(line);
-      await waitUntil(
-        () => signal !== undefined,
-        2000,
-        () => "expected the handler to be called",
-      );
-      expect(signal?.aborted).toBe(false);
+      let data = "";
+      client.setEncoding("utf8");
+      client.on("data", (chunk: string) => (data += chunk));
+      client.write(line + "\n");
 
+      await expectBarrier(server);
       client.destroy();
 
-      await waitUntil(
-        () => signal?.aborted === true,
-        2000,
-        () => "expected the signal to abort",
+      expect(data).toBe("");
+      expect(rejected).toHaveBeenCalledTimes(1);
+      expect(rejected.mock.calls[0]).toEqual(["unknown hook_event_name", line]);
+      expect(seen).toEqual([]);
+      expect(await within(ask(socketPath, JSON.stringify(preToolUse) + "\n").done, 1000)).toBe(
+        "\n",
       );
-    });
-
-    it("closes the waiting client when stopped with a handler still pending", async () => {
-      const server = await startServer();
-      let called = false;
-      server.onRequest(request.session_id, () => {
-        called = true;
-        return new Promise<PermissionDecision>(() => {});
-      });
-      const reply = ask(socketPath, line);
-      await waitUntil(
-        () => called,
-        2000,
-        () => "expected the handler to be called",
-      );
-
-      await server.stop();
-      const closed = await Promise.race([
-        reply.closed.then(() => true),
-        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 1000)),
-      ]);
-
-      expect(closed).toBe(true);
-      expect(reply.data).toBe("");
     });
   });
 
@@ -287,55 +220,8 @@ describe("HookSocketServer", () => {
       line = JSON.stringify({ ...preToolUse, flowdeck_hook_at: 1 }) + "\n";
     });
 
-    function hold(): { promise: Promise<void>; open: () => void; fail: (error: Error) => void } {
-      let open = () => {};
-      let fail: (error: Error) => void = () => {};
-      const promise = new Promise<void>((resolve, reject) => {
-        open = resolve;
-        fail = reject;
-      });
-      return { promise, open, fail };
-    }
-
-    const within = <T>(promise: Promise<T>, ms: number): Promise<T | "timeout"> =>
-      Promise.race([
-        promise,
-        new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), ms)),
-      ]);
-
-    it("answers an empty line at once when no run is listening", async () => {
+    it("answers a tool start with an empty line at once", async () => {
       await startServer();
-
-      expect(await within(ask(socketPath, line).done, 1000)).toBe("\n");
-    });
-
-    it("answers only once the session's handler settles", async () => {
-      const server = await startServer();
-      const held = hold();
-      const handled: Record<string, unknown>[] = [];
-      server.onToolStart(preToolUse.session_id, (payload) => {
-        handled.push(payload);
-        return held.promise;
-      });
-
-      const reply = ask(socketPath, line);
-      await waitUntil(
-        () => handled.length === 1,
-        2000,
-        () => "expected the handler to be called",
-      );
-      expect(await within(reply.done, 200)).toBe("timeout");
-      held.open();
-
-      expect(await within(reply.done, 1000)).toBe("\n");
-      expect(handled).toEqual([{ ...preToolUse, flowdeck_hook_at: 1 }]);
-    });
-
-    it("still answers an empty line when the handler fails", async () => {
-      const server = await startServer();
-      server.onToolStart(preToolUse.session_id, async () => {
-        throw new Error("git broke");
-      });
 
       expect(await within(ask(socketPath, line).done, 1000)).toBe("\n");
     });
@@ -343,7 +229,6 @@ describe("HookSocketServer", () => {
     it("publishes the tool start to its session's subscribers", async () => {
       const server = await startServer();
       const events = collect(server, "PreToolUse", preToolUse.session_id);
-      server.onToolStart(preToolUse.session_id, async () => {});
 
       await within(ask(socketPath, line).done, 1000);
 
@@ -377,32 +262,6 @@ describe("HookSocketServer", () => {
       client.destroy();
 
       expect(data).toBe("");
-    });
-
-    it("keeps running when the client leaves before the handler settles", async () => {
-      const server = await startServer();
-      const held = hold();
-      let called = false;
-      server.onToolStart(preToolUse.session_id, () => {
-        called = true;
-        return held.promise;
-      });
-      const client = connect(socketPath);
-      const closed = once(client, "close");
-      client.write(line);
-      await waitUntil(
-        () => called,
-        2000,
-        () => "expected the handler to be called",
-      );
-
-      client.destroy();
-      await closed;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      held.open();
-      await new Promise((resolve) => setTimeout(resolve, 20));
-
-      await expectBarrier(server);
     });
   });
 
@@ -562,5 +421,6 @@ describe("HookSocketServer", () => {
 
     expect(stopped).toBe(true);
     await expect(lstat(socketPath)).rejects.toThrow(expect.objectContaining({ code: "ENOENT" }));
+    await expect(server.stop()).resolves.toBeUndefined();
   });
 });

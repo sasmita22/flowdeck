@@ -458,7 +458,7 @@ Run \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/ski
     "sessions/main/plugin/agents/a.md": "566e48d39bd34b3b44a0fb4eb19fcc2d4c7f0f525c20561a22e0bfb8875e2efe",
     "sessions/main/plugin/agents/p.md": "7daf3fdfc83a7d650f00284eea8be2c983ecf013fe089c653a824ccf1e2e66af",
     "sessions/main/plugin/hooks/flowdeck-run-log.cjs": "050850cee278af199e84017c4a2e5f726be5aeb73a8a70d9c244dd0f2f1fa6d6",
-    "sessions/main/plugin/hooks/hooks.json": "67ef34295e470076fb5ed482d64e3f58791eefc827051f52fdcdcf08a6319f2d",
+    "sessions/main/plugin/hooks/hooks.json": "9104b1020ee9900f6cc310c1bb926b7f909746d95ab1e0ab8a8caf4306786e77",
     "sessions/main/plugin/hooks/no-force-push.sh": "eb7a0c70479abf06c8ff5ea6966ed3fb3e465a9799d4fcd6dc13b2a34ee44625",
     "sessions/main/plugin/hooks/rules-after-compact.sh": "be6ec85c23c48ecbc8219e52c0fc49b9fbece67d29767c92c2c961e80f6444e1",
     "sessions/main/plugin/skills/run/SKILL.md": "736f838577e394f6d1d020573173f472275e99f27009d857d27344ca243efe56",
@@ -466,13 +466,13 @@ Run \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/ski
     "workspace/CLAUDE.md": "9f61a0528575dd1a11fc5c8badc74b0edf22f9fd3c2f0bc6a32f6073f5d3f592",
     "workspace/plugin/.claude-plugin/plugin.json": "8e0ed1032a519a50555f09a3c50972864cfe372b93977cffffb9b142c2e5baa9",
     "workspace/plugin/hooks/flowdeck-run-log.cjs": "050850cee278af199e84017c4a2e5f726be5aeb73a8a70d9c244dd0f2f1fa6d6",
-    "workspace/plugin/hooks/hooks.json": "79dcb7714c3b4afe936d2dc5f67f81ef0f1795f4516c03b6937a667518b142c7",
+    "workspace/plugin/hooks/hooks.json": "3516d89189c8f876c4c7a7fb21fe687fba0b38350d927902c70991ab21bb0383",
     "workspace/plugin/hooks/no-force-push.sh": "eb7a0c70479abf06c8ff5ea6966ed3fb3e465a9799d4fcd6dc13b2a34ee44625",
     "workspace/plugin/hooks/rules-after-compact.sh": "be6ec85c23c48ecbc8219e52c0fc49b9fbece67d29767c92c2c961e80f6444e1",
     "workspace/plugin/skills/run/SKILL.md": "8071df22b68e2ee901a542058654904ea7bc217b1030c7efe033b4027beafe7b",
     "workspace/settings.json": "1ecefb7457ec56704f34c6e34f0bca16b14e7d2e94b4b47326595d50743d77fd"
   },
-  "hash": "961de94228cefae7d2a7d45a115ee30c0e519294b9cab7544e9c7e151d639d96",
+  "hash": "9cf330550a0a76b59888d1e956ce51186087394915f022596a435e3f4f73602b",
   "layout": "workspace",
   "outputs": [
     {
@@ -581,15 +581,6 @@ Stop once the output is written.
       {
         "hooks": [
           {
-            "command": "[ -z \\"$FLOWDECK_HOOK_NODE\\" ] || [ -z \\"$FLOWDECK_HOOK_SCRIPT\\" ] || \\"$FLOWDECK_HOOK_NODE\\" \\"$FLOWDECK_HOOK_SCRIPT\\" --permission-deadline-ms=86340000",
-            "timeout": 86400,
-            "type": "command"
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
             "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
             "type": "command"
           }
@@ -597,14 +588,6 @@ Stop once the output is written.
       }
     ],
     "PostToolUse": [
-      {
-        "hooks": [
-          {
-            "command": "[ -z \\"$FLOWDECK_HOOK_NODE\\" ] || [ -z \\"$FLOWDECK_HOOK_SCRIPT\\" ] || \\"$FLOWDECK_HOOK_NODE\\" \\"$FLOWDECK_HOOK_SCRIPT\\"",
-            "type": "command"
-          }
-        ]
-      },
       {
         "hooks": [
           {
@@ -626,14 +609,6 @@ Stop once the output is written.
       {
         "hooks": [
           {
-            "command": "[ -z \\"$FLOWDECK_HOOK_NODE\\" ] || [ -z \\"$FLOWDECK_HOOK_SCRIPT\\" ] || \\"$FLOWDECK_HOOK_NODE\\" \\"$FLOWDECK_HOOK_SCRIPT\\"",
-            "type": "command"
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
             "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
             "type": "command"
           }
@@ -649,14 +624,6 @@ Stop once the output is written.
       }
     ],
     "PreToolUse": [
-      {
-        "hooks": [
-          {
-            "command": "[ -z \\"$FLOWDECK_HOOK_NODE\\" ] || [ -z \\"$FLOWDECK_HOOK_SCRIPT\\" ] || \\"$FLOWDECK_HOOK_NODE\\" \\"$FLOWDECK_HOOK_SCRIPT\\"",
-            "type": "command"
-          }
-        ]
-      },
       {
         "hooks": [
           {
@@ -732,14 +699,6 @@ Stop once the output is written.
       {
         "hooks": [
           {
-            "command": "[ -z \\"$FLOWDECK_HOOK_NODE\\" ] || [ -z \\"$FLOWDECK_HOOK_SCRIPT\\" ] || \\"$FLOWDECK_HOOK_NODE\\" \\"$FLOWDECK_HOOK_SCRIPT\\"",
-            "type": "command"
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
             "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
             "type": "command"
           }
@@ -750,14 +709,6 @@ Stop once the output is written.
       {
         "hooks": [
           {
-            "command": "[ -z \\"$FLOWDECK_HOOK_NODE\\" ] || [ -z \\"$FLOWDECK_HOOK_SCRIPT\\" ] || \\"$FLOWDECK_HOOK_NODE\\" \\"$FLOWDECK_HOOK_SCRIPT\\"",
-            "type": "command"
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
             "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../../..\\"",
             "type": "command"
           }
@@ -765,14 +716,6 @@ Stop once the output is written.
       }
     ],
     "SubagentStop": [
-      {
-        "hooks": [
-          {
-            "command": "[ -z \\"$FLOWDECK_HOOK_NODE\\" ] || [ -z \\"$FLOWDECK_HOOK_SCRIPT\\" ] || \\"$FLOWDECK_HOOK_NODE\\" \\"$FLOWDECK_HOOK_SCRIPT\\"",
-            "type": "command"
-          }
-        ]
-      },
       {
         "hooks": [
           {
@@ -902,15 +845,6 @@ node '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/fl
       {
         "hooks": [
           {
-            "command": "[ -z \\"$FLOWDECK_HOOK_NODE\\" ] || [ -z \\"$FLOWDECK_HOOK_SCRIPT\\" ] || \\"$FLOWDECK_HOOK_NODE\\" \\"$FLOWDECK_HOOK_SCRIPT\\" --permission-deadline-ms=86340000",
-            "timeout": 86400,
-            "type": "command"
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
             "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../..\\"",
             "type": "command"
           }
@@ -918,14 +852,6 @@ node '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/fl
       }
     ],
     "PostToolUse": [
-      {
-        "hooks": [
-          {
-            "command": "[ -z \\"$FLOWDECK_HOOK_NODE\\" ] || [ -z \\"$FLOWDECK_HOOK_SCRIPT\\" ] || \\"$FLOWDECK_HOOK_NODE\\" \\"$FLOWDECK_HOOK_SCRIPT\\"",
-            "type": "command"
-          }
-        ]
-      },
       {
         "hooks": [
           {
@@ -939,14 +865,6 @@ node '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/fl
       {
         "hooks": [
           {
-            "command": "[ -z \\"$FLOWDECK_HOOK_NODE\\" ] || [ -z \\"$FLOWDECK_HOOK_SCRIPT\\" ] || \\"$FLOWDECK_HOOK_NODE\\" \\"$FLOWDECK_HOOK_SCRIPT\\"",
-            "type": "command"
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
             "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../..\\"",
             "type": "command"
           }
@@ -954,14 +872,6 @@ node '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/fl
       }
     ],
     "PreToolUse": [
-      {
-        "hooks": [
-          {
-            "command": "[ -z \\"$FLOWDECK_HOOK_NODE\\" ] || [ -z \\"$FLOWDECK_HOOK_SCRIPT\\" ] || \\"$FLOWDECK_HOOK_NODE\\" \\"$FLOWDECK_HOOK_SCRIPT\\"",
-            "type": "command"
-          }
-        ]
-      },
       {
         "hooks": [
           {
@@ -1013,14 +923,6 @@ node '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/fl
       {
         "hooks": [
           {
-            "command": "[ -z \\"$FLOWDECK_HOOK_NODE\\" ] || [ -z \\"$FLOWDECK_HOOK_SCRIPT\\" ] || \\"$FLOWDECK_HOOK_NODE\\" \\"$FLOWDECK_HOOK_SCRIPT\\"",
-            "type": "command"
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
             "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../..\\"",
             "type": "command"
           }
@@ -1031,14 +933,6 @@ node '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/fl
       {
         "hooks": [
           {
-            "command": "[ -z \\"$FLOWDECK_HOOK_NODE\\" ] || [ -z \\"$FLOWDECK_HOOK_SCRIPT\\" ] || \\"$FLOWDECK_HOOK_NODE\\" \\"$FLOWDECK_HOOK_SCRIPT\\"",
-            "type": "command"
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
             "command": "node \\"\${CLAUDE_PLUGIN_ROOT}/hooks/flowdeck-run-log.cjs\\" \\"\${CLAUDE_PLUGIN_ROOT}/../..\\"",
             "type": "command"
           }
@@ -1046,14 +940,6 @@ node '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/fl
       }
     ],
     "SubagentStop": [
-      {
-        "hooks": [
-          {
-            "command": "[ -z \\"$FLOWDECK_HOOK_NODE\\" ] || [ -z \\"$FLOWDECK_HOOK_SCRIPT\\" ] || \\"$FLOWDECK_HOOK_NODE\\" \\"$FLOWDECK_HOOK_SCRIPT\\"",
-            "type": "command"
-          }
-        ]
-      },
       {
         "hooks": [
           {

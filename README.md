@@ -41,8 +41,8 @@ npm run check
 src/
   core/       pure logic: flow schema, node registry, validator, compiler, workspace and run readers
   ports/      interfaces: BlueprintSessions, BuildAgents, BuildProgressStore, ConnectorSource,
-              EventSource, FileSystem, FlowStore, GitState, PermissionSource, RunFollower,
-              RunLock, SessionHost, ToolSocket, ToolStartSource, UsageSource, Worktree
+              EventSource, FileSystem, FlowStore, GitState, RunFollower, RunLock, SessionHost,
+              ToolSocket, UsageSource, Worktree
   adapters/   real implementations: tmux, Claude Code, hook socket, SQLite, git
   app/        the Electron app: main, engine, preload, renderer
 test/fakes/   a fake for every port

@@ -150,21 +150,6 @@ const recordingSocket = (events: HookEvent[]) =>
     });
   });
 
-const answeringSocket = (events: HookEvent[]) =>
-  createServer((socket) => {
-    let text = "";
-    socket.setEncoding("utf8");
-    socket.on("data", (chunk) => {
-      text += chunk;
-      const lines = text.split("\n");
-      text = lines.pop() ?? "";
-      for (const line of lines.filter((entry) => entry.trim() !== "")) {
-        events.push(JSON.parse(line) as HookEvent);
-        socket.write("{}\n");
-      }
-    });
-  });
-
 describe("the fake Claude session", () => {
   const name = `fd-test-fake-session-${process.pid}`;
   let dir: string | undefined;
@@ -428,66 +413,6 @@ describe("the fake Claude session", () => {
       expect(
         events.filter((event) => event.hook_event_name !== "UserPromptSubmit").map(labelOf),
       ).toEqual(["PreToolUse a", "PostToolUse a", "Stop"]);
-    });
-  });
-
-  describe("a workspace turn whose Agent sets variables", () => {
-    const replyTo = async (agentFile: string) => {
-      dir = await mkdtemp(join(tmpdir(), "fd-fake-session-"));
-      const bin = join(dir, "bin");
-      await writeFakeClaude(bin);
-      const agents = join(dir, "plugin", "agents");
-      await mkdir(agents, { recursive: true });
-      await writeFile(join(agents, "check.md"), agentFile);
-      const sessions = new TmuxSessionHost({ socketName: name });
-      const command = [
-        process.execPath,
-        join(bin, "fake-claude.cjs"),
-        "--session-id",
-        randomUUID(),
-        "--plugin-dir",
-        join(dir, "plugin"),
-      ]
-        .map(shellQuote)
-        .join(" ");
-      const sock = join(dir, "hooks.sock");
-      const events: HookEvent[] = [];
-      hooks = answeringSocket(events);
-      await new Promise<void>((listening) => hooks?.listen(sock, listening));
-      await sessions.start(name, dir, command, { FLOWDECK_SOCK: sock });
-      const cli = new ClaudeCli({ sessions, readyTimeoutMs: 5000 });
-      await cli.waitUntilReady(name);
-
-      await cli.sendPrompt(
-        name,
-        'Use the Agent tool with subagent_type "fork:check" and the prompt "NODE check\\nGo".',
-      );
-
-      await expect
-        .poll(() => events.some((event) => event.hook_event_name === "Stop"), { timeout: 10_000 })
-        .toBe(true);
-      return events.find((event) => event.hook_event_name === "Stop")?.last_assistant_message;
-    };
-
-    it.each([
-      ["yes", true],
-      ["no", false],
-    ])("ends the turn with a fenced json for set approved %s", async (word, value) => {
-      const reply = await replyTo(`Check it.\nfake: set approved ${word}\n`);
-
-      expect(reply).toBe(`Done.\n\`\`\`json\n{"approved": ${String(value)}}\n\`\`\``);
-    });
-
-    it("combines several set lines into one object", async () => {
-      const reply = await replyTo("Check it.\nfake: set approved yes\nfake: set docs no\n");
-
-      expect(reply).toBe('Done.\n```json\n{"approved": true, "docs": false}\n```');
-    });
-
-    it("sets nothing when the Agent holds no set line", async () => {
-      const reply = await replyTo("Check it.\n");
-
-      expect(reply).toBe("ok");
     });
   });
 });

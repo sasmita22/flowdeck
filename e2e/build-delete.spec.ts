@@ -10,7 +10,7 @@ import { agent, onWorkspaceMainFlow } from "../test/fixtures/flow-builders.js";
 import { seedBlueprint } from "../test/fixtures/seed-flow.js";
 import { createTmpRepo, type TmpRepo } from "../test/fixtures/tmp-repo.js";
 import { type LaunchedApp } from "../scripts/drive.js";
-import { launchWithFakeClaude, type FakeAgentTurn } from "./fake-claude.js";
+import { launchWithFakeClaude } from "./fake-claude.js";
 import { buildIdentityOf, buildOnCanvas, writeRunFolder } from "./build-run.js";
 import { endSessionsOfHome } from "./own-sessions.js";
 import { sessionWorktree } from "../src/core/run/workspace.js";
@@ -31,7 +31,7 @@ const oneAgent = () => {
   };
 };
 
-const launch = async (options: { turns?: Record<string, FakeAgentTurn>; pieceMs?: number }) => {
+const launch = async (options: { pieceMs?: number }) => {
   launched = await launchWithFakeClaude({
     home,
     logPath: test.info().outputPath(`app-${Date.now()}.log`),

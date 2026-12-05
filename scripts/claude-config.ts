@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -45,38 +45,4 @@ export async function makeTempClaudeConfig(options: {
   }
 
   return { configDir, env: { CLAUDE_CONFIG_DIR: configDir, CLAUDE_SECURESTORAGE_CONFIG_DIR: "" } };
-}
-
-const projectFolderOf = (path: string) => path.replace(/[^a-zA-Z0-9]/g, "-");
-
-function keysAtAnyDepth(value: unknown): string[] {
-  if (Array.isArray(value)) return value.flatMap(keysAtAnyDepth);
-  if (typeof value !== "object" || value === null) return [];
-  return Object.entries(value).flatMap(([key, inner]) => [key, ...keysAtAnyDepth(inner)]);
-}
-
-export async function claudeLeftovers(options: {
-  roots: readonly string[];
-  home?: string;
-}): Promise<string[]> {
-  const home = options.home ?? homedir();
-  const projectsDir = join(home, ".claude", "projects");
-  const claudeJson = join(home, ".claude.json");
-
-  const folders = await readdir(projectsDir).catch((error: unknown) => {
-    if (isMissing(error)) return [];
-    throw error;
-  });
-  const slugs = options.roots.map(projectFolderOf);
-  const projects = folders
-    .filter((name) => slugs.some((slug) => name === slug || name.startsWith(`${slug}-`)))
-    .map((name) => join(projectsDir, name));
-
-  const text = await readIfPresent(claudeJson);
-  const keys = text === undefined ? [] : keysAtAnyDepth(JSON.parse(text));
-  const named = keys
-    .filter((key) => options.roots.some((root) => key.includes(root)))
-    .map((key) => `${claudeJson}:${key}`);
-
-  return [...projects, ...named];
 }

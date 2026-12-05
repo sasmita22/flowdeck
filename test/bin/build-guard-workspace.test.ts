@@ -10,7 +10,7 @@ import { GitWorktree } from "../../src/adapters/git/worktree.js";
 import { NodeFileSystem } from "../../src/adapters/node-fs/node-file-system.js";
 import { layDown, workspaceDir } from "../../src/core/compiler/build.js";
 import { buildSessionSettings } from "../../src/core/compiler/build-session.js";
-import { buildHookCommand, shellQuote } from "../../src/core/compiler/hook-settings.js";
+import { shellQuote } from "../../src/core/compiler/hook-settings.js";
 import { legacyBranchName } from "../../src/core/run/branch-name.js";
 import { sessionFolder, sessionWorktree } from "../../src/core/run/workspace.js";
 import { agent, onMainFlow, thenWire } from "../fixtures/flow-builders.js";
@@ -130,7 +130,7 @@ beforeAll(async () => {
   worktreePath = worktree.path;
 
   const guardCommand = [process.execPath, guardPath, dir].map(shellQuote).join(" ");
-  const settings = buildSessionSettings({ guardCommand, hookCommand: buildHookCommand });
+  const settings = buildSessionSettings({ guardCommand, hookCommand: "true" });
   preToolUse = settings.hooks.PreToolUse.filter(
     (entry) => entry.matcher === undefined || entry.matcher === "" || entry.matcher === "*",
   ).flatMap((entry) => entry.hooks.map((hook) => hook.command));

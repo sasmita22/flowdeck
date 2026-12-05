@@ -94,8 +94,6 @@ export const toolCallSchema = z.object({
   input: z.unknown(),
 });
 
-export const toolAnswerSchema = z.object({ requestId: z.string(), result: z.unknown() });
-
 export type ToolCall = z.infer<typeof toolCallSchema>;
 
 export function searchBlueprints<T extends Pick<LoadedFlow, "name" | "flow">>(

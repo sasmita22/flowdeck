@@ -27,7 +27,7 @@ import {
 import { seedFlow } from "../test/fixtures/seed-flow.js";
 import { createTmpRepo, type TmpRepo } from "../test/fixtures/tmp-repo.js";
 import { type LaunchedApp } from "../scripts/drive.js";
-import { launchWithFakeClaude, type FakeAgentTurn } from "./fake-claude.js";
+import { launchWithFakeClaude } from "./fake-claude.js";
 import { endSessionsOfHome } from "./own-sessions.js";
 
 const git = (repo: string, ...args: string[]) => promisify(execFile)("git", ["-C", repo, ...args]);
@@ -53,11 +53,10 @@ const twoAgents = () =>
     readFileSync(new URL("../test/fixtures/app-run-two-agents.json", import.meta.url), "utf8"),
   ) as unknown;
 
-const launch = async (turns?: Record<string, FakeAgentTurn>) => {
+const launch = async () => {
   launched = await launchWithFakeClaude({
     home,
     logPath: test.info().outputPath("app.log"),
-    ...(turns === undefined ? {} : { turns }),
   });
   await expect(launched.window.getByTestId(controlTestIds.save)).toBeVisible();
   return launched;

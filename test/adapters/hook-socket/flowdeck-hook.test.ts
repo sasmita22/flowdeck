@@ -92,18 +92,6 @@ function respond(
   });
 }
 
-const replyWith = (line: string) => (socket: Socket) => socket.end(line);
-
-function decisionOf(run: HookRun): unknown {
-  expect(run.code).toBe(0);
-  expect(run.stdout, "the hook printed no decision").not.toBe("");
-  const output = JSON.parse(run.stdout) as {
-    hookSpecificOutput?: { hookEventName?: unknown; decision?: unknown };
-  };
-  expect(output.hookSpecificOutput?.hookEventName).toBe("PermissionRequest");
-  return output.hookSpecificOutput?.decision;
-}
-
 async function withinCeiling(running: RunningHook): Promise<HookRun | undefined> {
   const run = await Promise.race([
     running,
@@ -115,8 +103,6 @@ async function withinCeiling(running: RunningHook): Promise<HookRun | undefined>
   }
   return run;
 }
-
-const deniedWithReason = { behavior: "deny", message: expect.stringMatching(/\S/) };
 
 function expectQuiet(run: HookRun): void {
   expect(run.code).toBe(0);
@@ -152,102 +138,30 @@ describe("flowdeck-hook", () => {
 
   describe("permission requests", () => {
     let responder: Responder | undefined;
-    const deadline = (ms: number) => [`--permission-deadline-ms=${ms}`];
 
     afterEach(async () => {
       await responder?.close();
       responder = undefined;
     });
 
-    it("waits for the reply past the forced exit and prints the allow decision", async () => {
+    it("forwards the request and exits without waiting for a decision", async () => {
       const request = await readFixture("permission-request");
-      responder = await respond(socketPath, replyWith('{"behavior":"allow"}\n'), 1500);
+      const listening = await respond(socketPath, () => {});
+      responder = listening;
 
-      const run = await runHook({ socketPath, stdin: request, args: deadline(10_000) });
+      const run = await runHook({ socketPath, stdin: request });
 
-      expect(decisionOf(run)).toEqual({ behavior: "allow" });
-      expect(run.stdout.trim()).toBe(
-        '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}',
+      expectQuiet(run);
+      expect(run.ms).toBeLessThan(FORWARD_CAP_MS);
+      await waitUntil(
+        () => listening.lines.length >= 1,
+        2000,
+        () => `expected the forwarded request, got ${listening.lines.length}`,
       );
-      expect(run.ms).toBeGreaterThan(1500);
-      expect(responder.lines).toHaveLength(1);
-      expect(JSON.parse(responder.lines[0] ?? "")).toEqual({
+      expect(JSON.parse(listening.lines[0] ?? "")).toEqual({
         ...(JSON.parse(request) as object),
         flowdeck_hook_at: expect.any(Number),
       });
-    });
-
-    it("prints a deny decision with the reply's message", async () => {
-      responder = await respond(
-        socketPath,
-        replyWith('{"behavior":"deny","message":"not this one"}\n'),
-      );
-
-      const run = await runHook({
-        socketPath,
-        stdin: await readFixture("permission-request"),
-        args: deadline(10_000),
-      });
-
-      expect(decisionOf(run)).toEqual({ behavior: "deny", message: "not this one" });
-    });
-
-    it("denies when FLOWDECK_SOCK is unset", async () => {
-      const run = await runHook({
-        stdin: await readFixture("permission-request"),
-        args: deadline(10_000),
-      });
-
-      expect(decisionOf(run)).toEqual(deniedWithReason);
-    });
-
-    it("denies when the connection is refused", async () => {
-      await makeStaleSocket(socketPath);
-
-      const run = await runHook({
-        socketPath,
-        stdin: await readFixture("permission-request"),
-        args: deadline(10_000),
-      });
-
-      expect(decisionOf(run)).toEqual(deniedWithReason);
-    });
-
-    it.each([
-      ["the server closes without a reply", (socket: Socket) => socket.end()],
-      ["the reply is garbage", replyWith("not json {\n")],
-      ["the reply is an unknown behavior", replyWith('{"behavior":"maybe"}\n')],
-    ])("denies when %s", async (_name, reply) => {
-      responder = await respond(socketPath, reply);
-
-      const run = await runHook({
-        socketPath,
-        stdin: await readFixture("permission-request"),
-        args: deadline(10_000),
-      });
-
-      expect(decisionOf(run)).toEqual(deniedWithReason);
-    });
-
-    it("denies when no reply comes within the deadline", async () => {
-      responder = await respond(socketPath, () => {});
-
-      const run = await runHook({
-        socketPath,
-        stdin: await readFixture("permission-request"),
-        args: deadline(200),
-      });
-
-      expect(decisionOf(run)).toEqual(deniedWithReason);
-      expect(run.ms).toBeLessThan(1500);
-    });
-
-    it("denies without the deadline flag even when the server would allow", async () => {
-      responder = await respond(socketPath, replyWith('{"behavior":"allow"}\n'));
-
-      const run = await runHook({ socketPath, stdin: await readFixture("permission-request") });
-
-      expect(decisionOf(run)).toEqual(deniedWithReason);
     });
   });
 

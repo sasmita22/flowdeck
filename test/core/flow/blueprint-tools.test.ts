@@ -4,7 +4,6 @@ import {
   canvasToolNames,
   searchBlueprints,
   socketLineSchema,
-  toolAnswerSchema,
   toolCallSchema,
   toolInputs,
 } from "../../../src/core/flow/blueprint-tools.js";
@@ -310,18 +309,6 @@ describe("toolCallSchema", () => {
     const call = { session: "fd-bp-flow-1", name: "add_node", input: {} };
 
     expect(toolCallSchema.safeParse(call).success).toBe(false);
-  });
-});
-
-describe("toolAnswerSchema", () => {
-  it("parses an answer matched to its request id", () => {
-    const answer = { requestId: "r-1", result: { ok: true, nodeId: "n1", problems: [] } };
-
-    expect(toolAnswerSchema.safeParse(answer)).toEqual({ success: true, data: answer });
-  });
-
-  it("rejects an answer without a request id", () => {
-    expect(toolAnswerSchema.safeParse({ result: { ok: true } }).success).toBe(false);
   });
 });
 

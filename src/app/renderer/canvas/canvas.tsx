@@ -51,15 +51,6 @@ const edgeTypes = {
   routed: RoutedEdge,
 };
 
-const viewing = {
-  deleteKeyCode: null,
-  nodesDraggable: false,
-  nodesConnectable: false,
-  elementsSelectable: false,
-  fitView: true,
-  fitViewOptions: { maxZoom: 1 },
-} satisfies Partial<ReactFlowProps>;
-
 function Toolbar({ store }: { store: StoreApi<CanvasState> }) {
   const canUndo = useStore(store, (state) => state.undoStack.length > 0);
   const canRedo = useStore(store, (state) => state.redoStack.length > 0);
@@ -118,22 +109,14 @@ function ZoomControls() {
   );
 }
 
-function PanelShowButtons({
-  shell,
-  toolbar,
-  readOnly,
-}: {
-  shell: StoreApi<ShellState>;
-  toolbar: ReactNode;
-  readOnly: boolean;
-}) {
+function PanelShowButtons({ shell, toolbar }: { shell: StoreApi<ShellState>; toolbar: ReactNode }) {
   const sidebarOpen = useStore(shell, (state) => state.sidebarOpen);
   const inspectorShown = useStore(shell, (state) => state.inspectorShown);
   const inspectorOpen = selectInspectorOpen({ inspectorShown });
   return (
     <>
       <div className="fd-canvas-top fd-canvas-top-left">
-        {!sidebarOpen && !readOnly && (
+        {!sidebarOpen && (
           <PanelToggle
             side="left"
             label="Show node sidebar"
@@ -297,12 +280,10 @@ const renameOnDoubleClick = (store: StoreApi<CanvasState>) => (event: MouseEvent
 function Board({
   store,
   shell,
-  readOnly,
   onSave,
 }: {
   store: StoreApi<CanvasState>;
   shell: StoreApi<ShellState>;
-  readOnly: boolean;
   onSave: (() => void) | undefined;
 }) {
   const flow = useStore(store, (state) => state.flow);
@@ -325,11 +306,11 @@ function Board({
 
   useEffect(() => {
     const element = board.current;
-    if (readOnly || element === null) return;
+    if (element === null) return;
     const onDoubleClick = renameOnDoubleClick(store);
     element.addEventListener("dblclick", onDoubleClick, true);
     return () => element.removeEventListener("dblclick", onDoubleClick, true);
-  }, [store, readOnly]);
+  }, [store]);
 
   const onNodesChange = (changes: NodeChange[]) => {
     const { selection: current, select, dragTo } = store.getState();
@@ -415,7 +396,7 @@ function Board({
   return (
     <div className="fd-canvas" data-testid="canvas" ref={board}>
       <CanvasStoreContext.Provider value={store}>
-        <CanvasEditingContext.Provider value={!readOnly}>
+        <CanvasEditingContext.Provider value={true}>
           <ReactFlow
             nodes={nodes}
             edges={edges}
@@ -427,30 +408,23 @@ function Board({
             proOptions={proOptions}
             onNodeClick={(_, node) => {
               const container = frameOwnerId(node.id);
-              if (container !== undefined) {
-                if (readOnly) return;
-                store.getState().select([container]);
-              }
+              if (container !== undefined) store.getState().select([container]);
               if (node.type !== "note") shell.getState().showInspector();
             }}
-            {...(readOnly ? viewing : editing)}
+            {...editing}
           >
             <Background variant={BackgroundVariant.Dots} gap={18} size={2} color="var(--dot)" />
             <ZoomControls />
-            {!readOnly && <RenameField store={store} />}
-            {!readOnly && <EditorEffects store={store} onSave={onSave} />}
+            <RenameField store={store} />
+            <EditorEffects store={store} onSave={onSave} />
           </ReactFlow>
         </CanvasEditingContext.Provider>
       </CanvasStoreContext.Provider>
-      <PanelShowButtons
-        shell={shell}
-        toolbar={readOnly ? null : <Toolbar store={store} />}
-        readOnly={readOnly}
-      />
-      {!readOnly && <EmptyHint store={store} shell={shell} />}
-      {!readOnly && <TidyButton store={store} />}
-      {!readOnly && <NodeMenu store={store} />}
-      {!readOnly && <CanvasMessage store={store} />}
+      <PanelShowButtons shell={shell} toolbar={<Toolbar store={store} />} />
+      <EmptyHint store={store} shell={shell} />
+      <TidyButton store={store} />
+      <NodeMenu store={store} />
+      <CanvasMessage store={store} />
       <Readout store={store} />
     </div>
   );
@@ -494,19 +468,17 @@ export function Canvas({
   store,
   shell,
   onSave,
-  readOnly = false,
   below,
 }: {
   store: StoreApi<CanvasState>;
   shell: StoreApi<ShellState>;
   onSave?: () => void;
-  readOnly?: boolean;
   below?: ReactNode;
 }) {
-  const board = <Board store={store} shell={shell} readOnly={readOnly} onSave={onSave} />;
+  const board = <Board store={store} shell={shell} onSave={onSave} />;
   return (
     <ReactFlowProvider>
-      {!readOnly && <Palette canvas={store} shell={shell} />}
+      <Palette canvas={store} shell={shell} />
       {below === undefined ? (
         board
       ) : (

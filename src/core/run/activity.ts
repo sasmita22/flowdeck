@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { agentCallOf } from "./agent-calls.js";
-import { attribute, type NodeWindow } from "./attribution.js";
 import type { StepTextField } from "./build-progress.js";
 
 const base = { id: z.number().int(), nodeId: z.string(), at: z.number(), summary: z.string() };
@@ -87,8 +86,6 @@ const keeping = (result: FoldResult, cut: readonly CutText[]): FoldResult => ({
   cut: [...result.cut, ...cut],
 });
 const writeTools = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
-const pullRequestUrl = /https:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/pull\/\d+/;
-const defaultAgentType = "general-purpose";
 
 const recordOf = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
@@ -109,21 +106,6 @@ type ToolEntry = Extract<ActivityEntry, { kind: "tool" }>;
 
 const unchangedFeed = (feed: ActivityFeed): FoldResult => ({ feed, changed: [], cut: [] });
 
-export type WorkingPlace = { cwd: string; home?: string };
-
-const within = (path: string, folder: string) =>
-  path.startsWith(folder.endsWith("/") ? folder : `${folder}/`);
-
-function shownPath(path: string, { cwd, home }: WorkingPlace): string {
-  if (!path.startsWith("/")) return path;
-  if (within(path, cwd)) return path.slice(cwd.replace(/\/$/, "").length + 1);
-  const outside =
-    home !== undefined && within(path, home)
-      ? `~${path.slice(home.replace(/\/$/, "").length)}`
-      : path;
-  return `outside the working folder: ${outside}`;
-}
-
 const linkedNode = (feed: ActivityFeed, agentId: string): string | undefined =>
   feed.entries.find(
     (entry) =>
@@ -137,32 +119,15 @@ const runningUnlinked = (feed: ActivityFeed): SubagentEntry[] =>
       entry.kind === "subagent" && entry.state === "running" && entry.agentId === undefined,
   );
 
-const onlyOfType = (
-  feed: ActivityFeed,
-  calls: readonly SubagentEntry[],
-  agentType: unknown,
-): SubagentEntry | undefined => {
-  if (nestedAgentRunning(feed)) return undefined;
-  const [only, ...others] = calls.filter((entry) => entry.agentType === agentType);
-  return others.length === 0 ? only : undefined;
-};
-
 function subagentStepNode(
   feed: ActivityFeed,
-  windows: readonly NodeWindow[],
   agentId: string,
   agentType: unknown,
-  at: number,
 ): string | undefined {
   const linked = linkedNode(feed, agentId);
   if (linked !== undefined) return linked;
-  const calls = runningUnlinked(feed).filter(
-    (call) => attribute(windows, at, call.nodeId) === call.nodeId || call.agentType === agentType,
-  );
-  const [only, ...others] = calls;
-  if (only === undefined) return undefined;
-  if (others.length === 0) return only.nodeId;
-  return onlyOfType(feed, calls, agentType)?.nodeId ?? attribute(windows, at);
+  const [only, ...others] = runningUnlinked(feed).filter((call) => call.agentType === agentType);
+  return others.length === 0 ? only?.nodeId : undefined;
 }
 
 const agentsUnder = (feed: ActivityFeed, agentId: string): ReadonlySet<string> => {
@@ -203,39 +168,16 @@ const followedBy = (first: FoldResult, next: (feed: ActivityFeed) => FoldResult)
   };
 };
 
-const openWindowOf = (windows: readonly NodeWindow[], nodeId: string | undefined) =>
-  windows.find((window) => window.nodeId === nodeId && window.endedAt === undefined)?.nodeId;
-
-function addEntry(
-  feed: ActivityFeed,
-  windows: readonly NodeWindow[],
-  payload: Record<string, unknown>,
-  place: WorkingPlace | undefined,
-): FoldResult {
+function addEntry(feed: ActivityFeed, payload: Record<string, unknown>): FoldResult {
   const unchanged = unchangedFeed(feed);
   const at = payload["flowdeck_hook_at"];
-  if (typeof at !== "number") return unchanged;
   const agentId = payload["agent_id"];
-  const inSubagent = typeof agentId === "string";
+  if (typeof at !== "number" || typeof agentId !== "string") return unchanged;
   const tool = String(payload["tool_name"]);
   const input = recordOf(payload["tool_input"]);
-  const subagentType = input["subagent_type"];
-  const call = agentCallOf({ kind: "PreToolUse", payload });
-  const nodeId = inSubagent
-    ? subagentStepNode(feed, windows, agentId, payload["agent_type"], at)
-    : (openWindowOf(windows, call?.nodeId) ?? attribute(windows, at, call?.nodeId));
+  const nodeId = subagentStepNode(feed, agentId, payload["agent_type"]);
   if (nodeId === undefined) return unchanged;
   const common = { id: feed.nextId, nodeId, at };
-  if (tool === "Agent" && !inSubagent) {
-    return added(feed, {
-      ...common,
-      kind: "subagent",
-      agentType: typeof subagentType === "string" ? subagentType : defaultAgentType,
-      summary: cut(firstString(input, ["description"])),
-      state: "running",
-      ...(call?.toolUseId === undefined ? {} : { toolUseId: call.toolUseId }),
-    });
-  }
   const inputText = JSON.stringify(payload["tool_input"]) as string | undefined;
   const toolUseId = payload["tool_use_id"];
   const step = added(feed, {
@@ -244,12 +186,10 @@ function addEntry(
     tool,
     summary: cut(firstString(input, ["file_path", "command", "pattern"])),
     ...(writeTools.has(tool) && typeof input["file_path"] === "string"
-      ? {
-          path: place === undefined ? input["file_path"] : shownPath(input["file_path"], place),
-        }
+      ? { path: input["file_path"] }
       : {}),
     ...(inputText === undefined ? {} : { input: previewOf(inputText) }),
-    ...(inSubagent ? { agentId } : {}),
+    agentId,
     ...(typeof toolUseId === "string" ? { toolUseId } : {}),
   });
   return keeping(step, cutOf(common.id, "input", inputText));
@@ -260,25 +200,6 @@ const added = (feed: ActivityFeed, changed: ActivityEntry): FoldResult => ({
   changed: [changed],
   cut: [],
 });
-
-function addPullRequest(
-  feed: ActivityFeed,
-  windows: readonly NodeWindow[],
-  payload: Record<string, unknown>,
-): FoldResult {
-  const unchanged = unchangedFeed(feed);
-  const at = payload["flowdeck_hook_at"];
-  const command = recordOf(payload["tool_input"])["command"];
-  if (typeof at !== "number" || typeof command !== "string" || !command.includes("gh pr create")) {
-    return unchanged;
-  }
-  const stdout = recordOf(payload["tool_response"])["stdout"];
-  const url = typeof stdout === "string" ? pullRequestUrl.exec(stdout)?.[0] : undefined;
-  const nodeId = attribute(windows, at);
-  if (url === undefined || nodeId === undefined) return unchanged;
-  if (feed.entries.some((entry) => entry.kind === "pr" && entry.url === url)) return unchanged;
-  return added(feed, { id: feed.nextId, nodeId, at, kind: "pr", url, summary: url });
-}
 
 const replaced = (feed: ActivityFeed, old: ActivityEntry, changed: ActivityEntry): FoldResult => ({
   feed: { ...feed, entries: feed.entries.map((entry) => (entry === old ? changed : entry)) },
@@ -404,29 +325,14 @@ function endStep(
     : followedBy(ended, (next) => recredit(next, childAgentId, step.nodeId));
 }
 
-function endToolCall(
-  feed: ActivityFeed,
-  windows: readonly NodeWindow[],
-  payload: Record<string, unknown>,
-): FoldResult {
-  return followedBy(endStep(feed, payload, false), (next) =>
-    addPullRequest(next, windows, payload),
-  );
-}
-
-export function foldHookEvent(
-  feed: ActivityFeed,
-  windows: readonly NodeWindow[],
-  event: ActivityHookEvent,
-  place?: WorkingPlace,
-): FoldResult {
+export function foldHookEvent(feed: ActivityFeed, event: ActivityHookEvent): FoldResult {
   switch (event.kind) {
     case "PreToolUse":
-      return addEntry(feed, windows, event.payload, place);
+      return addEntry(feed, event.payload);
     case "PostToolUse":
       return event.payload["tool_name"] === "Agent" && event.payload["agent_id"] === undefined
         ? finishCall(feed, event.payload)
-        : endToolCall(feed, windows, event.payload);
+        : endStep(feed, event.payload, false);
     case "PostToolUseFailure":
       return endStep(feed, event.payload, true);
     case "SubagentStop":
