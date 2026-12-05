@@ -40,8 +40,10 @@ describe("twoTurnsSettings", () => {
     expect(Object.keys(settings().hooks).sort()).toEqual([
       "PermissionRequest",
       "PostToolUse",
+      "PostToolUseFailure",
       "PreToolUse",
       "Stop",
+      "StopFailure",
       "SubagentStop",
     ]);
   });

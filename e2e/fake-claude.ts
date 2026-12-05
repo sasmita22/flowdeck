@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { launchOnCanvas, type LaunchedApp, type LaunchOptions } from "../scripts/drive.js";
 
 const fakeClaude = `
+const { spawn } = require("node:child_process");
 const { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs");
 const { connect } = require("node:net");
 const { resolve } = require("node:path");
@@ -47,6 +48,16 @@ const send = (event) => {
   socket.on("error", () => undefined);
 };
 const stop = () => send({ hook_event_name: "Stop", last_assistant_message: "ok" });
+const throughSettings = (event) =>
+  new Promise((done) => {
+    const settings = JSON.parse(readFileSync(flag("--settings"), "utf8"));
+    const command = settings.hooks?.[event.hook_event_name]?.[0]?.hooks[0]?.command;
+    if (command === undefined) return done();
+    const hook = spawn("sh", ["-c", command], { stdio: ["pipe", "ignore", "ignore"] });
+    hook.on("exit", done);
+    hook.on("error", done);
+    hook.stdin.end(JSON.stringify({ session_id: sessionId, ...event }));
+  });
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 const stepFile = resolve(__dirname, "step.json");
 const plannedStep = existsSync(stepFile) ? JSON.parse(readFileSync(stepFile, "utf8")) : {};
@@ -142,38 +153,69 @@ const pieceSteps = (agentType, index, path) => {
     { hook_event_name: "PostToolUseFailure", ...check, error: "Fake check failed for " + path + "." },
   ];
 };
+const stopFailure = () =>
+  throughSettings({
+    transcript_path: resolve(configDir, "projects", "fd-fake", sessionId + ".jsonl"),
+    cwd: process.cwd(),
+    prompt_id: "fake-prompt-" + Date.now(),
+    hook_event_name: "StopFailure",
+    error: "server_error",
+    last_assistant_message: "API Error: 500 Internal server error. This is a server-side issue, usually temporary — try again in a moment.",
+  });
+const agentFailure = (call) => ({
+  hook_event_name: "PostToolUseFailure",
+  ...call,
+  error: "Agent type '" + call.tool_input.subagent_type + "' not found. Available agents: general-purpose",
+  is_interrupt: false,
+  duration_ms: 1,
+});
 const buildTurn = (text) => {
   writeUsage();
   const agentType = /flowdeck-build:[a-z-]+/.exec(text)?.[0] ?? "";
   const firstRound = /\\bRound 1\\./.test(text);
   const blocks = text.split(/\\n\\s*\\n/).map((block) => block.trim()).filter((block) => block.startsWith("PIECE "));
-  blocks.forEach((block, index) => {
-    setTimeout(() => {
-      const path = block.split("\\n", 1)[0].slice("PIECE ".length).trim();
-      const call = { tool_name: "Agent", tool_use_id: "fake-" + index, tool_input: { subagent_type: agentType, prompt: block } };
-      send({ hook_event_name: "PreToolUse", ...call });
-      const innerSteps = pieceSteps(agentType, index, path);
-      innerSteps.forEach((hook, at) => {
-        setTimeout(() => send({ ...hook, flowdeck_hook_at: Date.now() }), innerSpacing * (at + 1));
-      });
-      const finish = () => {
-        if (!(firstRound && path === unfilledOnce)) fill(path);
-        send({
-          hook_event_name: "PostToolUse",
-          ...call,
-          tool_response: {
-            agentType,
-            status: "completed",
-            content: [{ type: "text", text: "Fake build report from " + path + "." }],
-          },
-        });
-      };
-      setTimeout(finish, innerSpacing * (innerSteps.length + 1) + pieceMs);
-    }, spacing * (index + 1));
-  });
-  setTimeout(() => {
+  const pieces = blocks.map(
+    (block, index) =>
+      new Promise((pieceDone) =>
+        setTimeout(() => {
+          const path = block.split("\\n", 1)[0].slice("PIECE ".length).trim();
+          const call = { tool_name: "Agent", tool_use_id: "fake-" + index, tool_input: { subagent_type: agentType, prompt: block } };
+          send({ hook_event_name: "PreToolUse", ...call });
+          const agentFails = plannedStep.agentFailure === true && isFailingPiece(path);
+          const innerSteps = agentFails ? [] : pieceSteps(agentType, index, path);
+          let routed = Promise.resolve();
+          innerSteps.forEach((hook, at) => {
+            setTimeout(() => {
+              const event = { ...hook, flowdeck_hook_at: Date.now() };
+              if (hook.hook_event_name === "PostToolUseFailure") routed = throughSettings(event);
+              else send(event);
+            }, innerSpacing * (at + 1));
+          });
+          const finish = async () => {
+            await routed;
+            if (!(firstRound && path === unfilledOnce)) fill(path);
+            if (agentFails) await throughSettings(agentFailure(call));
+            else
+              send({
+                hook_event_name: "PostToolUse",
+                ...call,
+                tool_response: {
+                  agentType,
+                  status: "completed",
+                  content: [{ type: "text", text: "Fake build report from " + path + "." }],
+                },
+              });
+            pieceDone();
+          };
+          setTimeout(finish, innerSpacing * (innerSteps.length + 1) + pieceMs);
+        }, spacing * (index + 1)),
+      ),
+  );
+  setTimeout(async () => {
+    await Promise.all(pieces);
     askAfterAudit(agentType);
-    stop();
+    if (plannedStep.stopFailure === true) await stopFailure();
+    else stop();
   }, spacing * (blocks.length + 1));
 };
 const drawBuild = () =>

@@ -1,0 +1,18 @@
+{
+  "session_id": "8d11cb46-1e7e-4174-a663-434fbe1be533",
+  "transcript_path": "/tmp/fd-fixture/.claude/projects/-tmp-fd-fixture/8d11cb46-1e7e-4174-a663-434fbe1be533.jsonl",
+  "cwd": "/tmp/fd-fixture",
+  "prompt_id": "f4d05c59-aa92-48af-b260-38a28e38f4bd",
+  "permission_mode": "default",
+  "hook_event_name": "PostToolUseFailure",
+  "tool_name": "Agent",
+  "tool_input": {
+    "description": "probe",
+    "prompt": "PIECE sessions/s1/plugin/agents/s1.md\nSUBTASK read the file",
+    "subagent_type": "no-such-agent"
+  },
+  "tool_use_id": "toolu_probe_agent",
+  "error": "Agent type 'no-such-agent' not found. Available agents: claude, claude-code-guide, Explore, general-purpose, Plan, statusline-setup",
+  "is_interrupt": false,
+  "duration_ms": 1
+}

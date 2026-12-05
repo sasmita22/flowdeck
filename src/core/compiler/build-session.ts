@@ -9,8 +9,10 @@ type BuildSessionSettings = {
     PreToolUse: HookEntry;
     PermissionRequest: HookEntry;
     PostToolUse: HookEntry;
+    PostToolUseFailure: HookEntry;
     SubagentStop: HookEntry;
     Stop: HookEntry;
+    StopFailure: HookEntry;
   };
 };
 
@@ -45,8 +47,10 @@ export function buildSessionSettings(commands: {
         { matcher: "Edit", hooks: [{ type: "command", command: commands.guardCommand }] },
       ],
       PostToolUse: forward(),
+      PostToolUseFailure: forward(),
       SubagentStop: forward(),
       Stop: forward(),
+      StopFailure: forward(),
     },
   };
 }
