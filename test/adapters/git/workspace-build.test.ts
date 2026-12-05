@@ -1,5 +1,15 @@
 import { execFile, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -197,6 +207,7 @@ describe("the registered workspace-run hooks under a symlinked home", () => {
   const slug = "web";
   const step = "session-1-plan";
   const webSession = { name: "fd-mt-test-web", sessionId: "s-web" };
+  let realHome: string;
   let home: string;
   let repo: TmpRepo;
   let ws: string;
@@ -208,7 +219,9 @@ describe("the registered workspace-run hooks under a symlinked home", () => {
     (await run("git", ["-C", cwd, ...args])).stdout.trim();
 
   beforeEach(async () => {
-    home = await mkdtemp(join(tmpdir(), "fd-symlinked-home-"));
+    realHome = await mkdtemp(join(tmpdir(), "fd-symlinked-home-"));
+    home = `${realHome}-link`;
+    await symlink(realHome, home);
     repo = await createTmpRepo({ commit: true });
     const saved = sessionsWorkflow([{ name: slug, repo: repo.path, branch: "main" }]);
     const request: BuildRequest = {
@@ -258,7 +271,8 @@ describe("the registered workspace-run hooks under a symlinked home", () => {
 
   afterEach(async () => {
     await repo.cleanup();
-    await rm(home, { recursive: true, force: true });
+    await rm(home, { force: true });
+    await rm(realHome, { recursive: true, force: true });
   });
 
   const pluginRoot = () => `${ws}/${flowdeckPluginFolder}`;
