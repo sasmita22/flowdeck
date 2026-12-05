@@ -5,7 +5,7 @@ import { FrameRect, ignoredMarks } from "../nodes/shape.js";
 import { frameLook } from "../nodes/outlines.js";
 import { containerTestIds, type FrameGripSide } from "../test-ids.js";
 import { FRAME_TITLE_LINE_HEIGHT, FRAME_TITLE_TOP } from "./frames.js";
-import { CanvasEditingContext, CanvasStoreContext } from "./status.js";
+import { CanvasStoreContext } from "./status.js";
 import { connectionPorts } from "./view.js";
 
 type ContainerFrameNode = Node<{
@@ -92,7 +92,6 @@ export function ContainerFrame({
   positionAbsoluteY,
 }: NodeProps<ContainerFrameNode>) {
   const id = data.containerId ?? "";
-  const editing = useContext(CanvasEditingContext);
   return (
     <div
       data-testid={containerTestIds.frame(id)}
@@ -123,13 +122,11 @@ export function ContainerFrame({
       >
         {data.label}
       </span>
-      {editing && (
-        <FrameGrips
-          id={id}
-          frameId={frameId}
-          origin={{ x: positionAbsoluteX, y: positionAbsoluteY }}
-        />
-      )}
+      <FrameGrips
+        id={id}
+        frameId={frameId}
+        origin={{ x: positionAbsoluteX, y: positionAbsoluteY }}
+      />
       <Handle
         id={flowIn}
         type="target"

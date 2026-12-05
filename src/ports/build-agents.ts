@@ -9,7 +9,6 @@ export type BuildAgentsOpenSpec = {
   kitDir: string;
   settingsPath: string;
   model?: string;
-  env: Readonly<Record<string, string>>;
   attach?: true;
 };
 

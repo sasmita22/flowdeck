@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -30,65 +30,14 @@ import { endSessionsOfHome } from "./own-sessions.js";
 
 let home: string;
 let repo: TmpRepo;
-let bin: string;
 let launched: LaunchedApp | undefined;
 
 const at = <N extends object>(node: N, x: number, y: number) => ({ ...node, position: { x, y } });
-
-const verdictDone = ["```json", '{"done": true}', "```"].join("\n");
-
-const fakeClaude = `
-const { connect } = require("node:net");
-const argv = process.argv.slice(2);
-const flag = (name) => { const at = argv.indexOf(name); return at === -1 ? undefined : argv[at + 1]; };
-const sessionId = flag("--session-id") ?? flag("--resume") ?? "";
-const sock = process.env.FLOWDECK_SOCK ?? "";
-let typed = "";
-const draw = () =>
-  process.stdout.write("\\x1b[2J\\x1b[HFake Claude\\r\\n────────\\r\\n❯ " + typed + "\\r\\n────────\\r\\n");
-const send = (event) => {
-  const socket = connect(sock, () => {
-    socket.end(JSON.stringify({ session_id: sessionId, ...event }) + "\\n");
-  });
-  socket.on("error", () => undefined);
-};
-const stop = () => send({ hook_event_name: "Stop", last_assistant_message: ${JSON.stringify(verdictDone)} });
-const dispatched = /subagent_type "([^"]+)" and the prompt "NODE ([^\\\\"]+)/;
-const turn = (text) => {
-  const match = dispatched.exec(text);
-  if (match === null) return setTimeout(stop, 50);
-  const [, agentType, nodeId] = match;
-  setTimeout(() => {
-    send({
-      hook_event_name: "PostToolUse",
-      tool_name: "Agent",
-      tool_use_id: "fake-" + nodeId + "-" + Date.now(),
-      tool_input: { subagent_type: agentType, prompt: "NODE " + nodeId + "\\nGo" },
-      tool_response: { agentType, status: "completed" },
-    });
-    setTimeout(stop, 100);
-  }, 50);
-};
-process.stdin.setRawMode(true);
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  for (const key of chunk) {
-    if (key === "\\r" || key === "\\n") {
-      if (typed !== "") turn(typed);
-      typed = "";
-    } else if (key === "\\x7f") typed = typed.slice(0, -1);
-    else if (key !== "\\x1b") typed += key;
-  }
-  draw();
-});
-draw();
-`;
 
 const launch = async () => {
   launched = await launchWithFakeClaude({
     home,
     logPath: test.info().outputPath("app.log"),
-    ownBin: bin,
   });
   await expect(launched.window.getByTestId(controlTestIds.save)).toBeVisible();
   return launched.window;
@@ -173,14 +122,6 @@ test.beforeEach(async () => {
   launched = undefined;
   home = await mkdtemp(join(tmpdir(), "fd-fs-"));
   repo = await createTmpRepo({ commit: true });
-  bin = join(home, "bin");
-  await mkdir(bin, { recursive: true });
-  await writeFile(join(bin, "fake-claude.cjs"), fakeClaude);
-  await writeFile(
-    join(bin, "claude"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(bin, "fake-claude.cjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "claude"), 0o755);
 });
 
 test.afterEach(async () => {

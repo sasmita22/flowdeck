@@ -31,7 +31,7 @@ import { libraryMimeType, nodeMimeType, Palette } from "./palette.js";
 import { RenameField } from "./rename-field.js";
 import { RoutedEdge } from "./routed-edge.js";
 import { claimsShortcut, shortcutFor } from "./shortcuts.js";
-import { CanvasEditingContext, CanvasStoreContext } from "./status.js";
+import { CanvasStoreContext } from "./status.js";
 import { isCanvasItemType, selectCanDelete, selectCanvasEmpty, type CanvasState } from "./store.js";
 import {
   frameOwnerId,
@@ -396,29 +396,27 @@ function Board({
   return (
     <div className="fd-canvas" data-testid="canvas" ref={board}>
       <CanvasStoreContext.Provider value={store}>
-        <CanvasEditingContext.Provider value={true}>
-          <ReactFlow
-            nodes={nodes}
-            edges={edges}
-            nodeTypes={nodeTypes}
-            edgeTypes={edgeTypes}
-            colorMode="system"
-            defaultMarkerColor={null}
-            defaultViewport={startViewport}
-            proOptions={proOptions}
-            onNodeClick={(_, node) => {
-              const container = frameOwnerId(node.id);
-              if (container !== undefined) store.getState().select([container]);
-              if (node.type !== "note") shell.getState().showInspector();
-            }}
-            {...editing}
-          >
-            <Background variant={BackgroundVariant.Dots} gap={18} size={2} color="var(--dot)" />
-            <ZoomControls />
-            <RenameField store={store} />
-            <EditorEffects store={store} onSave={onSave} />
-          </ReactFlow>
-        </CanvasEditingContext.Provider>
+        <ReactFlow
+          nodes={nodes}
+          edges={edges}
+          nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
+          colorMode="system"
+          defaultMarkerColor={null}
+          defaultViewport={startViewport}
+          proOptions={proOptions}
+          onNodeClick={(_, node) => {
+            const container = frameOwnerId(node.id);
+            if (container !== undefined) store.getState().select([container]);
+            if (node.type !== "note") shell.getState().showInspector();
+          }}
+          {...editing}
+        >
+          <Background variant={BackgroundVariant.Dots} gap={18} size={2} color="var(--dot)" />
+          <ZoomControls />
+          <RenameField store={store} />
+          <EditorEffects store={store} onSave={onSave} />
+        </ReactFlow>
       </CanvasStoreContext.Provider>
       <PanelShowButtons shell={shell} toolbar={<Toolbar store={store} />} />
       <EmptyHint store={store} shell={shell} />

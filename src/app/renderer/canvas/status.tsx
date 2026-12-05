@@ -7,8 +7,6 @@ import { newCanvasFlow, selectNodeIssues, type CanvasState } from "./store.js";
 
 export const CanvasStoreContext = createContext<StoreApi<CanvasState> | null>(null);
 
-export const CanvasEditingContext = createContext(false);
-
 const emptyFlow = newCanvasFlow();
 
 const emptyState: Pick<CanvasState, "flow" | "libraries"> = {

@@ -52,7 +52,6 @@ const openSpec = {
   kitDir: `${home}/kit`,
   settingsPath: `${home}/build-sessions/b-alpha-0001/settings.json`,
   model: "haiku",
-  env: { FLOWDECK_SOCK: `${home}/sock/${sessionName}.sock` },
 };
 
 type Laid = {
