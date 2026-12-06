@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   FlowParseError,
+  FlowSettings,
   NodeType,
   parseFlow,
   Wire,
@@ -19,6 +20,11 @@ const sessionContainer = (overrides: Record<string, unknown> = {}) => ({
   model: "sonnet",
   nodes: ["p"],
   ...overrides,
+});
+
+const withInferred = (flow: ReturnType<typeof flowWith>, variables: unknown[] = []) => ({
+  ...flow,
+  settings: { ...(flow.settings as typeof settings), variables },
 });
 
 const settings = { buildModel: "opus", permissionMode: "acceptEdits" };
@@ -69,14 +75,36 @@ describe("parseFlow", () => {
   it("parses a minimal flow with a workspace and a session container", () => {
     const flow = flowWith({});
 
-    expect(parseFlow(flow)).toEqual(flow);
+    expect(parseFlow(flow)).toEqual(withInferred(flow));
   });
 
   it("keeps the blueprint's build model and permission mode", () => {
     expect(parseFlow(flowWith({})).settings).toEqual({
       buildModel: "opus",
       permissionMode: "acceptEdits",
+      variables: [],
     });
+  });
+
+  it("keeps the blueprint's declared variables", () => {
+    const variables = [
+      { name: "isSimple", type: "true/false", options: [], mode: "mandatory" },
+      {
+        name: "size",
+        type: "enum",
+        options: ["small", "large"],
+        mode: "optional",
+        default: "small",
+      },
+    ];
+
+    expect(
+      parseFlow(flowWith({ settings: { ...settings, variables } })).settings.variables,
+    ).toEqual(variables);
+  });
+
+  it("parses blueprint settings without variables", () => {
+    expect(FlowSettings.safeParse(settings).success).toBe(true);
   });
 
   it("refuses a flow with no settings at its path", () => {
@@ -128,7 +156,7 @@ describe("parseFlow", () => {
   it("parses a Trigger with no inputs or flags", () => {
     const flow = flowWith({ nodes: [triggerNode({}), agentNode] });
 
-    expect(parseFlow(flow)).toEqual(flow);
+    expect(parseFlow(flow)).toEqual(withInferred(flow));
   });
 
   it("caps a loop at 3 rounds when it names no cap", () => {
@@ -192,7 +220,7 @@ describe("parseFlow", () => {
     };
     const flow = flowWith({ nodes: [agentNode, fork, join] });
 
-    expect(parseFlow(flow)).toEqual(flow);
+    expect(parseFlow(flow)).toEqual(withInferred(flow));
   });
 
   it("rejects a foreach node with an error at its type that offers no foreach", () => {
@@ -207,7 +235,9 @@ describe("parseFlow", () => {
   it("parses a branch on a variable", () => {
     const flow = flowWith({ nodes: [agentNode, branchNode({ variable: "e2e" })] });
 
-    expect(parseFlow(flow)).toEqual(flow);
+    expect(parseFlow(flow)).toEqual(
+      withInferred(flow, [{ name: "e2e", type: "true/false", options: [], mode: "mandatory" }]),
+    );
   });
 
   it.each([
@@ -230,7 +260,7 @@ describe("parseFlow", () => {
       nodes: [agentNode, { ...agentNode, id: "g", type: "gate", settings: gateSettings }],
     });
 
-    expect(parseFlow(flow)).toEqual(flow);
+    expect(parseFlow(flow)).toEqual(withInferred(flow));
   });
 
   it("rejects a Gate with the old settings", () => {
@@ -276,17 +306,67 @@ describe("parseFlow on a blueprint in the current shape", () => {
         agent("plan", {
           settings: {
             instructions: "Fix {{ticket}}",
-            produces: [{ variable: "approved", yesIf: "it reads well", noIf: "it does not" }],
+            produces: [{ variable: "approved", trueIf: "it reads well", falseIf: "it does not" }],
           },
         }),
         agent("build"),
       ],
       wires: [thenWire("plan", "build")],
       containers: [workspace, sessionContainer({ nodes: ["start", "b", "plan", "build"] })],
-      settings,
+      settings: {
+        ...settings,
+        variables: [
+          { name: "e2e", type: "true/false", options: [], mode: "mandatory" },
+          { name: "ticket", type: "text", options: [], mode: "optional", default: "FD-1" },
+          { name: "approved", type: "true/false", options: [], mode: "mandatory" },
+        ],
+      },
     };
 
     expect(parseFlow(structuredClone(current))).toEqual(current);
+  });
+});
+
+describe("parseFlow on a blueprint saved before variables were declared", () => {
+  const mandatory = (name: string, type: string) => ({
+    name,
+    type,
+    options: [],
+    mode: "mandatory",
+  });
+  const usingVariables = (variables?: unknown[]) =>
+    flowWith({
+      nodes: [
+        branchNode({ variable: "e2e" }),
+        agent("plan", {
+          settings: {
+            instructions: "Fix {{ticket}}",
+            produces: [{ variable: "approved", trueIf: "it reads well", falseIf: "it does not" }],
+          },
+        }),
+      ],
+      containers: [workspace, sessionContainer({ nodes: ["b", "plan"] })],
+      settings: variables === undefined ? settings : { ...settings, variables },
+    });
+
+  it("infers the declarations when the variables key is absent", () => {
+    const variables = parseFlow(usingVariables()).settings.variables ?? [];
+
+    expect([...variables].sort((a, b) => a.name.localeCompare(b.name))).toEqual([
+      mandatory("approved", "true/false"),
+      mandatory("e2e", "true/false"),
+      mandatory("ticket", "text"),
+    ]);
+  });
+
+  it("infers nothing when the blueprint declares no variables", () => {
+    expect(parseFlow(usingVariables([])).settings.variables).toEqual([]);
+  });
+
+  it("keeps the declared variables as they are, adding none for undeclared uses", () => {
+    const declared = [{ name: "e2e", type: "enum", options: ["web", "app"], mode: "mandatory" }];
+
+    expect(parseFlow(usingVariables(declared)).settings.variables).toEqual(declared);
   });
 });
 
@@ -315,7 +395,7 @@ describe("notes", () => {
   it("keeps a flow's notes exactly", () => {
     const flow = flowWith({ notes: [note] });
 
-    expect(parseFlow(flow)).toEqual(flow);
+    expect(parseFlow(flow)).toEqual(withInferred(flow));
   });
 
   it("adds no notes key to a flow without notes", () => {
@@ -341,7 +421,7 @@ describe("connections", () => {
   it("keeps a flow's connections exactly", () => {
     const flow = flowWith({ connections: [connection] });
 
-    expect(parseFlow(flow)).toEqual(flow);
+    expect(parseFlow(flow)).toEqual(withInferred(flow));
   });
 
   it("adds no connections key to a flow without connections", () => {

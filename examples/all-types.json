@@ -343,7 +343,7 @@
       "kind": "then",
       "from": {
         "node": "ife2e",
-        "port": "yes"
+        "port": "true"
       },
       "to": {
         "node": "approve",
@@ -354,7 +354,7 @@
       "kind": "then",
       "from": {
         "node": "ife2e",
-        "port": "no"
+        "port": "false"
       },
       "to": {
         "node": "approve",

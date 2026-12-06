@@ -11,6 +11,7 @@ import {
   selectDirty,
   selectFieldIssues,
   selectFlowContainerIssues,
+  selectFlowSettingsIssues,
   selectNodeIssues,
   selectNodeWarnings,
   selectSelectedNode,
@@ -38,15 +39,15 @@ vi.mock("../../../../src/app/renderer/canvas/layout.js", async (importOriginal) 
 });
 import { defaultPermissionMode, modelChoices } from "../../../../src/core/flow/choices.js";
 import { NodeType, parseFlow, type Flow, type Node } from "../../../../src/core/flow/schema.js";
-import { rule as variableUnique } from "../../../../src/core/compiler/rules/variable-unique.js";
+import type { Variable } from "../../../../src/core/flow/variables.js";
 import {
   agent,
-  branch,
   canvasPath,
   flow,
   flowSettings,
   fork,
   gate,
+  inOneSession,
   join,
   loop,
   onMainFlow,
@@ -54,7 +55,6 @@ import {
   sessionContainer,
   thenWire,
   trigger,
-  wire,
   workspaceContainer,
 } from "../../../fixtures/flow-builders.js";
 
@@ -870,6 +870,28 @@ describe("updateSettings", () => {
     expect(store.getState().flow.settings).toEqual(start);
     expect(selectDirty(store.getState())).toBe(false);
   });
+
+  it("changes the variables as one undoable edit each", () => {
+    const store = emptyCanvas();
+    const start = store.getState().flow.settings;
+    const ticket: Variable = { name: "ticket", type: "text", options: [], mode: "mandatory" };
+    const added = { ...start, variables: [ticket] };
+    const named = { ...start, variables: [{ ...ticket, name: "issue" }] };
+
+    act(store, (s) => s.updateSettings(added));
+    act(store, (s) => s.updateSettings(named));
+
+    expect(store.getState().flow.settings).toEqual(named);
+
+    act(store, (s) => s.undo());
+
+    expect(store.getState().flow.settings).toEqual(added);
+
+    act(store, (s) => s.undo());
+
+    expect(store.getState().flow.settings).toEqual(start);
+    expect(selectDirty(store.getState())).toBe(false);
+  });
 });
 
 describe("newCanvasFlow", () => {
@@ -953,10 +975,11 @@ describe("newCanvasFlow", () => {
     expect(stop.position.x).toBeGreaterThan(frame.right);
   });
 
-  it("starts with default settings: a build model to pick from, and never asking for permission", () => {
+  it("starts with default settings: a build model to pick from, never asking for permission, and no variables", () => {
     const { settings } = newCanvasFlow();
 
-    expect(Object.keys(settings).sort()).toEqual(["buildModel", "permissionMode"]);
+    expect(Object.keys(settings).sort()).toEqual(["buildModel", "permissionMode", "variables"]);
+    expect(settings.variables).toEqual([]);
     expect(modelChoices.map(({ value }) => value)).toContain(settings.buildModel);
     expect(settings.permissionMode).toBe(defaultPermissionMode);
     expect(parseFlow(newCanvasFlow())).toEqual(newCanvasFlow());
@@ -969,7 +992,7 @@ describe("newCanvasFlow", () => {
 
     store.getState().load({ ...start, settings: saved });
 
-    expect(store.getState().flow.settings).toEqual(saved);
+    expect(store.getState().flow.settings).toEqual({ ...saved, variables: [] });
   });
 });
 
@@ -2046,6 +2069,67 @@ describe("selectFlowContainerIssues", () => {
   });
 });
 
+describe("selectFlowSettingsIssues", () => {
+  const withVariables = (current: Flow, variables: Flow["settings"]["variables"]): Flow => ({
+    ...current,
+    settings: { ...current.settings, variables },
+  });
+
+  const broken = withVariables(newCanvasFlow(), [
+    { name: "bad name", type: "text", options: [], mode: "mandatory" },
+    { name: "kind", type: "enum", options: [], mode: "mandatory" },
+    { name: "env", type: "true/false", options: [], mode: "optional", default: "maybe" },
+  ]);
+
+  const messageFor = (current: Flow, field: string) =>
+    flowProblems(current).find(
+      (problem) =>
+        problem.field === field && problem.node === undefined && problem.container === undefined,
+    )?.message;
+
+  it("gives each settings field its problem, keyed by the field's path", () => {
+    const issues = selectFlowSettingsIssues(broken);
+
+    expect(Object.keys(issues)).toEqual([
+      "variables.0.name",
+      "variables.1.options",
+      "variables.2.default",
+    ]);
+    for (const [field, text] of Object.entries(issues)) {
+      expect(text).toBe(messageFor(broken, field));
+    }
+  });
+
+  it("leaves out the problems of nodes and containers", () => {
+    const withNodeProblem = withVariables(
+      inOneSession([agent("A", { settings: { instructions: "Fix the bug in {{missing}}." } })], []),
+      broken.settings.variables,
+    );
+
+    expect(flowProblems(broken).some(({ container, field }) => container && field)).toBe(true);
+    expect(flowProblems(withNodeProblem)).toContainEqual(
+      expect.objectContaining({ node: "A", field: "instructions" }),
+    );
+    expect(Object.keys(selectFlowSettingsIssues(broken))).not.toContain("repo");
+    expect(Object.keys(selectFlowSettingsIssues(withNodeProblem))).toEqual([
+      "variables.0.name",
+      "variables.1.options",
+      "variables.2.default",
+    ]);
+  });
+
+  it("gives nothing for good declarations", () => {
+    expect(
+      selectFlowSettingsIssues(
+        withVariables(newCanvasFlow(), [
+          { name: "ticket", type: "text", options: [], mode: "mandatory" },
+          { name: "kind", type: "enum", options: ["bug"], mode: "optional", default: "bug" },
+        ]),
+      ),
+    ).toEqual({});
+  });
+});
+
 describe("deleting with a container selected", () => {
   it("deletes the container with every member and their wires, and one undo brings all back", () => {
     const store = loadedCanvas(twoSessionsOnCanvas());
@@ -2693,6 +2777,7 @@ describe("libraries", () => {
       sessions: [androidSession],
       uses: [],
       sends: [],
+      sentVariables: [],
     });
     expect(store.getState().libraries("f-gone")).toBeUndefined();
     expect(store.getState().librarySummaries).toEqual(summaries);
@@ -2961,45 +3046,4 @@ describe("libraries", () => {
       expect.stringMatching(/no longer exists/),
     );
   });
-});
-
-describe("copying a Branch that shares its variable", () => {
-  const sharing = () =>
-    onMainFlow(
-      [
-        branch("first", "approved"),
-        { ...branch("second", "approved"), settings: { variable: "approved", shared: true } },
-      ],
-      [wire("first", "yes", "second", "in"), wire("first", "no", "second", "in")],
-    );
-  const copyBy: Record<string, (store: Store) => void> = {
-    duplicate: (store) => store.getState().duplicate(),
-    paste: (store) => {
-      store.getState().copy();
-      store.getState().paste();
-    },
-  };
-
-  it.each(Object.keys(copyBy))(
-    "gives a Branch copied by %s no shared mark, last in the blueprint, so the copy is the later claim",
-    (how) => {
-      const store = loadedCanvas(sharing());
-      store.getState().select(["second"]);
-
-      copyBy[how]?.(store);
-
-      const { nodes } = store.getState().flow;
-      const copy = nodes.at(-1);
-      expect(copy?.type).toBe("branch");
-      expect(["first", "second"]).not.toContain(copy?.id);
-      expect(copy?.settings).toEqual({ variable: "approved" });
-      expect(nodes.find(({ id }) => id === "second")?.settings).toEqual({
-        variable: "approved",
-        shared: true,
-      });
-      expect(variableUnique.check(store.getState().flow).map(({ node }) => node)).toEqual([
-        copy?.id,
-      ]);
-    },
-  );
 });

@@ -1101,7 +1101,7 @@ describe("createEngineHandler", async () => {
       const response = await handler.handle({
         id: 1,
         type: "build-version",
-        payload: { flowId, version, name: "fix-login", values: {} },
+        payload: { flowId, version, name: "fix-login" },
       });
 
       expect(JSON.stringify(response)).toContain("A build named fix-login already exists.");
@@ -2186,7 +2186,7 @@ describe("createEngineHandler", async () => {
       const answered = await handler.handle({
         id: nextId++,
         type: "build-version",
-        payload: { flowId, version, name: `build-${++names}`, values: {}, ...request },
+        payload: { flowId, version, name: `build-${++names}`, ...request },
       });
       return builtFrom((answered as { value: BuildAnswer }).value);
     };
@@ -2373,7 +2373,7 @@ describe("createEngineHandler", async () => {
         const answered = await handler.handle({
           id: 1,
           type: "build-version",
-          payload: { flowId: "flow-1", version: 1, name: "fix-login", base: "main", values: {} },
+          payload: { flowId: "flow-1", version: 1, name: "fix-login", base: "main" },
         });
         expect(answered).toMatchObject({ id: 1, ok: true, value: { kind: "started" } });
         const built = await builtFrom((answered as { value: BuildAnswer }).value);
@@ -2438,7 +2438,7 @@ describe("createEngineHandler", async () => {
         const answered = await handler.handle({
           id: 1,
           type: "build-version",
-          payload: { flowId: "flow-1", version: 1, name: "fix-login", values: {}, branch },
+          payload: { flowId: "flow-1", version: 1, name: "fix-login", branch },
         });
 
         const built = await builtFrom((answered as { value: BuildAnswer }).value);
@@ -2458,7 +2458,7 @@ describe("createEngineHandler", async () => {
         const answered = await handler.handle({
           id: 1,
           type: "build-version",
-          payload: { flowId: "flow-1", version: 1, name: "fix-login", base: "main", values: {} },
+          payload: { flowId: "flow-1", version: 1, name: "fix-login", base: "main" },
         });
 
         const built = await builtFrom((answered as { value: BuildAnswer }).value);
@@ -2522,7 +2522,7 @@ describe("createEngineHandler", async () => {
           await handler.handle({
             id: 1,
             type: "build-version",
-            payload: { flowId: "flow-1", version: 5, name: "fix-login", values: {} },
+            payload: { flowId: "flow-1", version: 5, name: "fix-login" },
           }),
         ).toEqual({
           id: 1,
@@ -2586,7 +2586,7 @@ describe("createEngineHandler", async () => {
           handler.handle({
             id: nextId++,
             type: "build-version",
-            payload: { flowId, version: 1, name, values: {} },
+            payload: { flowId, version: 1, name },
           }),
         );
 
@@ -2825,7 +2825,7 @@ describe("createEngineHandler", async () => {
         const answered = await handler.handle({
           id: nextId++,
           type: "build-version",
-          payload: { flowId: "flow-1", version: 1, name, values: {}, ...extra },
+          payload: { flowId: "flow-1", version: 1, name, ...extra },
         });
         expect(answered).toMatchObject({ ok: true, value: { kind: "started" } });
         return (answered as { value: { pendingId: string } }).value.pendingId;
@@ -3210,7 +3210,7 @@ describe("createEngineHandler", async () => {
         const answered = await handler.handle({
           id: nextId++,
           type: "build-version",
-          payload: { ...saved, name: "cut-then-stop", values: {} },
+          payload: { ...saved, name: "cut-then-stop" },
         });
         expect(answered).toMatchObject({ ok: true, value: { kind: "started" } });
         const { pendingId } = (answered as { value: { pendingId: string } }).value;
@@ -3274,7 +3274,7 @@ describe("createEngineHandler", async () => {
         const answered = await handler.handle({
           id: nextId++,
           type: "build-version",
-          payload: { ...saved, name: "stop-then-cut", values: {} },
+          payload: { ...saved, name: "stop-then-cut" },
         });
         expect(answered).toMatchObject({ ok: true, value: { kind: "started" } });
         const { pendingId } = (answered as { value: { pendingId: string } }).value;
@@ -3345,7 +3345,7 @@ describe("createEngineHandler", async () => {
         const answered = await handler.handle({
           id: nextId++,
           type: "build-version",
-          payload: { ...saved, name: "cut-while-stopping", values: {} },
+          payload: { ...saved, name: "cut-while-stopping" },
         });
         expect(answered).toMatchObject({ ok: true, value: { kind: "started" } });
         const { pendingId } = (answered as { value: { pendingId: string } }).value;
@@ -3741,7 +3741,6 @@ describe("createEngineHandler", async () => {
                 buildId: `b-${name}`,
                 repo: "/repos/app",
                 base: "main",
-                values: {},
                 branch: `flowdeck/${name}`,
                 branchCreated: true,
               });
@@ -3874,7 +3873,6 @@ describe("createEngineHandler", async () => {
               flowId: "flow-1",
               version: 1,
               name: "fix-login",
-              values: {},
               ...firstRequest(),
             },
           });
@@ -3910,7 +3908,7 @@ describe("createEngineHandler", async () => {
             version: 1,
             name: "fix-login",
             outcome: "needs-you",
-            origin: { request: { values: {}, ...firstRequest(), answers: [firstAnswer] } },
+            origin: { request: { ...firstRequest(), answers: [firstAnswer] } },
           });
           expect(agents.fake.opened.map((spec) => spec.model)).toEqual(["haiku", "haiku"]);
           expect(stepThreeTurnOf(0)).not.toContain(firstAnswer.answer);
@@ -3923,7 +3921,7 @@ describe("createEngineHandler", async () => {
           expect(progress.pendingBuild(second)).toMatchObject({
             name: "fix-login",
             origin: {
-              request: { values: {}, ...firstRequest(), answers: [firstAnswer, secondAnswer] },
+              request: { ...firstRequest(), answers: [firstAnswer, secondAnswer] },
             },
           });
           expect(stepThreeTurnOf(2)).toContain(firstAnswer.answer);
@@ -3963,7 +3961,7 @@ describe("createEngineHandler", async () => {
                 name: askedSnapshot?.blueprintName,
                 version: askedSnapshot?.version,
               },
-              request: { values: {}, ...firstRequest(), answers: [firstAnswer] },
+              request: { ...firstRequest(), answers: [firstAnswer] },
             },
           });
           expect(stepThreeTurnOf(1)).toContain(firstAnswer.answer);
@@ -3986,7 +3984,6 @@ describe("createEngineHandler", async () => {
               flowId: "flow-1",
               version,
               name: "fix-login",
-              values: {},
               ...firstRequest(),
             },
           });
@@ -4061,7 +4058,7 @@ describe("createEngineHandler", async () => {
             origin: {
               source: { flowId: "flow-1", version: 1 },
               blueprint: { name: "Untitled", version: 1 },
-              request: { values: {}, ...firstRequest() },
+              request: { ...firstRequest() },
             },
             startedAt: 1_000,
           });
@@ -4083,6 +4080,52 @@ describe("createEngineHandler", async () => {
             start.pendingId,
           ]);
           expect(agents.fake.opened).toEqual([]);
+        });
+
+        it("refuses a needs-you build whose snapshot predates declared variables, naming it, and starts nothing", async () => {
+          asking();
+          const asked = await askedBuild();
+          const current = progress.buildSnapshot({ pendingId: asked })?.flow;
+          if (current === undefined) throw new Error("the asked build kept no snapshot flow");
+          const oldSettings = { ...current.settings };
+          delete oldSettings.variables;
+          const start = progress.startPendingBuild({
+            flowId: "flow-1",
+            version: 1,
+            name: "old-snapshot",
+            origin: {
+              source: { flowId: "flow-1", version: 1 },
+              blueprint: { name: "Untitled", version: 1 },
+              request: { ...firstRequest() },
+            },
+            startedAt: 3_000,
+            snapshot: {
+              blueprintName: "Untitled",
+              version: 1,
+              svg: "<svg/>",
+              flow: { ...current, settings: oldSettings },
+            },
+          });
+          if (start.kind !== "started") throw new Error("the old build did not start");
+          progress.endPendingBuild(start.pendingId, {
+            outcome: "needs-you",
+            endedAt: 4_000,
+            report: { version: 1, questions },
+          });
+          const opened = agents.fake.opened.length;
+
+          const refused = await rebuild({ pendingId: start.pendingId, answers: [firstAnswer] });
+
+          expect(refused).toMatchObject({
+            ok: false,
+            error: expect.stringContaining(
+              "Build old-snapshot was started before this version; build the blueprint again",
+            ),
+          });
+          await settle();
+
+          expect(progress.listPendingBuilds()).toEqual([]);
+          expect(agents.fake.opened).toHaveLength(opened);
         });
 
         it("refuses an unknown build, an empty answer, and no answers, starting nothing", async () => {
@@ -4182,7 +4225,7 @@ describe("createEngineHandler", async () => {
               origin: {
                 source: { flowId: "flow-1", version: 1 },
                 blueprint: { name: "Untitled", version: 1 },
-                request: { values: {}, ...firstRequest() },
+                request: { ...firstRequest() },
               },
               startedAt: 1_000,
             });
@@ -4228,7 +4271,6 @@ describe("createEngineHandler", async () => {
               flowId: "flow-1",
               version: 1,
               name: "fix-login",
-              values: {},
               ...firstRequest(),
               branch,
             },
@@ -4243,7 +4285,7 @@ describe("createEngineHandler", async () => {
           await endPush(rebuilt);
 
           expect(progress.pendingBuild(rebuilt)?.origin).toMatchObject({
-            request: { values: {}, ...firstRequest(), branch, answers: [firstAnswer] },
+            request: { ...firstRequest(), branch, answers: [firstAnswer] },
           });
           expect(
             progress.buildEvents(rebuilt).find((event) => event.type === "session"),
@@ -4258,7 +4300,6 @@ describe("createEngineHandler", async () => {
               flowId: "flow-1",
               version: 1,
               name: "no-answers",
-              values: {},
               ...firstRequest(),
               answers: [firstAnswer],
             },
@@ -4269,7 +4310,7 @@ describe("createEngineHandler", async () => {
 
           const ended = progress.pendingBuild(pendingId);
           const request = (ended?.origin as { request?: unknown } | undefined)?.request;
-          expect(request).toEqual({ values: {}, ...firstRequest() });
+          expect(request).toEqual({ ...firstRequest() });
           expect(stepThreeTurnOf(0)).not.toContain(firstAnswer.answer);
         });
       });
@@ -4506,7 +4547,6 @@ describe("createEngineHandler", async () => {
             buildId: "b-two",
             repo: "",
             base: "",
-            values: {},
           });
           progress.endPendingBuild(start.pendingId, { outcome: "failed", endedAt: 2_000 });
           return start.pendingId;

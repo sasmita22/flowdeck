@@ -28,7 +28,6 @@ const sessionEventSchema = z.object({
   buildId: z.string(),
   repo: z.string(),
   base: z.string(),
-  values: z.record(z.string(), z.union([z.string(), z.boolean()])).readonly(),
   model: z.string().optional(),
   branch: z.string().optional(),
   branchCreated: z.boolean().optional(),

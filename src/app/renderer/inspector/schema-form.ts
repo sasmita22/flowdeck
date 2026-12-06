@@ -9,8 +9,7 @@ import {
 
 type Path = readonly string[];
 
-export type FieldValue =
-  string | boolean | { readonly pick: string } | { readonly row: "add" | "remove" };
+export type FieldValue = string | boolean | { readonly row: "add" | "remove" };
 
 export type FieldRow = { removeTestId: string; fields: FieldDescription[] };
 
@@ -21,14 +20,6 @@ export type FieldDescription =
       testId: string;
       label: string;
       placeholder?: string;
-    }
-  | {
-      control: "combo";
-      path: Path;
-      testId: string;
-      existingTestId: string;
-      label: string;
-      options: string[];
     }
   | {
       control: "rows";
@@ -61,7 +52,6 @@ export type Form = {
   choices?: Readonly<Record<string, readonly Choice[]>>;
   placeholders?: Readonly<Record<string, string>>;
   fallbacks?: Readonly<Record<string, string>>;
-  combos?: Readonly<Record<string, string>>;
   addLabels?: Readonly<Record<string, string>>;
 };
 
@@ -86,6 +76,7 @@ const settingsForm: Form = {
   prefix: "settings",
   labels: { buildModel: "Build model", permissionMode: "Permission mode" },
   optionLabels: {},
+  hidden: new Set(["variables"]),
   choices: { buildModel: modelChoices, permissionMode: permissionModes },
 };
 
@@ -231,18 +222,6 @@ const fieldsOf = (
   }
   if (inner instanceof z.ZodString) {
     const key = keyOf(path);
-    if (form.combos?.[key] !== undefined) {
-      return [
-        {
-          control: "combo",
-          path,
-          testId,
-          existingTestId: `${testId}-existing`,
-          label: label(),
-          options: [],
-        },
-      ];
-    }
     const choices = form.choices?.[key];
     if (choices !== undefined)
       return [picked({ control: "text", path, testId, label: label() }, choices)];
@@ -307,17 +286,6 @@ export const withChoices = (
 
 export const asChoices = (values: readonly string[]): Choice[] =>
   values.map((value) => ({ value, label: value }));
-
-export const withComboOptions = (
-  fields: readonly FieldDescription[],
-  path: string,
-  options: readonly string[],
-): FieldDescription[] =>
-  fields.map((field) =>
-    field.control === "combo" && keyOf(field.path) === path
-      ? { ...field, options: [...options] }
-      : field,
-  );
 
 export const containerFields = (container: FlowContainer): FieldDescription[] =>
   describeFields(containerSettings[container.kind], containerForm(container));
@@ -387,6 +355,12 @@ export const assignField = (
     );
   }
   const record = current as Record<string, unknown>;
+  if (inner instanceof z.ZodRecord) {
+    return {
+      ...record,
+      [key]: assignField(inner.valueType as z.ZodType, record?.[key], rest, value),
+    };
+  }
   if (inner instanceof z.ZodDiscriminatedUnion) {
     const discriminator = inner.def.discriminator;
     if (key === discriminator && typeof value === "string") {

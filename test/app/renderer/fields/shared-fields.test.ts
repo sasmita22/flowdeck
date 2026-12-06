@@ -81,15 +81,6 @@ describe("same setting, same field", () => {
     },
   );
 
-  it.each(["build-dialog.tsx"])(
-    "%s draws its variables with the shared VariableField and defines none of its own",
-    (file) => {
-      expect(fieldsImportedFromSharedModule(file)).toContain("VariableField");
-      expect(sourceOf(file)).toMatch(/<VariableField\b/);
-      expect(sourceOf(file)).not.toMatch(/function VariableField\b/);
-    },
-  );
-
   it("Blueprint settings draws the build model with the same model field as the Build dialog, under its own test id", () => {
     const files = blueprintSettingsFiles();
     expect(files).toHaveLength(1);

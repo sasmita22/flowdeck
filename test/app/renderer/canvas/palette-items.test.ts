@@ -180,10 +180,11 @@ describe("groupPalette", () => {
 });
 
 describe("the Branch entry", () => {
-  it("says it follows a yes/no variable, and promises no verdict", () => {
+  it("says it follows a true/false or enum variable, and promises no verdict", () => {
     const { description } = itemOf("branch");
 
-    expect(description).toMatch(/yes\/no variable/);
+    expect(description).toContain("set by a true/false or enum variable");
+    expect(description).not.toMatch(/\byes\b|\bno\b/i);
     expect(description).not.toMatch(/Trigger|flag/);
     expect(description).not.toMatch(/verdict/i);
   });

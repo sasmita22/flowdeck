@@ -96,7 +96,6 @@ describe("a build with three session containers", () => {
     );
     const request: BuildRequest = {
       name: "three-repos",
-      values: {},
       branch: { mode: "new", name: "flowdeck/three-repos", base: "main" },
     };
     const flows = new FakeFlowStore();
@@ -226,7 +225,6 @@ describe("the registered workspace-run hooks under a symlinked home", () => {
     const saved = sessionsWorkflow([{ name: slug, repo: repo.path, branch: "main" }]);
     const request: BuildRequest = {
       name: "symlinked",
-      values: {},
       branch: { mode: "new", name: "flowdeck/symlinked", base: "main" },
     };
     const flows = new FakeFlowStore();

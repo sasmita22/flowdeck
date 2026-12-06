@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { launchOnCanvas, type LaunchedApp, type LaunchOptions } from "../scripts/drive.js";
 
 const fakeClaude = `
-const { spawn } = require("node:child_process");
+const { execSync, spawn } = require("node:child_process");
 const { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs");
 const { connect } = require("node:net");
 const { resolve } = require("node:path");
@@ -312,12 +312,14 @@ const sessionTurn = async () => {
   const lines = [...steps.matchAll(stepLine)].map((match) => ({ line: match[0], at: match.index }));
   const nodeOf = (line) => /^\\d+\\. NODE (\\S+) /.exec(line)?.[1];
   const nodesIn = (text) => [...text.matchAll(/NODE ([A-Za-z0-9_-]+)/g)].map(([, id]) => id);
-  const branchLine = /: (?:to get the value of|read) \\x60([^\\x60]+)\\x60.*if yes, go to (.*?); if no, go to (.*?)\\.$/;
+  const branchLine = /: read \\x60([^\\x60]+)\\x60 from what \\x60([^\\x60]+)\\x60 prints; .*\\.$/;
+  const exitsOf = (line) =>
+    [...line.matchAll(/; (?:if ([^,;]+)|otherwise), go to (.*?)(?=; (?:if [^,;]+|otherwise), go to |\\.$)/g)].map(([, exit, to]) => ({ exit: exit ?? "else", to }));
   const alwaysGateLine = /: if the run's choices say auto mode, go on without asking; otherwise ask in the chat: (".*?"), and wait/;
   const goOn = " Then go on to ";
   const nextOf = (line) => {
     const decision = branchLine.exec(line);
-    if (decision !== null) return [...nodesIn(decision[2]), ...nodesIn(decision[3])];
+    if (decision !== null) return exitsOf(line).flatMap(({ to }) => nodesIn(to));
     const forked = forkLine.test(line) ? [...line.matchAll(branchCall)].map(([, , id]) => id) : [];
     const inside = /: repeat the steps inside it \\(([^)]*)\\)/.exec(line);
     const after = line.includes(goOn) ? nodesIn(line.slice(line.lastIndexOf(goOn))) : [];
@@ -340,15 +342,14 @@ const sessionTurn = async () => {
   const choices = prompt.includes(choicesLabel) ? prompt.slice(prompt.indexOf(choicesLabel) + choicesLabel.length).split(", ") : [];
   const auto = choices.includes("auto mode");
   const chosen = (name) => {
-    const hit = choices.find((choice) => choice === name + "=yes" || choice === name + "=no");
-    return hit === undefined ? undefined : hit.endsWith("=yes");
+    const hit = choices.find((choice) => choice.startsWith(name + "="));
+    return hit === undefined ? undefined : hit.slice(name.length + 1);
   };
-  const summaryValue = (name) => {
-    for (let at = process.cwd(); ; at = resolve(at, "..")) {
-      const file = resolve(at, "CLAUDE.md");
-      const found = existsSync(file) ? readFileSync(file, "utf8").split("\\n").find((line) => line === "- Variable " + name + ": true" || line === "- Variable " + name + ": false") : undefined;
-      if (found !== undefined) return found.endsWith(": true");
-      if (resolve(at, "..") === at) return undefined;
+  const recorded = (command, name) => {
+    try {
+      return JSON.parse(execSync(command, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }))[name];
+    } catch {
+      return undefined;
     }
   };
   const produced = new Map();
@@ -367,11 +368,15 @@ const sessionTurn = async () => {
     if (skipped.has(nodeId)) continue;
     const decision = branchLine.exec(line);
     if (decision !== null) {
-      const [, name, yes, no] = decision;
-      const value = produced.get(name) ?? chosen(name) ?? summaryValue(name) ?? false;
-      const taken = reach(nodesIn(value ? yes : no));
-      for (const id of reach(nodesIn(value ? no : yes))) if (!taken.has(id)) skipped.add(id);
-      say("NODE " + nodeId + " " + name + " " + (value ? "yes" : "no"));
+      const [, name, valuesCommand] = decision;
+      const exits = exitsOf(line);
+      const value = produced.get(name) ?? chosen(name) ?? recorded(valuesCommand, name) ?? false;
+      const taken = exits.find(({ exit }) => exit === String(value)) ?? exits.find(({ exit }) => exit === "else");
+      const kept = reach(taken === undefined ? [] : nodesIn(taken.to));
+      for (const other of exits.filter((exit) => exit !== taken)) {
+        for (const id of reach(nodesIn(other.to))) if (!kept.has(id)) skipped.add(id);
+      }
+      say("NODE " + nodeId + " " + name + " " + String(value));
       continue;
     }
     const asking = alwaysGateLine.exec(line);

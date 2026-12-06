@@ -1,14 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { padded, type Bounds } from "../../../src/app/renderer/canvas/frames.js";
+import type { Wire } from "../../../src/core/flow/schema.js";
 import {
   bezierCrosses,
   branchStub,
   containerWireEnds,
   routeContainerWire,
   routePath,
+  leavesBottom,
+  rightExitOffset,
   routeWire,
+  staleExits,
+  wireEnds,
   type ExitSide,
 } from "../../../src/core/flow/wire-router.js";
+import { bareFlow, branch } from "../../fixtures/flow-builders.js";
 import {
   pathCrossings,
   routeShapeProblems,
@@ -496,6 +502,103 @@ describe("wire-router", () => {
           { x: 12, y: 50 },
         ]),
       ).toBe("M 0 0 L 12 0 L 12 50");
+    });
+  });
+
+  describe("wireEnds", () => {
+    const sender = bareFlow([branch("b", "kind")]).nodes[0];
+    if (sender === undefined) throw new Error("no Branch");
+    const from = at(0, 0);
+    const to = at(500, 200);
+
+    const kind = {
+      variables: [
+        {
+          name: "kind",
+          type: "enum" as const,
+          options: ["bug", "feature", "chore"],
+          mode: "optional" as const,
+        },
+      ],
+    };
+
+    it("leaves a true/false Branch's false exit from the bottom", () => {
+      expect(wireEnds(sender, "false", from, to, {})).toMatchObject({
+        source: bottomOf(from),
+        side: "bottom",
+      });
+    });
+
+    it("leaves an enum Branch's else exit from the bottom", () => {
+      expect(wireEnds(sender, "else", from, to, kind)).toMatchObject({
+        source: bottomOf(from),
+        side: "bottom",
+      });
+    });
+
+    it("leaves an enum option named false from the right and only else from the bottom", () => {
+      const withFalse = {
+        variables: [{ ...kind.variables[0], options: ["bug", "false"] }] as typeof kind.variables,
+      };
+
+      expect(wireEnds(sender, "false", from, to, withFalse)).toMatchObject({
+        source: { x: from.right, y: (from.top + from.bottom) / 2 + 7 },
+        side: "right",
+      });
+      expect(wireEnds(sender, "else", from, to, withFalse)).toMatchObject({ side: "bottom" });
+      expect(leavesBottom(["bug", "false", "else"], "false")).toBe(false);
+    });
+
+    it("leaves a true/false Branch's true exit from the middle of the right side", () => {
+      expect(wireEnds(sender, "true", from, to, {})).toMatchObject({
+        source: { x: from.right, y: (from.top + from.bottom) / 2 },
+        side: "right",
+      });
+    });
+
+    it.each([
+      ["bug", -14],
+      ["feature", 0],
+      ["chore", 14],
+    ])("leaves an enum Branch's %s exit from its own point on the right", (port, offset) => {
+      expect(wireEnds(sender, port, from, to, kind)).toMatchObject({
+        source: { x: from.right, y: (from.top + from.bottom) / 2 + offset },
+        side: "right",
+      });
+      expect(rightExitOffset(["bug", "feature", "chore", "else"], port)).toBe(offset);
+    });
+
+    const fromB = (port: string): Wire => ({
+      kind: "then",
+      from: { node: "b", port },
+      to: { node: "x", port: "in" },
+    });
+
+    describe("a wire from a port the Branch no longer has", () => {
+      const wires = ["true", "false", "bug", "true", "feature"].map(fromB);
+
+      it("lists each such port once, in wire order, and none of the current exits", () => {
+        expect(staleExits(["true", "false"], wires, "b")).toEqual(["bug", "feature"]);
+        expect(staleExits(["true", "false"], wires, "other")).toEqual([]);
+      });
+
+      it.each([
+        ["true", -14],
+        ["bug", 0],
+        ["feature", 14],
+      ])("leaves %s from its own point on the right, after the current exits", (port, offset) => {
+        expect(wireEnds(sender, port, from, to, {}, wires)).toMatchObject({
+          source: { x: from.right, y: (from.top + from.bottom) / 2 + offset },
+          side: "right",
+        });
+        expect(rightExitOffset(["true", "false"], port, ["bug", "feature"])).toBe(offset);
+      });
+
+      it("keeps false at the bottom when a stale else is still wired", () => {
+        const fromElse = [...wires, fromB("else")];
+        expect(wireEnds(sender, "false", from, to, {}, fromElse)).toMatchObject({ side: "bottom" });
+        expect(wireEnds(sender, "else", from, to, {}, fromElse)).toMatchObject({ side: "right" });
+      });
     });
   });
 

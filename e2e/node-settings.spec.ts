@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   agentProducesAddTestId,
-  branchVariableExistingTestId,
+  blueprintVariableTestIds,
   branchVariableTestId,
   containerTestIds,
   controlTestIds,
   paletteTestId,
-  produceRowTestIds,
+  agentProduceRowTestIds,
   readoutTestIds,
 } from "../src/app/renderer/test-ids.js";
 import {
@@ -322,7 +322,7 @@ test("Blueprint settings open from the gear and never mix with a node's or a con
   await expect(reopened.getByTestId("settings-build-model")).toHaveValue("claude-haiku-4-5");
 });
 
-test("A Branch's variable is a name typed into it, with no use existing list while no other Branch has one", async () => {
+test("A Branch's variable is picked from the blueprint's declared true/false variables", async () => {
   seedFlow(home, bareFlow());
   const { window } = await launch();
   await drop(window, "trigger", 120);
@@ -334,18 +334,20 @@ test("A Branch's variable is a name typed into it, with no use existing list whi
   );
   const branchIssue = window.getByTestId("node-issue-branch-1");
   await expect(branchIssue).toBeVisible();
+  await window.getByTestId(controlTestIds.sessionSettings).click();
+  await window.getByTestId(blueprintVariableTestIds.add).click();
+  await setText(window.getByTestId(blueprintVariableTestIds.field(0, "name")), "deep");
+  await window.getByTestId(blueprintVariableTestIds.field(0, "type")).selectOption("true/false");
   await window.getByTestId("node-branch-1").click();
-  await expect(window.getByTestId("branch-no-variables")).toHaveCount(0);
 
   const variable = window.getByTestId(branchVariableTestId);
-  expect(await variable.evaluate((element) => element.tagName)).toBe("INPUT");
-  await setText(variable, "deep");
+  expect(await variable.evaluate((element) => element.tagName)).toBe("SELECT");
+  await variable.selectOption("deep");
 
   await expect(branchIssue).toHaveCount(0);
   await expect
     .poll(() => nodeIn(window, "branch-1"))
     .toMatchObject({ settings: { variable: "deep" } });
-  await expect(window.getByTestId(branchVariableExistingTestId)).toHaveCount(0);
 });
 
 const placed = <T extends { position: { x: number; y: number } }>(node: T, x: number): T => ({
@@ -353,7 +355,7 @@ const placed = <T extends { position: { x: number; y: number } }>(node: T, x: nu
   position: { x, y: 150 },
 });
 
-test("A second Branch typing a used variable is refused, and picking it from use existing shares it", async () => {
+test("A second Branch picks the variable another Branch uses, with no issue on either", async () => {
   seedFlow(
     home,
     bareFlow(
@@ -364,27 +366,23 @@ test("A second Branch typing a used variable is refused, and picking it from use
       ],
       [
         thenWire("t", "first"),
-        wire("first", "yes", "second", "in"),
-        wire("first", "no", "second", "in"),
+        wire("first", "true", "second", "in"),
+        wire("first", "false", "second", "in"),
       ],
     ),
   );
   const { window } = await launch();
-  await window.getByTestId("node-second").click();
-  const variable = window.getByTestId(branchVariableTestId);
-
-  await setText(variable, "approved");
-
-  await expect(window.getByTestId(`${branchVariableTestId}-issue`)).toBeVisible();
   await expect(window.getByTestId("node-issue-second")).toBeVisible();
-  await expect(window.getByTestId("node-issue-first")).toHaveCount(0);
+  await window.getByTestId("node-second").click();
 
-  await window.getByTestId(branchVariableExistingTestId).selectOption("approved");
+  await window.getByTestId(branchVariableTestId).selectOption("approved");
 
+  await expect(window.getByTestId(`${branchVariableTestId}-issue`)).toHaveCount(0);
   await expect(window.getByTestId("node-issue-second")).toHaveCount(0);
+  await expect(window.getByTestId("node-issue-first")).toHaveCount(0);
   await expect
-    .poll(() => nodeIn(window, "second"))
-    .toMatchObject({ settings: { variable: "approved", shared: true } });
+    .poll(async () => (await nodeIn(window, "second"))?.settings)
+    .toEqual({ variable: "approved" });
 });
 
 test("Cmd+Z in a settings field undoes the typing and leaves the canvas alone", async () => {
@@ -456,8 +454,8 @@ const branchesNamed = (...variables: string[]) =>
       ...variables
         .slice(1)
         .flatMap((_, index) => [
-          wire(`b${index}`, "yes", `b${index + 1}`, "in"),
-          wire(`b${index}`, "no", `b${index + 1}`, "in"),
+          wire(`b${index}`, "true", `b${index + 1}`, "in"),
+          wire(`b${index}`, "false", `b${index + 1}`, "in"),
         ]),
     ],
   );
@@ -466,7 +464,7 @@ const withProduceRow = async (window: Page) => {
   await drop(window, "agent", 250);
   await window.getByTestId("node-agent-1").click();
   await window.getByTestId(agentProducesAddTestId).click();
-  return window.getByTestId(produceRowTestIds.variable(0));
+  return window.getByTestId(agentProduceRowTestIds.variable(0));
 };
 
 test("A value the node can't take is refused with a reason", async () => {
@@ -476,20 +474,20 @@ test("A value the node can't take is refused with a reason", async () => {
 
   await variable.selectOption("done");
 
-  await expect(window.getByTestId(`${produceRowTestIds.variable(0)}-issue`)).toHaveText(
+  await expect(window.getByTestId(`${agentProduceRowTestIds.variable(0)}-issue`)).toHaveText(
     verdictNameReason,
   );
   await expect(variable).toHaveValue("");
   await expect
     .poll(async () => (await nodeIn(window, "agent-1"))?.settings)
-    .toMatchObject({ produces: [{ variable: "", yesIf: "", noIf: "" }] });
+    .toMatchObject({ produces: [{ variable: "" }] });
 });
 
 test("A refused value's reason goes once Undo changes the field", async () => {
   seedFlow(home, branchesNamed("tests-passed", "done"));
   const { window } = await launch();
   const variable = await withProduceRow(window);
-  const reason = window.getByTestId(`${produceRowTestIds.variable(0)}-issue`);
+  const reason = window.getByTestId(`${agentProduceRowTestIds.variable(0)}-issue`);
   await variable.selectOption("tests-passed");
   await variable.selectOption("done");
   await expect(reason).toHaveText(verdictNameReason);

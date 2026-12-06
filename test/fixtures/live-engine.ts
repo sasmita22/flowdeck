@@ -21,7 +21,6 @@ import {
 } from "../../src/app/engine/engine-handler.js";
 import type { EnginePush, EngineRequest } from "../../src/app/engine/protocol.js";
 import type { Flow } from "../../src/core/flow/schema.js";
-import type { VariableValues } from "../../src/core/flow/variables.js";
 import type { PendingBuildEnd } from "../../src/core/run/build-progress.js";
 import { listBuildSummaries } from "../../src/core/run/workspace-reader.js";
 import { workspaceDir as workspaceDirOf } from "../../src/core/compiler/build.js";
@@ -156,7 +155,6 @@ export type LiveEngineOptions = {
 
 export type BuildRequestOptions = {
   name: string;
-  values?: VariableValues;
   buildModel?: string;
 };
 
@@ -261,7 +259,7 @@ export function liveEngine(options: LiveEngineOptions): LiveEngine {
 
   const saveAndEndBuild = async (
     flow: Flow,
-    { name, values = {}, buildModel }: BuildRequestOptions,
+    { name, buildModel }: BuildRequestOptions,
   ): Promise<EndedBuild> => {
     const ref = stores.flows.save(flow);
     const before = opened.length;
@@ -269,7 +267,6 @@ export function liveEngine(options: LiveEngineOptions): LiveEngine {
       ...ref,
       name,
       repo,
-      values,
       ...(buildModel === undefined ? {} : { buildModel }),
     });
     const { pendingId } = started;

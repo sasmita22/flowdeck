@@ -9,12 +9,14 @@ import {
   moveNodes,
   updateFlowContainer,
   updateNode,
+  updateSettings,
   addItems,
   deleteWires,
   type Command,
 } from "../../../../src/app/renderer/canvas/commands.js";
 import { flowsEqual } from "../../../../src/core/flow/equal.js";
 import type { Connection, Flow, Node, Wire } from "../../../../src/core/flow/schema.js";
+import type { Variable } from "../../../../src/core/flow/variables.js";
 import {
   agent,
   flow,
@@ -256,6 +258,26 @@ describe("updateNode", () => {
   });
 });
 
+describe("updateSettings", () => {
+  it("replaces the variables and undo restores the original settings", () => {
+    const before = fourNodes();
+    const kind: Variable = {
+      name: "kind",
+      type: "enum",
+      options: ["bug", "feature"],
+      mode: "optional",
+      default: "bug",
+    };
+    const next = { ...before.settings, variables: [kind] };
+
+    const { after, restored } = roundTrip(updateSettings(next), before);
+
+    expect(after.settings).toEqual(next);
+    expect(after.nodes).toEqual(before.nodes);
+    expect(restored).toEqual(before);
+  });
+});
+
 describe("commands", () => {
   const cases: [string, (before: Flow) => Command][] = [
     ["addNode", () => addNode(onlyNode(flow([agent("E")], [])))],
@@ -282,6 +304,14 @@ describe("commands", () => {
         ]),
     ],
     ["updateNode", (before) => updateNode({ ...onlyNode(before), label: "Renamed" })],
+    [
+      "updateSettings",
+      (before) =>
+        updateSettings({
+          ...before.settings,
+          variables: [{ name: "ticket", type: "text", options: [], mode: "mandatory" }],
+        }),
+    ],
   ];
 
   it.each(cases)("%s never mutates the flow it is given", (_name, make) => {

@@ -76,7 +76,6 @@ const deps: LayDownDeps = {
     branchCreated: true,
     runLogScript: "flowdeck-run-log",
     workspaceRunScript: "flowdeck-workspace-run",
-    values: {},
   },
 };
 
@@ -539,36 +538,46 @@ describe("checkBuild", () => {
       },
     );
 
-    const producing = (): Flow =>
-      onMainFlow(
+    const produceRows = {
+      "true/false": { variable: "tests-passed", trueIf: "tests pass", falseIf: "a test fails" },
+      enum: { variable: "kind", ifs: { bug: "it crashes", feature: "it asks for more" } },
+      text: { variable: "summary", write: "one line on the fix" },
+    };
+
+    const producing = (row: object = produceRows["true/false"]): Flow => {
+      const blueprint = onMainFlow(
         [
-          labelled(
-            agent("c", {
-              settings: {
-                produces: [{ variable: "tests-passed", yesIf: "tests pass", noIf: "a test fails" }],
-              },
-            }),
-            "Check the tests",
-          ),
+          labelled(agent("c", { settings: { produces: [row] } }), "Check the tests"),
           labelled(agent("s"), "Ship it"),
         ],
         [thenWire("c", "s")],
       );
+      const variables = [
+        { name: "tests-passed", type: "true/false", options: [], mode: "mandatory" },
+        { name: "kind", type: "enum", options: ["bug", "feature"], mode: "mandatory" },
+        { name: "summary", type: "text", options: [], mode: "mandatory" },
+      ];
+      return { ...blueprint, settings: { ...blueprint.settings, variables } } as Flow;
+    };
 
     it("passes an orchestrator whose producing Agent keeps its stop line, asking none of an Agent that produces nothing", async () => {
       expect(checkBuild(await workspace(producing()))).toEqual([]);
     });
 
-    it("names the container when a producing Agent's step line lost its stop line", async () => {
-      const failures = checkBuild(
-        edited(await workspace(producing()), orchestrator, unmarked("c")),
-      );
+    it.each(Object.entries(produceRows))(
+      "names the container when an Agent producing a %s variable lost its stop line",
+      async (_type, row) => {
+        const inputs = await workspace(producing(row));
+        expect(checkBuild(inputs)).toEqual([]);
 
-      expect(failures).toEqual([
-        expect.objectContaining({ file: orchestrator, rule: "stop-marker", container: "main" }),
-      ]);
-      expect(failures[0]?.detail).toContain("NODE c");
-    });
+        const failures = checkBuild(edited(inputs, orchestrator, unmarked("c")));
+
+        expect(failures).toEqual([
+          expect.objectContaining({ file: orchestrator, rule: "stop-marker", container: "main" }),
+        ]);
+        expect(failures[0]?.detail).toContain("NODE c");
+      },
+    );
 
     it("names the orchestrator when a node's NODE marker is missing", async () => {
       expectFailsOn(

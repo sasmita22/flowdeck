@@ -78,7 +78,6 @@ const workspace = (overrides: Partial<Workspace> = {}): Workspace => ({
   base: "main",
   branch: "flowdeck/fix-login",
   branchCreated: true,
-  values: {},
   runLogScript: "flowdeck-run-log",
   workspaceRunScript: "flowdeck-workspace-run",
   ...handedABlueprint,
@@ -350,6 +349,22 @@ describe("build", () => {
     expect(result.ok).toBe(false);
     expect(result.ok ? [] : result.errors).not.toEqual([]);
     expect(fs.calls).toEqual([]);
+  });
+
+  it("builds a blueprint whose Mandatory text variable has no value, keeping {{name}} and writing no values", async () => {
+    const fs = new FakeFileSystem();
+
+    const { dir } = succeeded(await run(fs, sample(`Fix {{ticket}}. ${agentInstructions}`)));
+
+    const manifest = JSON.parse(await fs.readFile(`${dir}/manifest.json`));
+    expect(manifest).not.toHaveProperty("values");
+    expect(manifest.settings.variables).toEqual([
+      { name: "ticket", type: "text", options: [], mode: "mandatory" },
+    ]);
+    expect(await fs.readFile(`${dir}/sessions/main/plugin/agents/p.md`)).toContain("{{ticket}}");
+    for (const path of ["sessions/main/CLAUDE.md", "workspace/CLAUDE.md"]) {
+      expect(await fs.readFile(`${dir}/${path}`), path).not.toMatch(/^- Variable /m);
+    }
   });
 
   it("writes the same bytes as the recorded build", async () => {

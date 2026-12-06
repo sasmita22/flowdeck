@@ -1,9 +1,37 @@
 import { describe, expect, it } from "vitest";
 import { rule } from "../../../../src/core/compiler/rules/ports.js";
-import { agent, flow, output, thenWire, trigger, wire } from "../../../fixtures/flow-builders.js";
+import {
+  agent,
+  branch,
+  flow,
+  flowSettings,
+  output,
+  thenWire,
+  trigger,
+  wire,
+} from "../../../fixtures/flow-builders.js";
 
 const errorsFor = (nodes: unknown[], wires: unknown[]) =>
   rule.check(flow(nodes, wires)).map(({ rule, wire, node }) => ({ rule, wire, node }));
+
+const declared = {
+  ...flowSettings,
+  variables: [
+    { name: "go", type: "true/false", options: [], mode: "mandatory" },
+    { name: "kind", type: "enum", options: ["bug", "feature"], mode: "mandatory" },
+  ],
+};
+
+const branchMessages = (variable: string, ports: string[]) =>
+  rule
+    .check(
+      flow(
+        [branch("b", variable), agent("x")],
+        ports.map((port) => wire("b", port, "x", "in")),
+        declared,
+      ),
+    )
+    .map(({ node, message }) => ({ node, message }));
 
 describe("ports", () => {
   it("reports a wire into a trigger", () => {
@@ -38,6 +66,32 @@ describe("ports", () => {
     expect(
       errorsFor([trigger("T"), agent("P"), output("O")], [thenWire("T", "P"), thenWire("P", "O")]),
     ).toEqual([]);
+  });
+
+  it("accepts wires from a true/false Branch's true and false ports", () => {
+    expect(branchMessages("go", ["true", "false"])).toEqual([]);
+  });
+
+  it("reports a wire from a true/false Branch's old yes port as a missing port", () => {
+    expect(branchMessages("go", ["yes"])).toEqual([
+      { node: "b", message: 'branch "b" has no output port "yes".' },
+    ]);
+  });
+
+  it("accepts wires from every option of an enum Branch and from its else port", () => {
+    expect(branchMessages("kind", ["bug", "feature", "else"])).toEqual([]);
+  });
+
+  it("reports a wire from an option the enum no longer has as a missing port", () => {
+    expect(branchMessages("kind", ["chore"])).toEqual([
+      { node: "b", message: 'branch "b" has no output port "chore".' },
+    ]);
+  });
+
+  it("reports a wire from true on an enum Branch as a missing port", () => {
+    expect(branchMessages("kind", ["true"])).toEqual([
+      { node: "b", message: 'branch "b" has no output port "true".' },
+    ]);
   });
 
   it("reports a wire to the old file ports as ports the Agent does not have", () => {

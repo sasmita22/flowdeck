@@ -1,4 +1,5 @@
-import type { Node } from "./schema.js";
+import { branchExits, elsePort } from "../nodes/branch/ports.js";
+import type { FlowSettings, Node, Wire as FlowWire } from "./schema.js";
 
 export type Point = { x: number; y: number };
 
@@ -10,17 +11,58 @@ const EXIT_STUB = 12;
 
 const HANDLE_TOP = 24;
 
+const RIGHT_EXIT_STEP = 14;
+
+const bottomExit = (exits: readonly string[]): string =>
+  exits.includes(elsePort) ? elsePort : "false";
+
+export const leavesBottom = (exits: readonly string[], exit: string): boolean =>
+  exit === bottomExit(exits);
+
+export const staleExits = (
+  exits: readonly string[],
+  wires: readonly FlowWire[],
+  node: string,
+): string[] => [
+  ...new Set(
+    wires
+      .filter(({ from }) => from.node === node && !exits.includes(from.port))
+      .map(({ from }) => from.port),
+  ),
+];
+
+export const rightExitOffset = (
+  exits: readonly string[],
+  port: string,
+  stale: readonly string[] = [],
+): number => {
+  const right = [...exits.filter((exit) => !leavesBottom(exits, exit)), ...stale];
+  const index = right.indexOf(port);
+  return index < 0 ? 0 : (index - (right.length - 1) / 2) * RIGHT_EXIT_STEP;
+};
+
 export const wireEnds = (
   sender: Node,
   port: string,
   from: Bounds,
   to: Bounds,
+  flowSettings: Pick<FlowSettings, "variables">,
+  wires: readonly FlowWire[] = [],
 ): { source: Point; side: ExitSide; target: Point } => {
   const target = { x: to.left, y: to.top + HANDLE_TOP };
-  if (sender.type === "branch" && port === "no")
-    return { source: { x: (from.left + from.right) / 2, y: from.bottom }, side: "bottom", target };
-  if (sender.type === "branch")
-    return { source: { x: from.right, y: (from.top + from.bottom) / 2 }, side: "right", target };
+  if (sender.type === "branch") {
+    const exits = branchExits(sender.settings, flowSettings.variables ?? []);
+    if (leavesBottom(exits, port))
+      return {
+        source: { x: (from.left + from.right) / 2, y: from.bottom },
+        side: "bottom",
+        target,
+      };
+    const y =
+      (from.top + from.bottom) / 2 +
+      rightExitOffset(exits, port, staleExits(exits, wires, sender.id));
+    return { source: { x: from.right, y }, side: "right", target };
+  }
   return { source: { x: from.right, y: from.top + HANDLE_TOP }, side: "right", target };
 };
 

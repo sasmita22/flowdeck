@@ -77,7 +77,6 @@ const unmodelled: BuildEvent = {
   buildId: "b1",
   repo: "/repo",
   base: "main",
-  values: {},
 };
 const session: BuildEvent = { ...unmodelled, model: "haiku" };
 

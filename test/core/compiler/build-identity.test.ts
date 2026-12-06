@@ -122,7 +122,6 @@ describe("buildIdentity", () => {
       base: android.base,
       branch: android.branch,
       branchCreated: android.branchCreated,
-      values: {},
     });
 
     const made = buildIdentity({ name: record.name, createdAt: 1700, worktrees: [android] });

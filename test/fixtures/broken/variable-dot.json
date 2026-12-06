@@ -98,7 +98,7 @@
       "kind": "then",
       "from": {
         "node": "ife2e",
-        "port": "yes"
+        "port": "true"
       },
       "to": {
         "node": "done",

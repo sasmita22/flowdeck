@@ -11,7 +11,6 @@ import { finished } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { SqliteFlowStore } from "../src/adapters/sqlite/flows.js";
 import { controlTestIds, pageTestIds } from "../src/app/renderer/test-ids.js";
 import { makeTempClaudeConfig } from "./claude-config.js";
 import { testDisplayFlags, withWindowMode } from "./window-mode.js";
@@ -282,8 +281,22 @@ export function latestFlowId(home: string): string | undefined {
     return undefined;
   }
   try {
-    const flows = new SqliteFlowStore({ db });
-    return flows.loadLatest()?.flowId ?? flows.list()[0]?.flowId;
+    const lastSaved = db
+      .prepare(
+        `SELECT flow_id FROM flow_versions
+          WHERE flow_id IN (SELECT id FROM flows WHERE deleted_at IS NULL)
+          ORDER BY rowid DESC LIMIT 1`,
+      )
+      .pluck()
+      .get() as string | undefined;
+    const lastCreated = () =>
+      db
+        .prepare(
+          `SELECT id FROM flows WHERE deleted_at IS NULL ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+        )
+        .pluck()
+        .get() as string | undefined;
+    return lastSaved ?? lastCreated();
   } finally {
     db.close();
   }

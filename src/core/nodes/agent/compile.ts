@@ -1,12 +1,10 @@
 import { scopeLine, type ScopeParts } from "../../compiler/scope-line.js";
 import { handoffFolderLine } from "../../flow/handoff.js";
 import type { Node } from "../../flow/schema.js";
-import { fillVariables, type VariableValues } from "../../flow/variables.js";
 
 type AgentCompileInputs = {
   piece: string;
   scope: ScopeParts;
-  values?: VariableValues;
 };
 
 export function compileAgent(
@@ -16,12 +14,11 @@ export function compileAgent(
   path: string;
   content: string;
 } {
-  const { piece, scope, values = {} } = inputs;
+  const { piece, scope } = inputs;
   const { instructions, model } = node.settings;
-  const draft = fillVariables(instructions, values);
   const fields: [string, string | undefined][] = [
     ["name", piece],
-    ["description", `${scopeLine(scope)} ${draft}`],
+    ["description", `${scopeLine(scope)} ${instructions}`],
     ["model", model === "" ? undefined : model],
   ];
   const frontmatter = fields
@@ -31,11 +28,11 @@ export function compileAgent(
   const body = [
     "@unfilled: the build agents replace this draft with the finished agent.",
     "## Role",
-    draft,
+    instructions,
     "## Inputs",
     handoffFolderLine(scope.kind),
     "## Steps",
-    draft,
+    instructions,
     "## Output",
     "## When to stop",
     "Stop once the output is written.",

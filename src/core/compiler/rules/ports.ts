@@ -1,14 +1,12 @@
-import type { FlowContainer, Node, Port, Wire } from "../../flow/schema.js";
+import type { FlowContainer, FlowSettings, Node, Port, Wire } from "../../flow/schema.js";
 import { flowContainerName, flowIn, flowOut } from "../../flow/structure.js";
-import { registry } from "../../nodes/registry.js";
+import { portsOf } from "../../nodes/registry.js";
 import type { Rule, ValidationError } from "../validate.js";
 
 const id = "ports";
 
-const portOf = (node: Node, name: string, direction: Port["direction"]) => {
-  const ports: readonly Port[] = registry[node.type].ports;
-  return ports.find((port) => port.name === name && port.direction === direction);
-};
+const portOf = (node: Node, settings: FlowSettings, name: string, direction: Port["direction"]) =>
+  portsOf(node, settings).find((port) => port.name === name && port.direction === direction);
 
 const kindName = (kind: Wire["kind"]) => `${kind[0]?.toUpperCase() ?? ""}${kind.slice(1)}`;
 
@@ -16,12 +14,13 @@ const portRole = (direction: Port["direction"]) => (direction === "out" ? "outpu
 
 const nodeEnd = (
   node: Node,
+  settings: FlowSettings,
   wire: Wire,
   index: number,
   name: string,
   direction: Port["direction"],
 ): ValidationError[] => {
-  const port = portOf(node, name, direction);
+  const port = portOf(node, settings, name, direction);
   const error = (message: string) => [{ rule: id, wire: index, node: node.id, message }];
   if (port === undefined) {
     return error(`${node.type} "${node.id}" has no ${portRole(direction)} port "${name}".`);
@@ -67,7 +66,7 @@ export const rule: Rule = {
       const end = (side: "from" | "to", direction: Port["direction"]) => {
         const { node: endId, port } = wire[side];
         const node = nodes.get(endId);
-        if (node !== undefined) return nodeEnd(node, wire, index, port, direction);
+        if (node !== undefined) return nodeEnd(node, flow.settings, wire, index, port, direction);
         const container = containers.get(endId);
         return container === undefined ? [] : containerEnd(container, wire, index, port, direction);
       };

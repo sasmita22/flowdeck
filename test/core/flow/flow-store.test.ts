@@ -5,9 +5,7 @@ import {
   noBlueprintFacts,
   saveFlowResultSchema,
 } from "../../../src/core/flow/flow-store.js";
-import { unknownLibraries } from "../../../src/core/flow/libraries.js";
 import { parseFlow } from "../../../src/core/flow/schema.js";
-import { blueprintVariables } from "../../../src/core/flow/variables.js";
 import {
   agent,
   branch,
@@ -44,22 +42,54 @@ describe("blueprintFacts", () => {
     expect(blueprintFacts(flow, () => undefined).uses).toEqual(["on-path", "off-path"]);
   });
 
-  it("lists the variables to ask: a not-defined one, never one an earlier Agent defines", () => {
+  it("lists the blueprint's declared variables, the ones an Agent produces too", () => {
     const flow = onMainFlow(
       [
         agent("review", {
-          settings: { produces: [{ variable: "approved", yesIf: "ok", noIf: "not ok" }] },
+          settings: { produces: [{ variable: "approved", trueIf: "ok", falseIf: "not ok" }] },
         }),
         branch("decide", "approved"),
         branch("docs", "docs"),
       ],
-      [thenWire("review", "decide"), wire("decide", "yes", "docs", "in")],
+      [thenWire("review", "decide"), wire("decide", "true", "docs", "in")],
     );
 
-    const { variables } = blueprintFacts(flow, () => undefined);
+    expect(blueprintFacts(flow, () => undefined).variables).toEqual([
+      { name: "approved", type: "true/false", options: [], mode: "mandatory" },
+      { name: "docs", type: "true/false", options: [], mode: "mandatory" },
+    ]);
+  });
 
-    expect(variables).toEqual(blueprintVariables(flow, unknownLibraries).toAsk);
-    expect(variables).toEqual([{ name: "docs", kind: "yes-no", nodeIds: ["docs"] }]);
+  it("lists the expanded flow's declarations: the host's own, then what its library carries in", () => {
+    const library = parseFlow({
+      nodes: [trigger("canvas-start"), branch("scan", "isFullScan"), output("canvas-stop")],
+      wires: [thenWire("canvas-start", "scan"), thenWire("scan", "canvas-stop")],
+      containers: [],
+      settings: {
+        ...flowSettings,
+        variables: [
+          {
+            name: "isFullScan",
+            type: "true/false",
+            options: [],
+            mode: "optional",
+            default: "false",
+          },
+        ],
+      },
+    });
+    const host = onMainFlow(
+      [agent("say", { settings: { instructions: "Ship {{ticket}}" } }), libraryNode("use", "e2e")],
+      [thenWire("say", "use")],
+    );
+
+    expect(
+      blueprintFacts(host, (id) => (id === "e2e" ? { name: "E2E", flow: library } : undefined))
+        .variables,
+    ).toEqual([
+      { name: "ticket", type: "text", options: [], mode: "mandatory" },
+      { name: "isFullScan", type: "true/false", options: [], mode: "optional", default: "false" },
+    ]);
   });
 
   it("uses no libraries when there is no saved blueprint", () => {
@@ -103,9 +133,12 @@ describe("flowSummarySchema", () => {
     sends: [],
   };
 
-  it("keeps the latest version's Build configuration and the variables it finds", () => {
+  it("keeps the latest version's Build configuration and its declared variables", () => {
     const buildConfig = { repo: "/r/shop", base: "dev" };
-    const variables = [{ name: "ticket", kind: "text", nodeIds: ["a1"] }];
+    const variables = [
+      { name: "ticket", type: "text", options: [], mode: "mandatory" },
+      { name: "kind", type: "enum", options: ["bug", "feature"], mode: "optional", default: "bug" },
+    ];
 
     expect(flowSummarySchema.parse({ ...summary, buildConfig, variables })).toEqual({
       ...summary,
@@ -145,23 +178,28 @@ describe("flowSummarySchema", () => {
     },
   );
 
-  it("keeps a library's sessions and the group of each variable a library asks for", () => {
+  it("keeps a library's sessions and its declared variables", () => {
     const library = {
       ...summary,
       kind: "session-library",
       buildConfig: null,
       sessions: [{ id: "s1", name: "android", repo: "/r/a", branch: "main", model: "haiku" }],
       variables: [
-        {
-          name: "android-app.isFullScan",
-          kind: "yes-no",
-          nodeIds: ["android-app-scan"],
-          group: { path: "android-app", name: "Android" },
-        },
+        { name: "android-app.isFullScan", type: "true/false", options: [], mode: "mandatory" },
       ],
     };
 
     expect(flowSummarySchema.parse(library)).toEqual(library);
+  });
+
+  it("rejects a variable listed the old way, found from use", () => {
+    expect(
+      flowSummarySchema.safeParse({
+        ...summary,
+        buildConfig: null,
+        variables: [{ name: "ticket", kind: "text", nodeIds: ["a1"] }],
+      }).success,
+    ).toBe(false);
   });
 
   it("rejects a summary with no uses", () => {

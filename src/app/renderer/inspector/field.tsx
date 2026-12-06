@@ -123,43 +123,6 @@ export function Field({
       </>
     );
   }
-  if (field.control === "combo") {
-    return (
-      <>
-        <label style={labelStyle}>
-          {field.label}
-          <input
-            key={key}
-            data-testid={field.testId}
-            type="text"
-            defaultValue={value}
-            onBlur={(event) => sendIfChanged(event.target.value)}
-            onKeyDown={blurOnEnter}
-          />
-        </label>
-        {field.options.length > 0 && (
-          <label style={labelStyle}>
-            Use existing
-            <select
-              data-testid={field.existingTestId}
-              value=""
-              onChange={(event) => send({ pick: event.target.value })}
-            >
-              <option value="" disabled>
-                Choose…
-              </option>
-              {field.options.map((option) => (
-                <option key={option} value={option}>
-                  {option}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        <Issue testId={field.testId} text={issue} />
-      </>
-    );
-  }
   if (field.control === "select") {
     return (
       <>

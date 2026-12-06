@@ -16,8 +16,6 @@ import {
 } from "../src/core/run/run-folder.js";
 import { buildDialogTestIds, controlTestIds, pageTestIds } from "../src/app/renderer/test-ids.js";
 
-export type BuildValues = Record<string, string | boolean>;
-
 export const buildIdentityOf = (home: string, id: string): BuildIdentity | undefined => {
   const path = join(workspaceDir(home, id), buildIdentityFile);
   return existsSync(path)
@@ -105,12 +103,7 @@ export function writeRunFolder(
 
 const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-export async function buildOnCanvas(
-  window: Page,
-  home: string,
-  name: string,
-  values: BuildValues = {},
-): Promise<string> {
+export async function buildOnCanvas(window: Page, home: string, name: string): Promise<string> {
   await window.getByTestId(controlTestIds.build).click();
   await expect(window.getByTestId(buildDialogTestIds.dialog)).toBeVisible();
   await window.getByTestId(buildDialogTestIds.name).fill(name);
@@ -119,11 +112,6 @@ export async function buildOnCanvas(
   await expect(window.getByTestId(buildDialogTestIds.branchName)).toHaveValue(
     new RegExp(`^flowdeck/${escaped(name)}(-\\d+)?$`),
   );
-  for (const [variable, value] of Object.entries(values)) {
-    const field = window.getByTestId(buildDialogTestIds.variable(variable));
-    if (typeof value === "boolean") await field.setChecked(value);
-    else await field.fill(value);
-  }
   await window.getByTestId(buildDialogTestIds.confirm).click();
   await expect(window.getByTestId(buildDialogTestIds.dialog)).toBeHidden();
   return waitForBuilt(window, home, name);

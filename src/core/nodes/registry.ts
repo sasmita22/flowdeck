@@ -1,8 +1,8 @@
 import type { z } from "zod";
-import type { NodeType, Port } from "../flow/schema.js";
+import type { FlowSettings, Node, NodeType, Port } from "../flow/schema.js";
 import { ports as agentPorts } from "./agent/ports.js";
 import { settings as agentSettings } from "./agent/settings.js";
-import { ports as branchPorts } from "./branch/ports.js";
+import { branchPorts, ports as branchStaticPorts } from "./branch/ports.js";
 import { settings as branchSettings } from "./branch/settings.js";
 import { ports as forkPorts } from "./fork/ports.js";
 import { settings as forkSettings } from "./fork/settings.js";
@@ -29,6 +29,14 @@ export const registry = {
   output: { settings: outputSettings, ports: outputPorts },
   fork: { settings: forkSettings, ports: forkPorts },
   join: { settings: joinSettings, ports: joinPorts },
-  branch: { settings: branchSettings, ports: branchPorts },
+  branch: { settings: branchSettings, ports: branchStaticPorts },
   library: { settings: librarySettings, ports: libraryPorts },
 } satisfies Record<NodeType, NodeDefinition>;
+
+export const portsOf = (
+  node: Node,
+  flowSettings: Pick<FlowSettings, "variables">,
+): readonly Port[] =>
+  node.type === "branch"
+    ? branchPorts(node.settings, flowSettings.variables ?? [])
+    : registry[node.type].ports;

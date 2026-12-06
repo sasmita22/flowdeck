@@ -1,7 +1,7 @@
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it } from "vitest";
 import { layDown, type BuildResult } from "../../../src/core/compiler/build.js";
 import {
   emptyReport,
@@ -92,7 +92,7 @@ const intoSession = (base: Flow, nodes: Flow["nodes"], wires: Flow["wires"] = []
 
 const withBuildModel = (base: Flow, buildModel: string): Flow => ({
   ...base,
-  settings: { ...flowSettings, buildModel },
+  settings: { ...flowSettings, buildModel, variables: base.settings.variables },
 });
 
 const ticketFlow = (buildConfig: BuildConfig = ticketConfig) =>
@@ -309,11 +309,7 @@ describe("buildVersion", () => {
     it("makes the workspace under the new id, cuts its worktree there and records the build", async () => {
       const { fs, worktree, deps } = setup();
 
-      const result = await buildVersion(
-        v1,
-        { name: "fix-login", repo, base: "main", values: { ticket: "FD-1" } },
-        deps,
-      );
+      const result = await buildVersion(v1, { name: "fix-login", repo, base: "main" }, deps);
 
       if (!result.ok) throw new Error(`build failed: ${errorMessages(result).join("; ")}`);
       const dir = `${home}/workspaces/${firstId}`;
@@ -335,11 +331,11 @@ describe("buildVersion", () => {
           name: "fix-login",
           repo,
           base: "main",
-          values: { ticket: "FD-1" },
           dir,
           source: v1,
         }),
       );
+      expect(result.record).not.toHaveProperty("values");
       expect((await builtOn(fs)).map(({ id, name }) => ({ id, name }))).toEqual([
         { id: firstId, name: "fix-login" },
       ]);
@@ -362,7 +358,7 @@ describe("buildVersion", () => {
 
       const result = await buildVersion(
         v1,
-        { name: "fix-login", repo, base: "main", values: { ticket: "FD-1" } },
+        { name: "fix-login", repo, base: "main" },
         { ...base.deps, worktree },
       );
 
@@ -377,11 +373,7 @@ describe("buildVersion", () => {
       });
 
       await expect(
-        buildVersion(
-          v1,
-          { name: "fix-login", repo, base: "main", values: { ticket: "FD-1" } },
-          deps,
-        ),
+        buildVersion(v1, { name: "fix-login", repo, base: "main" }, deps),
       ).rejects.toThrow("git said no");
 
       expect(agents.opened).toEqual([]);
@@ -402,11 +394,7 @@ describe("buildVersion", () => {
       };
 
       await expect(
-        buildVersion(
-          v1,
-          { name: "fix-login", repo, base: "main", values: { ticket: "FD-1" } },
-          base.deps,
-        ),
+        buildVersion(v1, { name: "fix-login", repo, base: "main" }, base.deps),
       ).rejects.toThrow("disk full");
 
       expect(base.worktree.removed).toEqual([
@@ -437,7 +425,7 @@ describe("buildVersion", () => {
 
       const result = await buildVersion(
         v1,
-        { name: "fix-login", repo, base: "main", values: { ticket: "FD-1" } },
+        { name: "fix-login", repo, base: "main" },
         { ...base.deps, signal: stopping.signal },
       );
 
@@ -449,8 +437,8 @@ describe("buildVersion", () => {
     it("builds one version as two named builds with their own workspaces and worktrees", async () => {
       const { worktree, fs, deps } = setup();
 
-      const a = await buildVersion(v1, { name: "a", repo, values: { ticket: "FD-1" } }, deps);
-      const b = await buildVersion(v1, { name: "b", repo, values: { ticket: "FD-1" } }, deps);
+      const a = await buildVersion(v1, { name: "a", repo }, deps);
+      const b = await buildVersion(v1, { name: "b", repo }, deps);
 
       if (!a.ok || !b.ok) throw new Error("build failed");
       expect(a.dir).toBe(`${home}/workspaces/${firstId}`);
@@ -476,8 +464,8 @@ describe("buildVersion", () => {
       const { fs, flows, deps } = setup({ flows: [], flowIds: () => "flow-abc" });
       const saved = flows.save(ticketFlow(), { name: blueprintName });
 
-      const a = await buildVersion(saved, { name: "a", repo, values: { ticket: "FD-1" } }, deps);
-      const b = await buildVersion(saved, { name: "b", repo, values: { ticket: "FD-1" } }, deps);
+      const a = await buildVersion(saved, { name: "a", repo }, deps);
+      const b = await buildVersion(saved, { name: "b", repo }, deps);
 
       if (!a.ok || !b.ok) throw new Error("build failed");
       expect(a.dir).not.toBe(b.dir);
@@ -498,19 +486,11 @@ describe("buildVersion", () => {
 
     it("takes a name again once the build that had it is deleted", async () => {
       const { fs, deps } = setup();
-      const first = await buildVersion(
-        v1,
-        { name: "fix-login", repo, values: { ticket: "FD-1" } },
-        deps,
-      );
+      const first = await buildVersion(v1, { name: "fix-login", repo }, deps);
       if (!first.ok) throw new Error("build failed");
       await fs.removeTree(first.dir);
 
-      const again = await buildVersion(
-        v1,
-        { name: "fix-login", repo, values: { ticket: "FD-2" } },
-        deps,
-      );
+      const again = await buildVersion(v1, { name: "fix-login", repo }, deps);
 
       expect(again.ok).toBe(true);
       expect((await builtOn(fs)).map(({ id, name }) => ({ id, name }))).toEqual([
@@ -518,59 +498,84 @@ describe("buildVersion", () => {
       ]);
     });
 
-    describe("a yes/no variable a Branch decides on", () => {
+    describe("never collecting variable values", () => {
       const shipFlow = () =>
         withConfig(
           onMainFlow(
             [branch("decide", "ship"), agent("release"), agent("hold")],
-            [wire("decide", "yes", "release", "in"), wire("decide", "no", "hold", "in")],
+            [wire("decide", "true", "release", "in"), wire("decide", "false", "hold", "in")],
           ),
           ticketConfig,
         );
 
-      const definedFlow = () =>
+      const unsetFlow = () =>
         withConfig(
           onMainFlow(
             [
-              agent("check", {
-                settings: { produces: [{ variable: "ship", yesIf: "green", noIf: "red" }] },
+              agent("p1", {
+                settings: { instructions: `Fix {{ticket}} for {{reviewer}}. ${agentInstructions}` },
               }),
-              branch("decide", "ship"),
-              agent("release"),
-              agent("hold"),
             ],
-            [
-              thenWire("check", "decide"),
-              wire("decide", "yes", "release", "in"),
-              wire("decide", "no", "hold", "in"),
-            ],
+            [],
           ),
           ticketConfig,
         );
 
-      const builtValues = async (values: Record<string, boolean>, flow = shipFlow()) => {
-        const { fs, deps } = setup({ flows: [flow] });
-        const result = await buildVersion(v1, { name: "fix-login", repo, values }, deps);
+      const builtManifest = async (built: Flow) => {
+        const { fs, deps } = setup({ flows: [built] });
+        const result = await buildVersion(v1, { name: "fix-login", repo }, deps);
         if (!result.ok) throw new Error(`build failed: ${errorMessages(result).join("; ")}`);
-        return (JSON.parse(await fs.readFile(`${result.dir}/manifest.json`)) as Manifest).values;
+        return {
+          result,
+          manifest: JSON.parse(await fs.readFile(`${result.dir}/manifest.json`)) as Manifest,
+        };
       };
 
-      it("lands in the manifest as false when the request leaves it out", async () => {
-        expect(await builtValues({})).toStrictEqual({ ship: false });
+      it("builds a blueprint whose Mandatory text variables have no value", async () => {
+        const { manifest } = await builtManifest(unsetFlow());
+
+        expect(manifest.settings?.variables).toEqual([
+          { name: "ticket", type: "text", options: [], mode: "mandatory" },
+          { name: "reviewer", type: "text", options: [], mode: "mandatory" },
+        ]);
       });
 
-      it("keeps a true the request gives", async () => {
-        expect(await builtValues({ ship: true })).toStrictEqual({ ship: true });
+      it("writes no values into the manifest, not even a true/false default", async () => {
+        const { manifest } = await builtManifest(shipFlow());
+
+        expect(manifest).not.toHaveProperty("values");
+        expect(manifest.settings?.variables).toEqual([
+          { name: "ship", type: "true/false", options: [], mode: "mandatory" },
+        ]);
       });
 
-      it("gives a variable an Agent defines before the Branch no entry", async () => {
-        expect(await builtValues({}, definedFlow())).toStrictEqual({});
+      it("keeps each {{name}} literal in the agent draft", async () => {
+        const { fs, deps } = setup({ flows: [unsetFlow()] });
+        const result = await buildVersion(v1, { name: "fix-login", repo }, deps);
+        if (!result.ok) throw new Error(`build failed: ${errorMessages(result).join("; ")}`);
+        const manifest = JSON.parse(await fs.readFile(`${result.dir}/manifest.json`)) as Manifest;
+        const file = oneSession(manifest).nodes.find((node) => node.id === "p1")?.file ?? "";
+
+        expect(await fs.readFile(`${result.dir}/${file}`)).toContain(
+          "Fix {{ticket}} for {{reviewer}}.",
+        );
+      });
+
+      it("records no values with the build", async () => {
+        const { result } = await builtManifest(unsetFlow());
+
+        expect(result.record).not.toHaveProperty("values");
+      });
+
+      it("takes no values in its request", () => {
+        expectTypeOf<BuildRequest>().not.toHaveProperty("values");
+        expectTypeOf<BuildInputs>().not.toHaveProperty("values");
       });
     });
   });
 
   describe("startBuild", () => {
-    const request = { name: "fix-login", repo, base: "main", values: { ticket: "FD-1" } };
+    const request = { name: "fix-login", repo, base: "main" };
 
     const savedV1 = (flows: FakeFlowStore) => {
       const saved = flows.load(v1);
@@ -829,7 +834,6 @@ describe("buildVersion", () => {
     const withRequest = (origin: BuildOrigin): BuildOrigin => ({
       ...origin,
       request: {
-        values: request.values,
         repo: request.repo,
         base: request.base,
         buildModel: "claude-haiku-4-5",
@@ -839,10 +843,9 @@ describe("buildVersion", () => {
 
     const requestOf = (
       name: string,
-      { values, repo, base, branch, buildModel, answers: given }: BuildInputs,
+      { repo, base, branch, buildModel, answers: given }: BuildInputs,
     ): BuildRequest => ({
       name,
-      values,
       ...(repo === undefined ? {} : { repo }),
       ...(base === undefined ? {} : { base }),
       ...(branch === undefined ? {} : { branch }),
@@ -913,7 +916,7 @@ describe("buildVersion", () => {
   });
 
   describe("runBuild", () => {
-    const request = { name: "fix-login", repo, base: "main", values: { ticket: "FD-1" } };
+    const request = { name: "fix-login", repo, base: "main" };
 
     const started = async (base: ReturnType<typeof setup>): Promise<StartedBuild> => {
       const result = base.progress.startPendingBuild({
@@ -1216,7 +1219,7 @@ describe("buildVersion", () => {
   });
 
   describe("runBuild through the build agents", () => {
-    const request = { name: "fix-login", repo, base: "main", values: { ticket: "FD-1" } };
+    const request = { name: "fix-login", repo, base: "main" };
     const dir = () => `${home}/workspaces/${firstId}`;
 
     const labelled = <T extends { label: string }>(node: T, label: string): T => ({
@@ -1252,7 +1255,6 @@ describe("buildVersion", () => {
           branchCreated: true,
           runLogScript: "flowdeck-run-log",
           workspaceRunScript: "flowdeck-workspace-run",
-          values: request.values,
         },
       });
       if (!laid.ok) throw new Error("the flow does not lay down");
@@ -1537,7 +1539,6 @@ describe("buildVersion", () => {
           runLogScript: "flowdeck-run-log",
           workspaceRunScript: "flowdeck-workspace-run",
           ...sessionBranch,
-          values: request.values,
         },
       });
       if (!laid.ok) throw new Error("the flow does not lay down");
@@ -1563,7 +1564,6 @@ describe("buildVersion", () => {
           buildId: firstId,
           repo,
           base: "main",
-          values: request.values,
           ...sessionBranch,
         },
         { type: "step", step: 3, status: "running", round: 1 },
@@ -2030,7 +2030,6 @@ describe("buildVersion", () => {
             branchCreated: true,
             runLogScript: "flowdeck-run-log",
             workspaceRunScript: "flowdeck-workspace-run",
-            values: request.values,
           },
         });
         if (!laid.ok) throw new Error("the flow does not lay down");
@@ -2072,7 +2071,6 @@ describe("buildVersion", () => {
             buildId: firstId,
             repo,
             base: "main",
-            values: request.values,
           },
           { type: "step", step: 3, status: "running", round: 1 },
           { type: "step", step: 3, status: "done", round: 1 },
@@ -2391,11 +2389,7 @@ describe("buildVersion", () => {
       const { progress, deps } = setup();
       const ends = endsOf(progress);
 
-      const result = await buildVersion(
-        v1,
-        { name: "fix-login", repo, values: { ticket: "FD-1" } },
-        deps,
-      );
+      const result = await buildVersion(v1, { name: "fix-login", repo }, deps);
 
       if (!result.ok) throw new Error(`build failed: ${errorMessages(result).join("; ")}`);
       expect(ends).toEqual([
@@ -2417,11 +2411,7 @@ describe("buildVersion", () => {
         startedAt: 1,
       });
 
-      const result = await buildVersion(
-        v1,
-        { name: "fix-login", repo, values: { ticket: "FD-1" } },
-        deps,
-      );
+      const result = await buildVersion(v1, { name: "fix-login", repo }, deps);
 
       expect(result.ok).toBe(true);
       expect((await builtOn(fs)).map((built) => built.name)).toEqual(["fix-login"]);
@@ -2433,11 +2423,7 @@ describe("buildVersion", () => {
       const unset: BuildConfig = {};
       const { flows, worktree, deps } = setup({ flows: [ticketFlow(unset)] });
 
-      const result = await buildVersion(
-        v1,
-        { name: "fix-login", repo, base: "main", values: { ticket: "FD-1" } },
-        deps,
-      );
+      const result = await buildVersion(v1, { name: "fix-login", repo, base: "main" }, deps);
 
       if (!result.ok) throw new Error(`build failed: ${errorMessages(result).join("; ")}`);
       expect(worktree.calls).toEqual([
@@ -2467,7 +2453,6 @@ describe("buildVersion", () => {
         {
           name: "fix-login",
           repo,
-          values: { ticket: "FD-1" },
           ...(given === undefined ? {} : { base: given }),
         },
         deps,
@@ -2495,7 +2480,7 @@ describe("buildVersion", () => {
     it("is recorded with the build", async () => {
       const { fs, deps } = setup({ flows: [ticketFlow({ ...ticketConfig, base: "release" })] });
 
-      await buildVersion(v1, { name: "fix-login", repo, values: { ticket: "FD-1" } }, deps);
+      await buildVersion(v1, { name: "fix-login", repo }, deps);
 
       expect((await containersOn(fs))[0]?.base).toBe("release");
     });
@@ -2513,7 +2498,6 @@ describe("buildVersion", () => {
       const given = {
         name: "fix-login",
         repo,
-        values: { ticket: "FD-1" },
         ...(branch === undefined ? {} : { branch }),
       };
       const started = await startBuild(releaseFlow(), given, t.deps);
@@ -2635,11 +2619,7 @@ describe("buildVersion", () => {
           branches: ["main", "feat-y"],
           checkedOut: { main: repo, "feat-y": "/work/feat-y-checkout" },
         });
-        const result = await buildVersion(
-          v1,
-          { name: "fix-login", repo, values: { ticket: "FD-1" }, branch },
-          deps,
-        );
+        const result = await buildVersion(v1, { name: "fix-login", repo, branch }, deps);
 
         expect(result).toEqual({ ok: false, errors: [{ rule: "build-branch", message }] });
         expect(progress.listPendingBuilds()).toEqual([]);
@@ -2654,7 +2634,7 @@ describe("buildVersion", () => {
       async (name) => {
         const { fs, worktree, deps } = setup();
 
-        const result = await buildVersion(v1, { name, repo, values: { ticket: "FD-1" } }, deps);
+        const result = await buildVersion(v1, { name, repo }, deps);
 
         expect(result.ok).toBe(false);
         expect(errorMessages(result)).not.toEqual([]);
@@ -2671,11 +2651,7 @@ describe("buildVersion", () => {
       );
       fs.calls.splice(0);
 
-      const result = await buildVersion(
-        v1,
-        { name: "fix-login", repo, values: { ticket: "FD-1" } },
-        deps,
-      );
+      const result = await buildVersion(v1, { name: "fix-login", repo }, deps);
 
       expect(result.ok).toBe(false);
       expect(errorMessages(result).join("\n")).toContain("fix-login");
@@ -2690,11 +2666,7 @@ describe("buildVersion", () => {
     ])("a repo that is %s, naming the folder", async (_label, state) => {
       const { fs, worktree, deps } = setup({ states: { [repo]: state } });
 
-      const result = await buildVersion(
-        v1,
-        { name: "fix-login", repo, values: { ticket: "FD-1" } },
-        deps,
-      );
+      const result = await buildVersion(v1, { name: "fix-login", repo }, deps);
 
       expect(result.ok).toBe(false);
       expect(errorMessages(result).join("\n")).toContain(repo);
@@ -2706,48 +2678,10 @@ describe("buildVersion", () => {
         flows: [ticketFlow({ base: "main" })],
       });
 
-      const result = await buildVersion(
-        v1,
-        { name: "fix-login", values: { ticket: "FD-1" } },
-        deps,
-      );
+      const result = await buildVersion(v1, { name: "fix-login" }, deps);
 
       expect(result.ok).toBe(false);
       expect(errorMessages(result)).not.toEqual([]);
-      await expectNothingDone(fs, worktree);
-    });
-
-    it.each<[string, Record<string, string>]>([
-      ["missing", {}],
-      ["empty", { ticket: "", reviewer: "" }],
-    ])("a text variable whose value is %s, naming every unset one", async (_label, values) => {
-      const { fs, worktree, deps } = setup({
-        flows: [
-          withConfig(
-            onMainFlow(
-              [
-                agent("p1", {
-                  settings: {
-                    instructions: `Fix {{ticket}} for {{reviewer}}. ${agentInstructions}`,
-                  },
-                }),
-              ],
-              [],
-            ),
-            ticketConfig,
-          ),
-        ],
-      });
-
-      const result = await buildVersion(v1, { name: "fix-login", repo, values }, deps);
-
-      expect(result).toEqual({
-        ok: false,
-        errors: [expect.objectContaining({ rule: "build-values" })],
-      });
-      const message = errorMessages(result).join("\n");
-      expect(message).toContain("ticket");
-      expect(message).toContain("reviewer");
       await expectNothingDone(fs, worktree);
     });
 
@@ -2767,7 +2701,7 @@ describe("buildVersion", () => {
 
       const building = buildVersion(
         v1,
-        { name: "fix-login", repo, values: { ticket: "FD-1" } },
+        { name: "fix-login", repo },
         { ...deps, signal: stopping.signal },
       );
 
@@ -2797,7 +2731,7 @@ describe("buildVersion", () => {
     it("builds the chosen version and records it with its flow version", async () => {
       const { fs, deps } = twoVersions();
 
-      const result = await buildVersion(v1, { name: "fix-login", repo, values: {} }, deps);
+      const result = await buildVersion(v1, { name: "fix-login", repo }, deps);
 
       if (!result.ok) throw new Error("build failed");
       expect((await builtOn(fs)).map((build) => build.id)).toEqual([result.record.id]);
@@ -2816,7 +2750,7 @@ describe("buildVersion", () => {
       const latest = flows.loadLatest();
       if (latest === null) throw new Error("nothing saved");
 
-      const result = await buildVersion(latest, { name: "fix-login", repo, values: {} }, deps);
+      const result = await buildVersion(latest, { name: "fix-login", repo }, deps);
 
       if (!result.ok) throw new Error("build failed");
       expect(result.record.source).toEqual({ flowId: "flow-1", version: 2 });
@@ -2827,12 +2761,8 @@ describe("buildVersion", () => {
     it("gives each version its own build", async () => {
       const { fs, deps } = twoVersions();
 
-      const one = await buildVersion(v1, { name: "one", repo, values: {} }, deps);
-      const two = await buildVersion(
-        { flowId: "flow-1", version: 2 },
-        { name: "two", repo, values: {} },
-        deps,
-      );
+      const one = await buildVersion(v1, { name: "one", repo }, deps);
+      const two = await buildVersion({ flowId: "flow-1", version: 2 }, { name: "two", repo }, deps);
 
       if (!one.ok || !two.ok) throw new Error("build failed");
       expect([one.record.source, two.record.source]).toEqual([
@@ -2844,7 +2774,7 @@ describe("buildVersion", () => {
   });
 
   describe("the build's snapshot", () => {
-    const request = { name: "fix-login", repo, base: "main", values: { ticket: "FD-1" } };
+    const request = { name: "fix-login", repo, base: "main" };
 
     const labelled = (label: string): Flow => {
       const base = ticketFlow({});
@@ -2951,7 +2881,7 @@ describe("buildVersion", () => {
   });
 
   describe("a host that uses a library", () => {
-    const request = { name: "fix-login", repo, base: "main", values: {} };
+    const request = { name: "fix-login", repo, base: "main" };
     const host = (label = "Android App") =>
       withConfig(onMainFlow([libraryNode(label)], []), ticketConfig);
 
@@ -3003,7 +2933,7 @@ describe("buildVersion", () => {
       const frozen = t.progress.buildSnapshot({ pendingId: started.pendingId })?.flow;
       expect(nodeIn(frozen, "android-app-plan")?.label).toBe("Planner");
       expect(frozen?.nodes.filter((node) => node.type === "library")).toEqual([]);
-      expect(frozen?.settings).toEqual(flowSettings);
+      expect(frozen?.settings).toEqual({ ...flowSettings, variables: [] });
     });
 
     it("keeps the old Agent label in the build after the library is changed and saved", async () => {
@@ -3027,7 +2957,7 @@ describe("buildVersion", () => {
         nodes: [
           trigger("canvas-start"),
           agent("review", {
-            settings: { produces: [{ variable: "approved", yesIf: "fine", noIf: "broken" }] },
+            settings: { produces: [{ variable: "approved", trueIf: "fine", falseIf: "broken" }] },
           }),
           branch("decide", "approved"),
           output("canvas-stop"),
@@ -3035,8 +2965,8 @@ describe("buildVersion", () => {
         wires: [
           thenWire("canvas-start", "review"),
           thenWire("review", "decide"),
-          wire("decide", "yes", "canvas-stop", "in"),
-          wire("decide", "no", "canvas-stop", "in"),
+          wire("decide", "true", "canvas-stop", "in"),
+          wire("decide", "false", "canvas-stop", "in"),
         ],
         containers: [],
         settings: flowSettings,
@@ -3186,7 +3116,7 @@ describe("buildVersion", () => {
   });
 
   describe("only the main flow", () => {
-    const request = { name: "fix-login", repo, base: "main", values: { ticket: "FD-1" } };
+    const request = { name: "fix-login", repo, base: "main" };
 
     const withExtras = (base: Flow, nodes: Flow["nodes"], wires: Flow["wires"] = []): Flow =>
       withConfig(intoSession(base, nodes, wires), ticketConfig);
@@ -3212,7 +3142,6 @@ describe("buildVersion", () => {
           branchCreated: true,
           runLogScript: "flowdeck-run-log",
           workspaceRunScript: "flowdeck-workspace-run",
-          values: request.values,
         },
       });
       if (!laid.ok) throw new Error("the flow does not lay down");
@@ -3326,7 +3255,6 @@ describe("buildVersion", () => {
     const web = "/repos/web";
     const request: BuildRequest = {
       name: "fix-login",
-      values: {},
       branch: { mode: "new", name: "flowdeck/fix-login", base: "main" },
     };
     const everyRepo: Record<string, FolderState> = {
@@ -3571,7 +3499,7 @@ describe("buildVersion", () => {
           { name: "web", repo: "/elsewhere", branch: "release" },
         ]);
         const t = setup({ flows: [oneSession], branches: ["main", "develop", "feat-y"] });
-        const given: BuildRequest = { name: "fix-login", repo, base: "main", values: {}, branch };
+        const given: BuildRequest = { name: "fix-login", repo, base: "main", branch };
 
         const started = await startBuild(oneSession, given, t.deps);
         if ("kind" in started)
@@ -3659,7 +3587,6 @@ describe("buildVersion", () => {
     it("refuses a workspace with no session container", async () => {
       const { worktree, fs, result } = await built(sessionsWorkflow([]), everyRepo, {
         name: "fix-login",
-        values: {},
       });
 
       expect(result).toEqual(expect.objectContaining({ ok: false }));
@@ -3685,7 +3612,7 @@ describe("buildVersion", () => {
   });
 
   describe("the build bridge", () => {
-    const request = { name: "fix-login", repo, base: "main", values: {} };
+    const request = { name: "fix-login", repo, base: "main" };
 
     const sessionPart = (id: string) => ({
       nodes: [trigger(`${id}-start`), agent(`${id}-a`), output(`${id}-stop`)],
@@ -3782,22 +3709,23 @@ describe("buildVersion", () => {
 });
 
 describe("buildInputsSchema", () => {
-  const values = { ticket: "FD-1" };
-
   it.each([
-    ["no branch, as saved before builds chose one", { values, repo, base: "main" }],
-    [
-      "a new branch",
-      { values, repo, branch: { mode: "new", name: "flowdeck/fix-login", base: "main" } },
-    ],
-    ["an existing branch", { values, repo, branch: { mode: "existing", name: "feat-y" } }],
+    ["no branch, as saved before builds chose one", { repo, base: "main" }],
+    ["a new branch", { repo, branch: { mode: "new", name: "flowdeck/fix-login", base: "main" } }],
+    ["an existing branch", { repo, branch: { mode: "existing", name: "feat-y" } }],
   ])("reads inputs with %s", (_label, inputs) => {
     expect(buildInputsSchema.parse(inputs)).toEqual(inputs);
   });
 
+  it("drops the values an older build's inputs kept", () => {
+    expect(
+      buildInputsSchema.parse({ values: { ticket: "FD-1", ship: false }, repo, base: "main" }),
+    ).toEqual({ repo, base: "main" });
+  });
+
   it("refuses a branch of an unknown mode", () => {
     expect(
-      buildInputsSchema.safeParse({ values, branch: { mode: "remote", name: "feat-y" } }).success,
+      buildInputsSchema.safeParse({ branch: { mode: "remote", name: "feat-y" } }).success,
     ).toBe(false);
   });
 });
@@ -3810,7 +3738,6 @@ describe("buildResumeOf", () => {
     buildId: "b1",
     repo: "/repo",
     base: "main",
-    values: {},
   };
   const step = (n: 1 | 2 | 3 | 4 | 5, status: "running" | "done", round?: number): BuildEvent => ({
     type: "step",

@@ -53,7 +53,6 @@ async function buildOnce(flow: Flow, index: number): Promise<Outcome> {
   try {
     const built = await engine.saveAndEndBuild(flow, {
       name: "consistency",
-      values: { ticket: "Add a farewell function" },
       buildModel: "haiku",
     });
     const report = buildReportSchema.parse(built.outcome.report);

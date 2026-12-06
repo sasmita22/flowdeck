@@ -55,6 +55,24 @@ export const containerHubLine = (ws: string): string =>
     shellQuote(ws),
   ].join(" ");
 
+export const runVariableLine = (ws: string, name: string, value: string): string =>
+  [
+    "node",
+    shellQuote(`${ws}/${flowdeckPluginFolder}/${workspaceRunFile}`),
+    "variable",
+    shellQuote(ws),
+    shellQuote(name),
+    shellQuote(value),
+  ].join(" ");
+
+export const runVariablesLine = (ws: string): string =>
+  [
+    "node",
+    shellQuote(`${ws}/${flowdeckPluginFolder}/${workspaceRunFile}`),
+    "variables",
+    shellQuote(ws),
+  ].join(" ");
+
 export const runCloseLine = (ws: string): string =>
   [
     "node",
@@ -141,6 +159,7 @@ const commandSkills = (ws: string): BuildFile[] => {
         "   - Never dispatch a step of a session container yourself. If its session is not started, run the start line `next` prints for it, once; that container's own session runs its steps.",
         "   - Ask each Gate and Loop question of the workspace container in this chat, worded as its orchestrator skill words it.",
         "   - If `open` or `next` prints a `Run choices: …` line, those are the run's choices: apply them to the workspace container's Gates and Branches as its orchestrator skill words the `Run choices:` text.",
+        `   - At the start of the run, record each \`name=value\` of that \`Run choices:\` line with \`${run("variable")} <name> <value>\`, then ask the user for each value the workspace container's orchestrator skill says to ask for at the start of the run, and record each answer the same way.`,
         "   - If a call is blocked, show the reason and do what it says.",
         `   - When every step \`next\` lists belongs to a session container whose session is started, end your turn; each container's session messages you one line when its run ends. On each message, read \`$${sessionStatesVariable}\`, then:`,
         "     - `<slug> finished`: run `next` again.",

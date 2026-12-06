@@ -22,11 +22,13 @@ import {
   containerRoundLine,
   containerStartLine,
   runCloseLine,
+  runVariableLine,
 } from "../src/core/compiler/flowdeck-plugin.js";
 import { sessionEnvNames } from "../src/core/compiler/hook-settings.js";
 import { markerOf } from "../src/core/run/agent-calls.js";
 import {
   afterStep,
+  answerOf,
   containerSessionRefusal,
   decide,
   endContainer,
@@ -81,6 +83,8 @@ import {
 } from "../src/core/run/workspace.js";
 import { runChoices, runChoicesLine } from "../src/core/run/run-choices.js";
 import { runStop } from "../src/core/run/stop-marker.js";
+import { checkedValue, producedValues, runValues } from "../src/core/run/run-variables.js";
+import type { VariableValues } from "../src/core/flow/variables.js";
 import { fullEventLines } from "../src/core/run/workspace-reader.js";
 import { withRunLock, withRunLockAsync } from "./run-lock.js";
 
@@ -122,6 +126,25 @@ const readState = (ws: string, name: string): RunState =>
 const writeState = (ws: string, state: RunState): void => {
   replace(statePath(ws, state.ticket), canonicalJson(state));
   replace(`${runFolder(ws, state.ticket)}/state.md`, renderStateMd(state));
+};
+
+const variablesPath = (ws: string, name: string) => `${runFolder(ws, name)}/variables.json`;
+
+const readValues = (ws: string, name: string): VariableValues => {
+  const path = variablesPath(ws, name);
+  if (!existsSync(path)) return {};
+  const values: unknown = JSON.parse(readFileSync(path, "utf8"));
+  if (!isRecord(values)) return {};
+  return Object.fromEntries(
+    Object.entries(values).filter(
+      (entry): entry is [string, string | boolean] =>
+        typeof entry[1] === "string" || typeof entry[1] === "boolean",
+    ),
+  );
+};
+
+const recordValues = (ws: string, name: string, values: VariableValues): void => {
+  replace(variablesPath(ws, name), canonicalJson({ ...readValues(ws, name), ...values }));
 };
 
 const activeName = (ws: string): string | undefined =>
@@ -347,7 +370,11 @@ async function outcome(ws: string): Promise<void> {
   const node = marker.nodeId;
   if (!flow.steps.some((step) => step.node === node && step.type === "agent")) return;
   const ok = payload["hook_event_name"] === "PostToolUse";
+  const answer = ok ? answerOf(payload) : undefined;
+  const rows = flow.steps.find((step) => step.node === node)?.produces ?? [];
+  const produced = answer === undefined ? {} : producedValues(answer, rows, flow.variables ?? []);
   await withRunLockAsync(runFolder(ws, name), async () => {
+    if (Object.keys(produced).length > 0) recordValues(ws, name, produced);
     writeState(ws, afterStep(flow, readState(ws, name), { node, ok }));
     await writeSessionStates(
       ws,
@@ -662,8 +689,9 @@ async function reportContainer(ws: string, slug?: string, end?: string): Promise
       );
     }
     const events = eventsOf(ws, ticket);
-    if (ended === "finished" && !reachedStop(flow, slug, events)) {
-      const loop = openLoop(flow, slug, events);
+    const values = readValues(ws, ticket);
+    if (ended === "finished" && !reachedStop(flow, slug, events, values)) {
+      const loop = openLoop(flow, slug, events, values);
       throw new Refusal(
         loop === undefined
           ? `Container ${slug} has not reached its Stop step, so it is not finished; go on with its next step`
@@ -720,6 +748,22 @@ async function recordRound(
     );
     return `Recorded ${decided} for Loop NODE ${loop}. Go on as the Loop's step line says.`;
   });
+}
+
+function recordVariable(ws: string, name?: string, raw?: string): string {
+  if (name === undefined || raw === undefined) {
+    throw new Refusal(
+      `variable needs a name and a value, as in ${runVariableLine(ws, "<name>", "<value>")}`,
+    );
+  }
+  const ticket = activeName(ws);
+  if (ticket === undefined) throw new Refusal("No run is in progress");
+  const declared = (readFlow(ws).variables ?? []).find((variable) => variable.name === name);
+  if (declared === undefined) throw new Refusal(`The blueprint declares no variable ${name}`);
+  const checked = checkedValue(declared, raw);
+  if (!checked.ok) throw new Refusal(checked.reason);
+  withRunLock(runFolder(ws, ticket), () => recordValues(ws, ticket, { [name]: checked.value }));
+  return `Recorded ${name}=${String(checked.value)}`;
 }
 
 async function restartContainers(ws: string, ticket: string): Promise<string[]> {
@@ -887,6 +931,12 @@ const commands: Record<string, (ws: string, args: string[]) => Promise<string>> 
   },
   report: async (ws, [slug, end]) => reportContainer(ws, slug, end),
   round: async (ws, [slug, loop, decision]) => recordRound(ws, slug, loop, decision),
+  variable: async (ws, [name, raw]) => recordVariable(ws, name, raw),
+  variables: async (ws) => {
+    const ticket = activeName(ws);
+    if (ticket === undefined) throw new Refusal("No run is in progress");
+    return JSON.stringify(runValues(readFlow(ws).variables ?? [], readValues(ws, ticket)));
+  },
   hub: async (ws) => {
     const ticket = activeName(ws);
     if (ticket === undefined) throw new Refusal("No run is in progress");

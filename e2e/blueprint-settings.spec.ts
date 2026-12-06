@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { controlTestIds } from "../src/app/renderer/test-ids.js";
+import { blueprintVariableTestIds, controlTestIds } from "../src/app/renderer/test-ids.js";
 import { type LaunchedApp } from "../scripts/drive.js";
 import { launchWithFakeClaude } from "./fake-claude.js";
 import { endSessionsOfHome } from "./own-sessions.js";
@@ -24,7 +24,7 @@ test.afterEach(async () => {
   }
 });
 
-test("Blueprint settings show the build model and permission mode, and no budget, allowed tools or connectors", async () => {
+test("Blueprint settings show the build model, permission mode and variables, and no budget, allowed tools or connectors", async () => {
   launched = await launchWithFakeClaude({ home, logPath: test.info().outputPath("app.log") });
   const { window } = launched;
   await window.getByTestId(controlTestIds.sessionSettings).click();
@@ -37,6 +37,7 @@ test("Blueprint settings show the build model and permission mode, and no budget
   await expect(
     settings.getByRole("combobox", { name: "Permission mode", exact: true }),
   ).toBeVisible();
+  await expect(settings.getByTestId(blueprintVariableTestIds.add)).toBeVisible();
 
   for (const removed of ["budget", "allowed-tools", "connectors"]) {
     await expect(window.locator(`[data-testid$="-${removed}"]`)).toHaveCount(0);

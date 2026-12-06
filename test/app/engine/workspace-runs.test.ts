@@ -80,7 +80,6 @@ const deps = (repo: string): BuildDeps["workspace"] => ({
   base: "main",
   branch: "flowdeck/fix-login",
   branchCreated: true,
-  values: {},
   runLogScript: "flowdeck-run-log",
   workspaceRunScript: "flowdeck-workspace-run",
 });

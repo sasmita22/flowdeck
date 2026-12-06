@@ -1,4 +1,3 @@
-import type { VariableValues } from "../../core/flow/variables.js";
 import type { ActivityEntry } from "../../core/run/activity.js";
 import type { BuildProgressEntry } from "../../core/run/build-progress.js";
 import type { WorkspaceRunDetail } from "../../core/run/listing.js";
@@ -73,7 +72,6 @@ export type EngineMessage = EngineResponse | EnginePush;
 export type AssistantReadBuild = {
   repo: string | null;
   base: string | null;
-  values: VariableValues | null;
   workspace: { path: string; exists: boolean; tree: string[] };
   worktree: {
     path: string;

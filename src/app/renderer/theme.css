@@ -1246,14 +1246,18 @@ body,
   pointer-events: none;
 }
 
-.fd-port-label-yes {
+.fd-port-label-right {
   top: -14px;
   left: 6px;
 }
 
-.fd-port-label-no {
+.fd-port-label-bottom {
   top: 6px;
   left: 8px;
+}
+
+.fd-port-label-stale {
+  color: var(--c-human);
 }
 
 .fd-rename {

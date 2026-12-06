@@ -172,6 +172,7 @@ describe("dropping every build, run and build-progress table", () => {
     expect(db.prepare("SELECT name FROM migrations ORDER BY name").pluck().all()).toEqual([
       ...before.migrations,
       `${migrationName}.sql`,
+      "032_branch_true_false.sql",
     ]);
   });
 

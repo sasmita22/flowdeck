@@ -19,7 +19,7 @@
         "y": 0
       },
       "settings": {
-        "variable": ""
+        "variable": "ticket"
       }
     },
     {
@@ -98,7 +98,7 @@
       "kind": "then",
       "from": {
         "node": "ife2e",
-        "port": "yes"
+        "port": "true"
       },
       "to": {
         "node": "done",
@@ -158,6 +158,14 @@
   ],
   "settings": {
     "buildModel": "sonnet",
-    "permissionMode": "default"
+    "permissionMode": "default",
+    "variables": [
+      {
+        "name": "ticket",
+        "type": "text",
+        "options": [],
+        "mode": "mandatory"
+      }
+    ]
   }
 }

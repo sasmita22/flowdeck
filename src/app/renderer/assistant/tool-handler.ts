@@ -27,6 +27,7 @@ import {
   deleteNodes,
   moveNodes,
   updateNode,
+  updateSettings,
   type Command,
 } from "../canvas/commands.js";
 import { tidyMoves } from "../canvas/layout.js";
@@ -147,6 +148,8 @@ export function createToolHandler({
       }
       case "delete_connection":
         return { command: deleteConnections(flow, [edit.connectionId]) };
+      case "set_variables":
+        return { command: updateSettings(edit.settings) };
     }
   };
 

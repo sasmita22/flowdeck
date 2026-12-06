@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  agentProduceRowTestIds,
   agentProducesAddTestId,
   agentProducesTestId,
-  branchVariableExistingTestId,
+  branchPortTestIds,
   blueprintVariableTestIds,
   branchVariableTestId,
   buildDialogTestIds,
@@ -10,7 +11,6 @@ import {
   controlTestIds,
   pageTestIds,
   paletteTestId,
-  produceRowTestIds,
   readoutTestIds,
 } from "../../../src/app/renderer/test-ids.js";
 import { NodeType } from "../../../src/core/flow/schema.js";
@@ -80,7 +80,7 @@ describe("test ids", () => {
     ]);
   });
 
-  it("names the Build dialog's controls, one per found variable, and its refusal", () => {
+  it("names the Build dialog's controls and its refusal", () => {
     expect(buildDialogTestIds).toMatchObject({
       dialog: "build-dialog",
       name: "build-dialog-name",
@@ -97,7 +97,6 @@ describe("test ids", () => {
       branchName: "build-dialog-branch-name",
       refusal: "build-dialog-refusal",
     });
-    expect(buildDialogTestIds.variable("ticket")).toBe("build-dialog-variable-ticket");
     expect(buildDialogTestIds.existingBranch("feat-y")).toBe("build-dialog-existing-branch-feat-y");
   });
 
@@ -268,15 +267,62 @@ describe("test ids", () => {
 
   it("names the Branch variable picker and the Doctor's worktree list", () => {
     expect(branchVariableTestId).toBe("node-setting-variable");
-    expect(branchVariableExistingTestId).toBe("node-setting-variable-existing");
     expect(agentProducesTestId).toBe("node-setting-produces");
     expect(agentProducesAddTestId).toBe("node-setting-produces-add");
     expect(pageTestIds.doctorWorktrees).toBe("doctor-worktrees");
   });
 
-  it("names the blueprint's variables list and each variable on it", () => {
-    expect(blueprintVariableTestIds.list).toBe("blueprint-variables");
-    expect(blueprintVariableTestIds.variable("approved")).toBe("blueprint-variable-approved");
+  it("names each field of an Agent's produce row by its index, and an enum row's if by its option", () => {
+    expect([
+      agentProduceRowTestIds.variable(0),
+      agentProduceRowTestIds.trueIf(0),
+      agentProduceRowTestIds.falseIf(1),
+      agentProduceRowTestIds.if(2, "bug"),
+      agentProduceRowTestIds.write(3),
+      agentProduceRowTestIds.remove(1),
+    ]).toEqual([
+      "node-setting-produces-0-variable",
+      "node-setting-produces-0-true-if",
+      "node-setting-produces-1-false-if",
+      "node-setting-produces-2-if-bug",
+      "node-setting-produces-3-write",
+      "node-setting-produces-1-remove",
+    ]);
+  });
+
+  it("names each Branch exit's port and label by its value: true, false, an enum option or else", () => {
+    const exits = ["true", "false", "small", "else"];
+
+    expect(exits.map((exit) => branchPortTestIds.port("b", exit))).toEqual([
+      "port-b-true",
+      "port-b-false",
+      "port-b-small",
+      "port-b-else",
+    ]);
+    expect(exits.map((exit) => branchPortTestIds.label("b", exit))).toEqual([
+      "port-label-b-true",
+      "port-label-b-false",
+      "port-label-b-small",
+      "port-label-b-else",
+    ]);
+  });
+
+  it("names the blueprint's variables editor, each field of a row by its index, and its add and remove buttons", () => {
+    expect(blueprintVariableTestIds.list).toBe("settings-variables");
+    expect(blueprintVariableTestIds.add).toBe("settings-variables-add");
+    expect(
+      (["name", "type", "options", "mode", "default"] as const).map((field) =>
+        blueprintVariableTestIds.field(2, field),
+      ),
+    ).toEqual([
+      "settings-variables-2-name",
+      "settings-variables-2-type",
+      "settings-variables-2-options",
+      "settings-variables-2-mode",
+      "settings-variables-2-default",
+    ]);
+    expect(blueprintVariableTestIds.remove(1)).toBe("settings-variables-1-remove");
+    expect(blueprintVariableTestIds).not.toHaveProperty("variable");
   });
 
   it("gives every control its own id, and a parameterised id its own id per value", () => {
@@ -287,12 +333,28 @@ describe("test ids", () => {
       buildDialogTestIds,
       {
         branchVariableTestId,
-        branchVariableExistingTestId,
         agentProducesTestId,
         agentProducesAddTestId,
       },
-      [0, 1].flatMap((index) => Object.values(produceRowTestIds).map((id) => id(index))),
-      blueprintVariableTestIds,
+      [0, 1].flatMap((index) => [
+        agentProduceRowTestIds.variable(index),
+        agentProduceRowTestIds.trueIf(index),
+        agentProduceRowTestIds.falseIf(index),
+        agentProduceRowTestIds.if(index, "bug"),
+        agentProduceRowTestIds.if(index, "feature"),
+        agentProduceRowTestIds.write(index),
+        agentProduceRowTestIds.remove(index),
+      ]),
+      [
+        blueprintVariableTestIds.list,
+        blueprintVariableTestIds.add,
+        ...[0, 1].flatMap((index) => [
+          ...(["name", "type", "options", "mode", "default"] as const).map((field) =>
+            blueprintVariableTestIds.field(index, field),
+          ),
+          blueprintVariableTestIds.remove(index),
+        ]),
+      ],
       {
         containerFrame: containerTestIds.frame,
         nameField: (id: string) => containerTestIds.field(id, "name"),

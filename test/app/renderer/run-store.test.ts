@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import type { FlowdeckBridge } from "../../../src/app/preload/bridge.js";
 import { createCanvasStore } from "../../../src/app/renderer/canvas/store.js";
 import {
@@ -13,12 +13,10 @@ import {
   selectKeptNotes,
   selectLiveRun,
   selectRunningCount,
-  variableGroups,
+  type RunState,
 } from "../../../src/app/renderer/run-store.js";
 import { createSaveStore, type SaveBridge } from "../../../src/app/renderer/save-store.js";
 import type { BuildConfig, Flow } from "../../../src/core/flow/schema.js";
-import { blueprintVariables, type FoundVariable } from "../../../src/core/flow/variables.js";
-import { unknownLibraries } from "../../../src/core/flow/libraries.js";
 import { recommendedBranch } from "../../../src/core/run/branch-name.js";
 import {
   agent,
@@ -84,12 +82,7 @@ const configured = (buildConfig: BuildConfig, buildModel = "sonnet"): Flow => {
 
 const shopRepo: BuildConfig = { repo: "/code/shop" };
 
-const found: FoundVariable[] = [
-  { name: "ship", kind: "yes-no", nodeIds: ["decide"] },
-  { name: "ticket", kind: "text", nodeIds: ["plan"] },
-];
-
-const fromCard = { flowId: "flow-b", version: 4, buildConfig: shopRepo, variables: found };
+const fromCard = { flowId: "flow-b", version: 4, buildConfig: shopRepo };
 
 const built = { kind: "built", id: "b-0f3a9c2e", hash: "h1", dir: "/fd/workspaces/b-0f3a9c2e" };
 
@@ -192,7 +185,7 @@ const makeDirty = (canvas: ReturnType<typeof createCanvasStore>) =>
   canvas.getState().drop("gate", { x: 200, y: 0 });
 
 describe("the Build dialog", () => {
-  it("opens from the canvas on the saved version, prefilled with the blueprint's repo, base and defaults", async () => {
+  it("opens from the canvas on the saved version, prefilled with the blueprint's repo and base, with no variable fields", async () => {
     const { bridge, run, calls } = await setup({
       latest: configured({ ...shopRepo, base: "dev" }),
     });
@@ -207,8 +200,6 @@ describe("the Build dialog", () => {
       name: "",
       repo: "/code/shop",
       base: "dev",
-      variables: found,
-      values: { ship: false },
       buildModel: "sonnet",
       branches: ["main"],
       checkedOut: {},
@@ -286,35 +277,26 @@ describe("the Build dialog", () => {
       version: 4,
       repo: "/code/shop",
       base: "trunk",
-      variables: found,
-      values: { ship: false },
     });
   });
 
   it("leaves the base empty when the blueprint names no repo", async () => {
     const { bridge, run } = await setup({ built: configured({}) });
 
-    await run
-      .getState()
-      .openBuild({ flowId: "flow-b", version: 4, buildConfig: {}, variables: [] });
+    await run.getState().openBuild({ flowId: "flow-b", version: 4, buildConfig: {} });
 
     expect(bridge.defaultBranch).not.toHaveBeenCalled();
     expect(run.getState().buildDialog).toMatchObject({ repo: "", base: "" });
   });
 
-  it("cannot build until the name, repo, base and every text value are set", async () => {
+  it("cannot build until the name, repo and base are set", async () => {
     const { run } = await setup();
     await run.getState().openBuild(fromCard);
     const canBuild = () => selectCanBuild(run.getState());
 
     expect(canBuild()).toBe(false);
     run.getState().editBuild({ name: "fix-login" });
-    expect(canBuild()).toBe(false);
-    run.getState().setValue("ticket", "FD-1");
     expect(canBuild()).toBe(true);
-    run.getState().setValue("ticket", "");
-    expect(canBuild()).toBe(false);
-    run.getState().setValue("ticket", "FD-1");
     run.getState().editBuild({ base: "" });
     expect(canBuild()).toBe(false);
     run.getState().editBuild({ base: "main", repo: "" });
@@ -327,11 +309,10 @@ describe("the Build dialog", () => {
     expect(selectCanBuild(run.getState())).toBe(false);
   });
 
-  it("builds with the name, repo, base and values, and closes", async () => {
+  it("builds with the name, repo and base, sending no values, and closes", async () => {
     const { bridge, run } = await setup({ built: configured(shopRepo) });
     await run.getState().openBuild(fromCard);
     run.getState().editBuild({ name: "fix-login" });
-    run.getState().setValue("ticket", "FD-1");
 
     await expect(run.getState().confirmBuild()).resolves.toBe("b-0f3a9c2e");
 
@@ -342,7 +323,6 @@ describe("the Build dialog", () => {
       repo: "/code/shop",
       base: "main",
       branch: { mode: "new", name: "flowdeck/fix-login", base: "main" },
-      values: { ship: false, ticket: "FD-1" },
       buildModel: "sonnet",
     });
     expect(run.getState()).toMatchObject({ buildDialog: null, error: null });
@@ -352,7 +332,6 @@ describe("the Build dialog", () => {
     const { bridge, run } = await setup();
     await run.getState().openBuild(fromCard);
     run.getState().editBuild({ name: "fix-login", buildModel: "haiku" });
-    run.getState().setValue("ticket", "FD-1");
 
     await run.getState().confirmBuild();
 
@@ -377,49 +356,37 @@ describe("the Build dialog", () => {
     expect(run.getState().buildDialog?.buildModel).toBe("haiku");
   });
 
-  it("asks for the same found variables from the canvas and from the blueprint's card", async () => {
+  it("opens with no variable fields from the canvas and from the blueprint's card", async () => {
     const { run } = await setup({ latest: configured(shopRepo) });
-    const asked = () =>
-      run.getState().buildDialog?.variables.map(({ name, kind }) => ({ name, kind }));
 
     await run.getState().openBuild();
-    const fromCanvas = asked();
+    const fromCanvas = run.getState().buildDialog;
     run.getState().cancelBuild();
     await run.getState().openBuild(fromCard);
 
-    expect(fromCanvas).toEqual([
-      { name: "ship", kind: "yes-no" },
-      { name: "ticket", kind: "text" },
-    ]);
-    expect(asked()).toEqual(fromCanvas);
-    expect(run.getState().buildDialog?.values).toEqual({ ship: false });
+    for (const dialog of [fromCanvas, run.getState().buildDialog]) {
+      expect(dialog).not.toHaveProperty("variables");
+      expect(dialog).not.toHaveProperty("values");
+    }
   });
 
-  it("refuses to build while a text value is empty, naming it, and builds nothing", async () => {
-    const { bridge, run } = await setup();
-    await run.getState().openBuild(fromCard);
-    run.getState().editBuild({ name: "fix-login" });
-
-    expect(selectCanBuild(run.getState())).toBe(false);
-    expect(selectBuildRefusal(run.getState())).toBe("Give a value for ticket");
-    await expect(run.getState().confirmBuild()).resolves.toBeNull();
-    expect(bridge.buildVersion).not.toHaveBeenCalled();
-
-    run.getState().setValue("ticket", "FD-1");
-
-    expect(selectBuildRefusal(run.getState())).toBeNull();
-    expect(selectCanBuild(run.getState())).toBe(true);
-  });
-
-  it("can build a blueprint with no found variables", async () => {
-    const { bridge, run } = await setup();
-    await run.getState().openBuild({ ...fromCard, variables: [] });
+  it("builds a blueprint whose text variable has no value, refusing nothing", async () => {
+    const { bridge, run } = await setup({ latest: configured(shopRepo) });
+    await run.getState().openBuild();
     run.getState().editBuild({ name: "fix-login" });
 
     expect(selectCanBuild(run.getState())).toBe(true);
     expect(selectBuildRefusal(run.getState())).toBeNull();
     await run.getState().confirmBuild();
-    expect(bridge.buildVersion).toHaveBeenCalledWith(expect.objectContaining({ values: {} }));
+    expect(bridge.buildVersion).toHaveBeenCalledTimes(1);
+    expect(bridge.buildVersion.mock.calls[0]?.[0]).not.toHaveProperty("values");
+  });
+
+  it("takes no variables to open and has no way to set a value", () => {
+    expectTypeOf<NonNullable<Parameters<RunState["openBuild"]>[0]>>().not.toHaveProperty(
+      "variables",
+    );
+    expectTypeOf<RunState>().not.toHaveProperty("setValue");
   });
 
   it("does not build while it cannot", async () => {
@@ -442,7 +409,6 @@ describe("the Build dialog", () => {
     const { bridge, run } = await setup();
     await run.getState().openBuild(fromCard);
     run.getState().editBuild({ name: "fix-login" });
-    run.getState().setValue("ticket", "FD-1");
     bridge.buildVersion.mockResolvedValueOnce({ kind: "error", message });
 
     await expect(run.getState().confirmBuild()).resolves.toBeNull();
@@ -454,7 +420,6 @@ describe("the Build dialog", () => {
     const { bridge, run } = await setup();
     await run.getState().openBuild(fromCard);
     run.getState().editBuild({ name: "fix-login" });
-    run.getState().setValue("ticket", "FD-1");
     bridge.buildVersion.mockResolvedValueOnce({ kind: "error", message: "taken" });
     await run.getState().confirmBuild();
 
@@ -467,7 +432,6 @@ describe("the Build dialog", () => {
     const { bridge, run } = await setup();
     await run.getState().openBuild(fromCard);
     run.getState().editBuild({ name: "fix-login" });
-    run.getState().setValue("ticket", "FD-1");
     bridge.buildVersion.mockResolvedValueOnce({ kind: "started", pendingId: "pb-7" });
 
     await expect(run.getState().confirmBuild()).resolves.toBe("pb-7");
@@ -484,7 +448,6 @@ describe("the Build dialog", () => {
     const { bridge, run } = await setup();
     await run.getState().openBuild(fromCard);
     run.getState().editBuild({ name: "fix-login" });
-    run.getState().setValue("ticket", "FD-1");
     const problems = [{ node: "agent-1", field: "text", text: "Write the prompt." }];
     bridge.buildVersion.mockResolvedValueOnce({ kind: "error", message: "Not built", problems });
 
@@ -533,7 +496,6 @@ describe("the Build dialog's confirm step", () => {
     const opened = await setup({ built });
     await opened.run.getState().openBuild(fromCard);
     opened.run.getState().editBuild({ name: "fix-login" });
-    opened.run.getState().setValue("ticket", "FD-1");
     return opened;
   };
 
@@ -670,7 +632,7 @@ describe("the Build dialog on a workflow with two session containers", () => {
 
   it("builds without a repo or base and sends only a new branch name", async () => {
     const { bridge, run } = await setup({ built: onMainFlowTwoSessions() });
-    await run.getState().openBuild({ ...fromCard, buildConfig: {}, variables: [] });
+    await run.getState().openBuild({ ...fromCard, buildConfig: {} });
     run.getState().editBuild({ name: "fix-login", branchMode: "existing" });
 
     expect(selectCanBuild(run.getState())).toBe(true);
@@ -703,7 +665,7 @@ describe("the Build dialog on a workspace with no session container", () => {
 
   it("builds with no repo and no branch, and sends neither", async () => {
     const { bridge, run } = await setup({ built: workspaceOnly() });
-    await run.getState().openBuild({ ...fromCard, buildConfig: {}, variables: [] });
+    await run.getState().openBuild({ ...fromCard, buildConfig: {} });
     run.getState().editBuild({ name: "notes" });
 
     expect(selectCanBuild(run.getState())).toBe(true);
@@ -725,7 +687,6 @@ describe("the Build dialog's repository", () => {
       flowId: "flow-b",
       version: 4,
       buildConfig: { repo: "/a", base: "dev" },
-      variables: [],
     });
     ready.bridge.defaultBranch.mockClear();
     return { ...ready, flowBefore: ready.canvas.getState().flow };
@@ -852,7 +813,6 @@ describe("the Build dialog's branch", () => {
   it("cannot build on a new branch whose name is not a valid branch name", async () => {
     const { run } = await opened();
     run.getState().editBuild({ name: "fix-signup" });
-    run.getState().setValue("ticket", "FD-1");
     expect(selectCanBuild(run.getState())).toBe(true);
 
     run.getState().editBuild({ branchName: "fix..login" });
@@ -879,7 +839,6 @@ describe("the Build dialog's branch", () => {
   it("cannot build on an existing branch until one that is not checked out is chosen", async () => {
     const { run } = await opened();
     run.getState().editBuild({ name: "fix-signup" });
-    run.getState().setValue("ticket", "FD-1");
     const canBuild = () => selectCanBuild(run.getState());
 
     run.getState().editBuild({ branchMode: "existing" });
@@ -896,7 +855,6 @@ describe("the Build dialog's branch", () => {
       "feat-y": "/work/feat-y",
     });
     run.getState().editBuild({ name: "fix-signup", branchMode: "existing" });
-    run.getState().setValue("ticket", "FD-1");
 
     expect(selectExistingBranches(run.getState()).every(({ reason }) => reason !== null)).toBe(
       true,
@@ -907,7 +865,6 @@ describe("the Build dialog's branch", () => {
   it("builds on the new branch it names, cut from the base", async () => {
     const { run, bridge } = await opened();
     run.getState().editBuild({ name: "fix-signup", base: "dev", branchName: "flowdeck/signup" });
-    run.getState().setValue("ticket", "FD-1");
 
     await run.getState().confirmBuild();
 
@@ -927,7 +884,6 @@ describe("the Build dialog's branch", () => {
       branchMode: "existing",
       existingBranch: "feat-y",
     });
-    run.getState().setValue("ticket", "FD-1");
 
     expect(selectCanBuild(run.getState())).toBe(true);
     await run.getState().confirmBuild();
@@ -942,7 +898,6 @@ describe("the Build dialog's branch", () => {
     run
       .getState()
       .editBuild({ name: "fix-signup", branchMode: "existing", existingBranch: "feat-y" });
-    run.getState().setValue("ticket", "FD-1");
 
     await run.getState().confirmBuild();
 
@@ -1345,20 +1300,7 @@ describe("the Build dialog for a host that uses libraries", () => {
       [thenWire("plan", "lib-1")],
     );
 
-  const expandedWith = (names: string[], paths: string[]) => () => {
-    const uses = names.map((name, index) =>
-      agent(`use-${index}`, { settings: { instructions: `Check {{${name}}}.` } }),
-    );
-    return {
-      flow: onMainFlow(
-        uses,
-        uses.slice(1).map((use, index) => thenWire(uses[index]?.id ?? "", use.id)),
-      ),
-      uses: paths.map((path) => ({ path, name: "Android library", kind: "node-library" })),
-    };
-  };
-
-  it("asks for the canvas flow's expansion and lists its variables grouped by use", async () => {
+  it("asks for the canvas flow's expansion and opens with no variable fields", async () => {
     const { bridge, canvas, run } = await setup({
       latest: host(),
       expanded: () => ({
@@ -1376,71 +1318,9 @@ describe("the Build dialog for a host that uses libraries", () => {
     await run.getState().openBuild();
 
     expect(bridge.expandFlow).toHaveBeenCalledWith({ flow: canvas.getState().flow });
-    expect(run.getState().buildDialog?.variables).toEqual([
-      {
-        name: "android-app.isFullScan",
-        kind: "yes-no",
-        nodeIds: ["android-app.decide"],
-        group: { path: "android-app", name: "Android library" },
-      },
-      { name: "ticket", kind: "text", nodeIds: ["plan"] },
-    ]);
-    expect(run.getState().buildDialog?.values).toEqual({ "android-app.isFullScan": false });
+    expect(run.getState().buildDialog).not.toHaveProperty("variables");
+    expect(run.getState().buildDialog).not.toHaveProperty("values");
     expect(run.getState().buildDialog?.problem).toBeNull();
-  });
-
-  it("lists a yes/no variable a library sends up in the unheaded group, beside the host's own", async () => {
-    const { run } = await setup({
-      latest: host(),
-      expanded: () => ({
-        flow: onMainFlow(
-          [
-            agent("plan", { settings: { instructions: "Say {{ticket}}." } }),
-            branch("android-app.decide", "approved"),
-          ],
-          [thenWire("plan", "android-app.decide")],
-        ),
-        uses: [{ path: "android-app", name: "Android library", kind: "node-library" }],
-      }),
-    });
-
-    await run.getState().openBuild();
-
-    const groups = variableGroups(run.getState().buildDialog?.variables ?? []);
-    expect(
-      groups.map(({ heading, variables }) => [heading, variables.map(({ name }) => name)]),
-    ).toEqual([[null, ["approved", "ticket"]]]);
-    expect(run.getState().buildDialog?.values).toEqual({ approved: false });
-  });
-
-  it("does not ask a variable an Agent defines before its Branch", async () => {
-    const expanded = onMainFlow(
-      [
-        agent("android-app.review", {
-          settings: {
-            produces: [{ variable: "android-app.approved", yesIf: "green", noIf: "red" }],
-          },
-        }),
-        branch("android-app.decide", "android-app.approved"),
-        branch("own", "ship"),
-      ],
-      [thenWire("android-app.review", "android-app.decide"), thenWire("android-app.decide", "own")],
-    );
-    const { run } = await setup({
-      latest: host(),
-      expanded: () => ({
-        flow: expanded,
-        uses: [{ path: "android-app", name: "Android library", kind: "node-library" }],
-      }),
-    });
-
-    await run.getState().openBuild();
-
-    expect(run.getState().buildDialog?.variables.map(({ name }) => name)).toEqual(["ship"]);
-    expect(run.getState().buildDialog?.variables).toEqual(
-      blueprintVariables(expanded, unknownLibraries).toAsk,
-    );
-    expect(run.getState().buildDialog?.values).toEqual({ ship: false });
   });
 
   it("refuses to build, naming the problem, when the expansion fails", async () => {
@@ -1538,9 +1418,7 @@ describe("the Build dialog for a host that uses libraries", () => {
           uses: [{ path: "android-app", name: "Android", kind: "session-library" }],
         }),
       });
-      await ready.run
-        .getState()
-        .openBuild({ flowId: "flow-b", version: 4, buildConfig: {}, variables: [] });
+      await ready.run.getState().openBuild({ flowId: "flow-b", version: 4, buildConfig: {} });
       return ready;
     };
 
@@ -1575,9 +1453,7 @@ describe("the Build dialog for a host that uses libraries", () => {
         }),
       });
 
-      await run
-        .getState()
-        .openBuild({ flowId: "flow-b", version: 4, buildConfig: {}, variables: [] });
+      await run.getState().openBuild({ flowId: "flow-b", version: 4, buildConfig: {} });
 
       const ignored = run.getState().buildDialog?.ignored.map((node) => node.id) ?? [];
       expect(ignored.includes(id)).toBe(listed);
@@ -1604,9 +1480,7 @@ describe("the Build dialog for a host that uses libraries", () => {
         branch: { mode: "new", name: "flowdeck/fix-login", base: "mc-branch" },
       });
 
-      await run
-        .getState()
-        .openBuild({ flowId: "flow-b", version: 4, buildConfig: {}, variables: [] });
+      await run.getState().openBuild({ flowId: "flow-b", version: 4, buildConfig: {} });
       run.getState().editBuild({ name: "fix-login", base: "dev" });
       await run.getState().confirmBuild();
 
@@ -1623,65 +1497,6 @@ describe("the Build dialog for a host that uses libraries", () => {
     await run.getState().openBuild();
 
     expect(run.getState().buildDialog?.problem).toBe("The libraries could not be expanded");
-  });
-
-  it("keeps the two uses of one library apart, each with its own field (AT-7)", async () => {
-    const { run } = await setup({
-      latest: host(),
-      expanded: expandedWith(
-        ["android-app.isFullScan", "android-app-2.isFullScan"],
-        ["android-app", "android-app-2"],
-      ),
-    });
-
-    await run.getState().openBuild();
-
-    const groups = variableGroups(run.getState().buildDialog?.variables ?? []);
-    expect(
-      groups.map(({ path, heading, variables }) => ({
-        path,
-        heading,
-        names: variables.map(({ name }) => name),
-      })),
-    ).toEqual([
-      { path: null, heading: null, names: [] },
-      {
-        path: "android-app",
-        heading: "android-app · Android library",
-        names: ["android-app.isFullScan"],
-      },
-      {
-        path: "android-app-2",
-        heading: "android-app-2 · Android library",
-        names: ["android-app-2.isFullScan"],
-      },
-    ]);
-  });
-});
-
-describe("variableGroups", () => {
-  const own = { name: "ticket", kind: "text" as const, nodeIds: ["plan"] as [string] };
-  const used = (name: string, path: string) => ({
-    name,
-    kind: "yes-no" as const,
-    nodeIds: ["n"] as [string],
-    group: { path, name: "Android library" },
-  });
-
-  it("puts the host's own variables first, then one group per use ordered by its path", () => {
-    expect(variableGroups([used("b.x", "b"), own, used("a.y", "a"), used("b.z", "b")])).toEqual([
-      { path: null, heading: null, variables: [own] },
-      { path: "a", heading: "a · Android library", variables: [used("a.y", "a")] },
-      {
-        path: "b",
-        heading: "b · Android library",
-        variables: [used("b.x", "b"), used("b.z", "b")],
-      },
-    ]);
-  });
-
-  it("has only the host's group when no library is used", () => {
-    expect(variableGroups([own])).toEqual([{ path: null, heading: null, variables: [own] }]);
   });
 });
 

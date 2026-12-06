@@ -18,8 +18,10 @@ import {
 } from "../../../src/core/flow/libraries.js";
 import { blueprintFacts, type FlowSummary } from "../../../src/core/flow/flow-store.js";
 import { rule as sessionConnections } from "../../../src/core/compiler/rules/session-connections.js";
+import { rule as variableDeclared } from "../../../src/core/compiler/rules/variable-declared.js";
+import { portsOf } from "../../../src/core/nodes/registry.js";
 import { parseFlow, type Flow, type Node } from "../../../src/core/flow/schema.js";
-import { fillVariables } from "../../../src/core/flow/variables.js";
+import { fillVariables, type Variable } from "../../../src/core/flow/variables.js";
 import { FakeFlowStore } from "../../fakes/fake-flow-store.js";
 import { flowSummary as summary } from "../../fixtures/flow-summary.js";
 import {
@@ -135,7 +137,7 @@ const loosePath = (member: unknown): Flow =>
   );
 
 const producing = (id: string, variable: string) =>
-  agent(id, { settings: { produces: [{ variable, yesIf: "it holds", noIf: "it does not" }] } });
+  agent(id, { settings: { produces: [{ variable, trueIf: "it holds", falseIf: "it does not" }] } });
 
 const decidingLibrary = (members: { id: string }[], after: unknown[] = []): Flow => {
   const ids = members.map(({ id }) => id);
@@ -489,6 +491,7 @@ describe("libraryLookup", () => {
       ],
       uses: [],
       sends: [],
+      sentVariables: [],
     });
     expect(lookup("missing")).toBeUndefined();
   });
@@ -847,7 +850,10 @@ describe("expandLibraries", () => {
     });
     const host = onMainFlow([libraryNode("use", "lib", "lib")], []);
 
-    expect(expandLibraries(host, resolve).flow.settings).toEqual(flowSettings);
+    expect(expandLibraries(host, resolve).flow.settings).toEqual({
+      ...flowSettings,
+      variables: [],
+    });
   });
 
   it("leaves a library node off the main flow as it is", () => {
@@ -954,5 +960,221 @@ describe("expandLibraries", () => {
     const host = onMainFlow([libraryNode("use", "lib", "lib")], []);
 
     expect(() => expandLibraries(host, resolverOf(libraries))).toThrow(LibraryError);
+  });
+});
+
+describe("expandLibraries with declared variables", () => {
+  const mandatory = (name: string, type: Variable["type"], options: string[] = []): Variable => ({
+    name,
+    type,
+    options,
+    mode: "mandatory",
+  });
+
+  const declaring = (flow: Flow, variables: Variable[]): Flow =>
+    parseFlow({ ...flow, settings: { ...flow.settings, variables } });
+
+  const library = (members: unknown[], wires: unknown[], variables: Variable[]): Flow =>
+    plain([trigger("canvas-start"), ...members, output("canvas-stop")], wires, [], {
+      ...flowSettings,
+      variables,
+    });
+
+  const reviewing = (variables: Variable[]): Flow =>
+    library(
+      [producing("review", "approved"), branch("decide", "approved")],
+      [
+        thenWire("canvas-start", "review"),
+        thenWire("review", "decide"),
+        wire("decide", "true", "canvas-stop", "in"),
+        wire("decide", "false", "canvas-stop", "in"),
+      ],
+      variables,
+    );
+
+  const asking = (variables: Variable[]): Flow =>
+    library(
+      [branch("decide", "approved")],
+      [
+        thenWire("canvas-start", "decide"),
+        wire("decide", "true", "canvas-stop", "in"),
+        wire("decide", "false", "canvas-stop", "in"),
+      ],
+      variables,
+    );
+
+  const declaredIn = (flow: Flow): Variable[] =>
+    [...(flow.settings.variables ?? [])].sort((a, b) => (a.name < b.name ? -1 : 1));
+
+  it("declares a variable the library defines under the label-qualified name its nodes use", () => {
+    const resolve = resolverOf({ review: reviewing([mandatory("approved", "true/false")]) });
+    const host = onMainFlow([libraryNode("use", "review", "Review Step")], []);
+
+    const { flow } = expandLibraries(host, resolve);
+
+    expect(branchVariableOf(flow, "review-step-decide")).toBe("review-step.approved");
+    expect(declaredIn(flow)).toEqual([mandatory("review-step.approved", "true/false")]);
+  });
+
+  it("declares a text variable under the qualified name its instructions end up with, keeping its mode and default", () => {
+    const ticket: Variable = {
+      name: "ticket",
+      type: "text",
+      options: [],
+      mode: "optional",
+      default: "A-1",
+    };
+    const resolve = resolverOf({
+      ship: library(
+        [agent("ship", { settings: { instructions: "Ship {{ticket}}" } })],
+        chain(["canvas-start", "ship", "canvas-stop"]),
+        [ticket],
+      ),
+    });
+    const host = onMainFlow([libraryNode("use", "ship", "android-app")], []);
+
+    const { flow } = expandLibraries(host, resolve);
+
+    expect(instructionsOf(flow, "android-app-ship")).toBe("Ship {{android-app.ticket}}");
+    expect(declaredIn(flow)).toEqual([{ ...ticket, name: "android-app.ticket" }]);
+  });
+
+  it("qualifies a nested library's declarations by every label on the way down, top first", () => {
+    const resolve = resolverOf({
+      tests: library(
+        [agent("scan", { settings: { instructions: "Scan {{scope}}" } })],
+        chain(["canvas-start", "scan", "canvas-stop"]),
+        [mandatory("scope", "text")],
+      ),
+      android: library(
+        [libraryNode("use-tests", "tests", "e2e-tests")],
+        chain(["canvas-start", "use-tests", "canvas-stop"]),
+        [],
+      ),
+    });
+    const host = onMainFlow([libraryNode("use", "android", "android-app")], []);
+
+    const { flow } = expandLibraries(host, resolve);
+
+    expect(declaredIn(flow)).toEqual([mandatory("android-app.e2e-tests.scope", "text")]);
+  });
+
+  it("gives each copy of a library that defines its variable its own declaration", () => {
+    const resolve = resolverOf({ review: reviewing([mandatory("approved", "true/false")]) });
+    const host = onMainFlow(
+      [libraryNode("one", "review", "review"), libraryNode("two", "review", "review-2")],
+      [thenWire("one", "two")],
+    );
+
+    const { flow } = expandLibraries(host, resolve);
+
+    expect(declaredIn(flow)).toEqual([
+      mandatory("review-2.approved", "true/false"),
+      mandatory("review.approved", "true/false"),
+    ]);
+  });
+
+  it("declares a variable the library sends up under its bare name", () => {
+    const resolve = resolverOf({ asks: asking([mandatory("approved", "true/false")]) });
+    const host = onMainFlow([libraryNode("use", "asks", "review")], []);
+
+    const { flow } = expandLibraries(host, resolve);
+
+    expect(branchVariableOf(flow, "review-decide")).toBe("approved");
+    expect(declaredIn(flow)).toEqual([mandatory("approved", "true/false")]);
+  });
+
+  it("keeps the host's declaration of a bare name the library sends up", () => {
+    const own: Variable = {
+      name: "approved",
+      type: "true/false",
+      options: [],
+      mode: "optional",
+      default: "true",
+    };
+    const resolve = resolverOf({ asks: asking([mandatory("approved", "true/false")]) });
+    const host = declaring(onMainFlow([libraryNode("use", "asks", "review")], []), [own]);
+
+    const { flow } = expandLibraries(host, resolve);
+
+    expect(declaredIn(flow)).toEqual([own]);
+  });
+
+  it("declares a sent-up name once when two copies of the library send it up", () => {
+    const resolve = resolverOf({ asks: asking([mandatory("approved", "true/false")]) });
+    const host = onMainFlow(
+      [libraryNode("one", "asks", "one"), libraryNode("two", "asks", "two")],
+      [thenWire("one", "two")],
+    );
+
+    const { flow } = expandLibraries(host, resolve);
+
+    expect(declaredIn(flow)).toEqual([mandatory("approved", "true/false")]);
+  });
+
+  it("keeps the host's own bare name beside the qualified name of one the library defines", () => {
+    const own = mandatory("approved", "text");
+    const resolve = resolverOf({ review: reviewing([mandatory("approved", "true/false")]) });
+    const host = declaring(onMainFlow([libraryNode("use", "review", "review")], []), [own]);
+
+    const { flow } = expandLibraries(host, resolve);
+
+    expect(declaredIn(flow)).toEqual([own, mandatory("review.approved", "true/false")]);
+  });
+
+  it("gives a library Branch on an enum variable the ports of the carried declaration", () => {
+    const resolve = resolverOf({
+      triage: library(
+        [
+          agent("triage", {
+            settings: { produces: [{ variable: "kind", ifs: { bug: "broken", feature: "new" } }] },
+          }),
+          branch("route", "kind"),
+        ],
+        [
+          thenWire("canvas-start", "triage"),
+          thenWire("triage", "route"),
+          wire("route", "bug", "canvas-stop", "in"),
+          wire("route", "feature", "canvas-stop", "in"),
+          wire("route", "else", "canvas-stop", "in"),
+        ],
+        [mandatory("kind", "enum", ["bug", "feature"])],
+      ),
+    });
+    const host = onMainFlow([libraryNode("use", "triage", "Triage Step")], []);
+
+    const { flow } = expandLibraries(host, resolve);
+    const route = nodeById(flow, "triage-step-route");
+
+    expect(route && portsOf(route, flow.settings).map(({ name }) => name)).toEqual([
+      "in",
+      "bug",
+      "feature",
+      "else",
+    ]);
+    expect(route && variableDeclared.check(flow)).toEqual([]);
+  });
+
+  it("qualifies a text variable a library Agent produces the same way in its produce row, its declaration and the text that reads it", () => {
+    const resolve = resolverOf({
+      notes: library(
+        [
+          agent("write", {
+            settings: { produces: [{ variable: "summary", write: "a one-line summary" }] },
+          }),
+          agent("use", { settings: { instructions: "Use {{summary}} in the release note." } }),
+        ],
+        chain(["canvas-start", "write", "use", "canvas-stop"]),
+        [mandatory("summary", "text")],
+      ),
+    });
+    const host = onMainFlow([libraryNode("lib", "notes", "Notes")], []);
+
+    const { flow } = expandLibraries(host, resolve);
+
+    expect(producedOf(flow, "notes-write")).toEqual(["notes.summary"]);
+    expect(declaredIn(flow).map(({ name }) => name)).toEqual(["notes.summary"]);
+    expect(instructionsOf(flow, "notes-use")).toBe("Use {{notes.summary}} in the release note.");
+    expect(variableDeclared.check(flow)).toEqual([]);
   });
 });

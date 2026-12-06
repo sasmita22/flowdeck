@@ -39,7 +39,6 @@ import {
   type PendingBuild,
   type StoredBuildEvent,
 } from "../../core/run/build-progress.js";
-import type { VariableValues } from "../../core/flow/variables.js";
 import { costOf, type UsageReader } from "../../core/run/budget.js";
 import {
   buildSessionGoneReason,
@@ -536,7 +535,6 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
   ): Promise<BuiltVersion> => {
     const buildRequest = {
       name: request.name,
-      values: request.values as VariableValues,
       ...(request.repo === undefined ? {} : { repo: request.repo }),
       ...(request.base === undefined ? {} : { base: request.base }),
       ...(request.branch === undefined ? {} : { branch: request.branch }),
@@ -547,7 +545,6 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
       source: { flowId, version },
       blueprint: { name: saved.name, version: saved.version },
       request: {
-        values: request.values,
         ...(request.repo === undefined ? {} : { repo: request.repo }),
         ...(request.base === undefined ? {} : { base: request.base }),
         ...(request.branch === undefined ? {} : { branch: request.branch }),
@@ -612,6 +609,11 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
     if (snapshot === null) {
       throw new Error(
         `Build ${asked.name} has no snapshot of its blueprint; build the blueprint again`,
+      );
+    }
+    if (snapshot.flow !== undefined && snapshot.flow.settings.variables === undefined) {
+      throw new Error(
+        `Build ${asked.name} was started before this version; build the blueprint again`,
       );
     }
     const saved = stores.flows.load({ flowId: asked.flowId, version: asked.version });
@@ -681,6 +683,12 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
     }
     const snapshot = progress.buildSnapshot({ pendingId: pending.id });
     if (snapshot === null) return failLeftBuild(pending, "it has no snapshot of its blueprint");
+    if (snapshot.flow !== undefined && snapshot.flow.settings.variables === undefined) {
+      return failLeftBuild(
+        pending,
+        "it was started before this version; build the blueprint again",
+      );
+    }
     let saved: LoadedFlow | null;
     try {
       saved = stores.flows.load({ flowId: pending.flowId, version: pending.version });
@@ -1153,7 +1161,6 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
     return {
       repo: first?.repo ?? null,
       base: first?.base ?? null,
-      values: null,
       workspace: {
         path: dir,
         exists,

@@ -171,7 +171,7 @@ describe.skipIf(process.env.FLOWDECK_LIVE !== "1")("a message between connected 
       await writeFile(
         join(repo.path, "CLAUDE.md"),
         workspaceClaudeMd(
-          { name: "msg-android", values: {} },
+          { name: "msg-android" },
           {
             slug: "android",
             repo: repo.path,

@@ -7,10 +7,11 @@ import {
 import {
   blueprintVariables,
   fillVariables,
-  foundVariables,
-  groupVariables,
+  inferredVariables,
   isVariableName,
   referencedVariables,
+  typedValue,
+  Variable,
 } from "../../../src/core/flow/variables.js";
 import {
   agent,
@@ -45,115 +46,6 @@ describe("referencedVariables", () => {
 
   it("returns nothing for text without a variable", () => {
     expect(referencedVariables("Implement the plan.")).toEqual([]);
-  });
-});
-
-describe("foundVariables", () => {
-  it("finds a yes/no variable from a Branch and a text variable from an Agent, and nothing else", () => {
-    const found = foundVariables(
-      onMainFlow(
-        [branch("decide", "ship"), instructed("plan", "Plan {{ticket}}."), agent("build")],
-        [thenWire("decide", "plan"), thenWire("plan", "build")],
-      ),
-    );
-
-    expect(found).toEqual([
-      { name: "ship", kind: "yes-no", nodeIds: ["decide"] },
-      { name: "ticket", kind: "text", nodeIds: ["plan"] },
-    ]);
-  });
-
-  it("lists a name two Agents use once, with both nodes", () => {
-    const found = foundVariables(
-      onMainFlow(
-        [instructed("plan", "Plan {{ticket}}."), instructed("build", "Build {{ ticket }}.")],
-        [thenWire("plan", "build")],
-      ),
-    );
-
-    expect(found).toHaveLength(1);
-    expect(found[0]?.name).toBe("ticket");
-    expect(found[0]?.kind).toBe("text");
-    expect([...(found[0]?.nodeIds ?? [])].sort()).toEqual(["build", "plan"]);
-  });
-
-  it("ignores nodes off the main flow", () => {
-    const found = foundVariables(
-      flow(
-        [
-          trigger("start"),
-          instructed("plan", "Plan {{ticket}}."),
-          output("stop"),
-          instructed("stray", "Use {{ghost}}."),
-          branch("loose", "lost"),
-        ],
-        [thenWire("start", "plan"), thenWire("plan", "stop")],
-      ),
-    );
-
-    expect(found.map(({ name }) => name)).toEqual(["ticket"]);
-  });
-
-  it("finds the variables of every container's main flow, and none off them", () => {
-    const found = foundVariables(
-      flow(
-        [
-          trigger("ws-start"),
-          output("ws-stop"),
-          trigger("s1-start"),
-          branch("decide", "ship"),
-          output("s1-stop"),
-          trigger("s2-start"),
-          instructed("plan", "Plan {{ticket}}."),
-          output("s2-stop"),
-          instructed("stray", "Use {{ghost}}."),
-        ],
-        [
-          thenWire("ws-start", "ws-stop"),
-          thenWire("s1-start", "decide"),
-          thenWire("decide", "s1-stop"),
-          thenWire("s2-start", "plan"),
-          thenWire("plan", "s2-stop"),
-        ],
-        flowSettings,
-        {
-          containers: [
-            workspaceContainer(["ws-start", "ws-stop"]),
-            sessionContainer(["s1-start", "decide", "s1-stop"]),
-            sessionContainer(["s2-start", "plan", "s2-stop", "stray"], {
-              id: "session-2",
-              name: "review",
-            }),
-          ],
-        },
-      ),
-    );
-
-    expect(found).toEqual([
-      { name: "ship", kind: "yes-no", nodeIds: ["decide"] },
-      { name: "ticket", kind: "text", nodeIds: ["plan"] },
-    ]);
-  });
-
-  it("finds nothing in a flow with no Branch and no {{name}}", () => {
-    expect(foundVariables(onMainFlow([agent("build")], []))).toEqual([]);
-  });
-
-  it("gives a name used as both yes/no and text one entry per kind, each with its node", () => {
-    const found = foundVariables(
-      onMainFlow(
-        [branch("decide", "x"), instructed("plan", "Plan {{x}}.")],
-        [thenWire("decide", "plan")],
-      ),
-    );
-
-    expect(found).toHaveLength(2);
-    expect(found).toEqual(
-      expect.arrayContaining([
-        { name: "x", kind: "yes-no", nodeIds: ["decide"] },
-        { name: "x", kind: "text", nodeIds: ["plan"] },
-      ]),
-    );
   });
 });
 
@@ -199,46 +91,10 @@ describe("isVariableName", () => {
   );
 });
 
-describe("groupVariables", () => {
-  const uses = [
-    { path: "android-app", name: "Android", kind: "node-library" as const },
-    { path: "android-app.e2e-tests", name: "E2E tests", kind: "node-library" as const },
-    { path: "android-app-2", name: "Android", kind: "node-library" as const },
-  ];
-  const text = (name: string) => ({ name, kind: "text" as const, nodeIds: ["n"] as [string] });
-
-  it("puts each variable in the use with the longest matching path", () => {
-    expect(
-      groupVariables(
-        [
-          text("android-app.ticket"),
-          text("android-app.e2e-tests.isFullScan"),
-          text("android-app-2.ticket"),
-        ],
-        uses,
-      ),
-    ).toEqual([
-      { ...text("android-app.ticket"), group: { path: "android-app", name: "Android" } },
-      {
-        ...text("android-app.e2e-tests.isFullScan"),
-        group: { path: "android-app.e2e-tests", name: "E2E tests" },
-      },
-      { ...text("android-app-2.ticket"), group: { path: "android-app-2", name: "Android" } },
-    ]);
-  });
-
-  it("leaves the host's own variables, and a name only sharing a prefix, without a group", () => {
-    expect(groupVariables([text("ticket"), text("android-apple.x")], uses)).toEqual([
-      text("ticket"),
-      text("android-apple.x"),
-    ]);
-  });
-});
-
 const producing = (id: string, ...names: string[]) =>
   agent(id, {
     settings: {
-      produces: names.map((variable) => ({ variable, yesIf: "it holds", noIf: "it does not" })),
+      produces: names.map((variable) => ({ variable, trueIf: "it holds", falseIf: "it does not" })),
     },
   });
 
@@ -416,27 +272,6 @@ describe("blueprintVariables", () => {
 
     expect(analysed(flow).sends).toEqual(["docs"]);
   });
-
-  it("asks for the variables it does not define and every text variable, never a defined one", () => {
-    const flow = onMainFlow(
-      [
-        agent("review", {
-          settings: {
-            instructions: "Review {{ticket}}.",
-            produces: [{ variable: "approved", yesIf: "ok", noIf: "not ok" }],
-          },
-        }),
-        branch("decide", "approved"),
-        branch("docs", "docs"),
-      ],
-      [thenWire("review", "decide"), wire("decide", "yes", "docs", "in")],
-    );
-
-    expect(analysed(flow).toAsk).toEqual([
-      { name: "docs", kind: "yes-no", nodeIds: ["docs"] },
-      { name: "ticket", kind: "text", nodeIds: ["review"] },
-    ]);
-  });
 });
 
 const usesLibrary = (id: string, libraryId: string) => ({
@@ -492,11 +327,10 @@ describe("blueprintVariables with libraries", () => {
   it("sends a library's variable up again when nothing before the Library node defines it", () => {
     const host = onMainFlow([agent("plan"), usesLibrary("ask", "asks")], [thenWire("plan", "ask")]);
 
-    const { owned, sends, toAsk } = blueprintVariables(host, lookup);
+    const { owned, sends } = blueprintVariables(host, lookup);
 
     expect(owned).toEqual([{ name: "up" }]);
     expect(sends).toEqual(["up"]);
-    expect(toAsk).toEqual([{ name: "up", kind: "yes-no", nodeIds: ["ask"] }]);
   });
 
   it("sends a variable up through every level nobody defines it on, and keeps one a level defines", () => {
@@ -531,5 +365,143 @@ describe("blueprintVariables with libraries", () => {
 
     expect(owned).toEqual([{ name: "approved" }]);
     expect(sends).toEqual(["approved"]);
+  });
+});
+
+describe("Variable", () => {
+  const declared = (overrides: Record<string, unknown> = {}) => ({
+    name: "isSimple",
+    type: "text",
+    options: [],
+    mode: "optional",
+    default: "x",
+    ...overrides,
+  });
+
+  it.each(["text", "true/false", "enum"])("accepts a %s variable", (type) => {
+    expect(Variable.safeParse(declared({ type })).success).toBe(true);
+  });
+
+  it.each(["yes-no", "number", ""])("rejects a variable of type %j", (type) => {
+    expect(Variable.safeParse(declared({ type })).success).toBe(false);
+  });
+
+  it("rejects a mode other than mandatory or optional", () => {
+    expect(Variable.safeParse(declared({ mode: "required" })).success).toBe(false);
+  });
+
+  it("drops the default of a mandatory variable", () => {
+    const parsed = Variable.parse(declared({ mode: "mandatory", default: "x" }));
+
+    expect(parsed).not.toHaveProperty("default");
+    expect(parsed.mode).toBe("mandatory");
+  });
+
+  it("keeps the default of an optional variable", () => {
+    expect(Variable.parse(declared({ default: "x" })).default).toBe("x");
+  });
+});
+
+describe("typedValue", () => {
+  const variable = (type: string, options: string[] = []) =>
+    Variable.parse({ name: "v", type, options, mode: "mandatory" });
+
+  it.each([
+    ["true", true],
+    ["false", false],
+  ])("gives a true/false variable the boolean for %j", (raw, value) => {
+    expect(typedValue(variable("true/false"), raw)).toBe(value);
+  });
+
+  it("gives a text variable the text, even when it reads true", () => {
+    expect(typedValue(variable("text"), "true")).toBe("true");
+  });
+
+  it("gives an enum variable the option as text", () => {
+    expect(typedValue(variable("enum", ["small", "large"]), "large")).toBe("large");
+  });
+});
+
+describe("inferredVariables", () => {
+  const declaring = (nodes: unknown[]) => flow(nodes, [], { ...flowSettings, variables: [] });
+  const producing = (id: string, variable: string, instructions = "Review") =>
+    agent(id, {
+      settings: {
+        instructions,
+        produces: [{ variable, trueIf: "it holds", falseIf: "it does not" }],
+      },
+    });
+  const mandatory = (name: string, type: string) => ({
+    name,
+    type,
+    options: [],
+    mode: "mandatory",
+  });
+  const byName = (variables: readonly { name: string }[]) =>
+    [...variables].sort((a, b) => a.name.localeCompare(b.name));
+
+  it("infers a Mandatory true/false variable from a Branch's variable", () => {
+    expect(inferredVariables(declaring([branch("decide", "ship")]))).toEqual([
+      mandatory("ship", "true/false"),
+    ]);
+  });
+
+  it("infers a Mandatory true/false variable from a produced name", () => {
+    expect(inferredVariables(declaring([producing("review", "approved")]))).toEqual([
+      mandatory("approved", "true/false"),
+    ]);
+  });
+
+  it("infers a Mandatory text variable from a reference in an Agent's instructions", () => {
+    expect(inferredVariables(declaring([instructed("plan", "Plan {{ticket}}.")]))).toEqual([
+      mandatory("ticket", "text"),
+    ]);
+  });
+
+  it("infers true/false for a name used both as a Branch variable and in instructions", () => {
+    const inferred = inferredVariables(
+      declaring([
+        branch("decide", "ship"),
+        instructed("plan", "Ship is {{ship}}, fix {{ticket}}."),
+      ]),
+    );
+
+    expect(byName(inferred)).toEqual([
+      mandatory("ship", "true/false"),
+      mandatory("ticket", "text"),
+    ]);
+  });
+
+  it("infers true/false for a produced name an Agent also references", () => {
+    const inferred = inferredVariables(
+      declaring([producing("review", "approved"), instructed("report", "Approved: {{approved}}")]),
+    );
+
+    expect(inferred).toEqual([mandatory("approved", "true/false")]);
+  });
+
+  it("declares a name once however many nodes use it", () => {
+    const inferred = inferredVariables(
+      declaring([
+        branch("first", "ship"),
+        branch("second", "ship"),
+        producing("review", "ship"),
+        instructed("plan", "{{ticket}}"),
+        instructed("build", "{{ ticket }}"),
+      ]),
+    );
+
+    expect(byName(inferred)).toEqual([
+      mandatory("ship", "true/false"),
+      mandatory("ticket", "text"),
+    ]);
+  });
+
+  it("infers nothing from a Branch with no variable picked", () => {
+    expect(inferredVariables(declaring([branch("decide", "")]))).toEqual([]);
+  });
+
+  it("infers nothing from a blueprint that uses no variables", () => {
+    expect(inferredVariables(declaring([agent("build")]))).toEqual([]);
   });
 });

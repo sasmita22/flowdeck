@@ -11,27 +11,15 @@
       "settings": {}
     },
     {
-      "id": "decide",
-      "label": "Ship?",
-      "type": "branch",
+      "id": "build",
+      "label": "Build",
+      "type": "agent",
       "position": {
         "x": 240,
         "y": 0
       },
       "settings": {
-        "variable": "x"
-      }
-    },
-    {
-      "id": "plan",
-      "label": "Plan",
-      "type": "agent",
-      "position": {
-        "x": 480,
-        "y": 0
-      },
-      "settings": {
-        "instructions": "Plan {{x}}. Read the files the change touches, keep to this one job and change nothing outside it. When you finish, reply with a short summary of what you did, each file you changed and anything you could not do.",
+        "instructions": "Implement the change. Read the files the change touches, keep to this one job and change nothing outside it. When you finish, reply with a short summary of what you did, each file you changed and anything you could not do.",
         "model": "sonnet"
       }
     },
@@ -103,25 +91,14 @@
         "port": "out"
       },
       "to": {
-        "node": "decide",
+        "node": "build",
         "port": "in"
       }
     },
     {
       "kind": "then",
       "from": {
-        "node": "decide",
-        "port": "yes"
-      },
-      "to": {
-        "node": "plan",
-        "port": "in"
-      }
-    },
-    {
-      "kind": "then",
-      "from": {
-        "node": "plan",
+        "node": "build",
         "port": "out"
       },
       "to": {
@@ -177,11 +154,20 @@
       "repo": "/work/repo",
       "branch": "main",
       "model": "sonnet",
-      "nodes": ["start", "decide", "plan", "done"]
+      "nodes": ["start", "build", "done"]
     }
   ],
   "settings": {
     "buildModel": "sonnet",
-    "permissionMode": "default"
+    "permissionMode": "default",
+    "variables": [
+      {
+        "name": "ship",
+        "type": "true/false",
+        "options": [],
+        "mode": "optional",
+        "default": "yes"
+      }
+    ]
   }
 }

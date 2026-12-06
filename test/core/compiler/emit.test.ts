@@ -24,6 +24,7 @@ import { parseFlow, type Flow } from "../../../src/core/flow/schema.js";
 import { newCanvasFlow } from "../../../src/app/renderer/canvas/store.js";
 import {
   agent,
+  branch,
   flow,
   flowSettings,
   gate,
@@ -49,7 +50,6 @@ const inRoot = (path: string) => `${root}/${path}`;
 
 const fixLogin = {
   name: "fix-login",
-  values: { ticket: "FD-99" },
   blueprint: { name: "Bugfix", version: 3 },
   repo: "/Users/dev/code/carousell-web",
   base: "release/2026-11",
@@ -60,7 +60,6 @@ const fixLogin = {
 
 const fixSignup = {
   name: "fix-signup",
-  values: { ticket: "FD-12", "proceed-e2e": false },
   blueprint: { name: "Review", version: 1 },
   repo: "/work/flowdeck",
   base: "main",
@@ -75,7 +74,6 @@ const workspaceRunScript = "module.exports = 'workspace run';\n";
 const lowered = (build = fixLogin) =>
   lower(sample(undefined, { repo: build.repo, branch: build.base }), {
     name: build.name,
-    values: build.values,
     workspace: build.workspace,
   });
 
@@ -248,7 +246,7 @@ describe("emit", () => {
     const settingsFor = (permissionMode: string) =>
       JSON.parse(
         fileAt(
-          emit(lower(sample(permissionMode), { name: "fix-login", values: {} }), {
+          emit(lower(sample(permissionMode), { name: "fix-login" }), {
             repo: fixLogin.repo,
             base: fixLogin.base,
             branch: fixLogin.branch,
@@ -333,7 +331,7 @@ describe("emit", () => {
   describe("CLAUDE.md", () => {
     const branchLines = (branch: string, branchCreated: boolean) =>
       workspaceClaudeMd(
-        { name: "x", values: {} },
+        { name: "x" },
         { slug: "main", repo: "/work/flowdeck", base: "main", branch, branchCreated },
       )
         .split("\n")
@@ -347,13 +345,49 @@ describe("emit", () => {
       expect(branchLines("feat-y", false)).toEqual(["- Branch: feat-y (existing)"]);
     });
 
-    it("opens with a summary naming the build, the repo folder, the base and each value", () => {
+    it("opens with a summary naming the build, the repo folder and the base", () => {
       const { summary } = summaryOf(fileAt(emitted(), inRoot("CLAUDE.md")));
 
       expect(summary).toContain("fix-login");
       expect(summary).toContain("carousell-web");
       expect(summary).toContain("release/2026-11");
-      expect(summary).toMatch(/ticket.*FD-99/);
+    });
+
+    it("writes no variable value into any CLAUDE.md, whatever the blueprint declares", () => {
+      const declared = flow(
+        [agent("p", { settings: { instructions: "Fix {{ticket}}" } }), branch("b", "ship")],
+        [thenWire("p", "b")],
+        {
+          ...flowSettings,
+          variables: [
+            { name: "ticket", type: "text", options: [], mode: "mandatory" },
+            { name: "ship", type: "true/false", options: [], mode: "optional", default: "false" },
+          ],
+        },
+        { session: { repo: fixLogin.repo, branch: fixLogin.base } },
+      );
+      const files = emit(lower(declared, { name: "fix-login", workspace: fixLogin.workspace }), {
+        repo: fixLogin.repo,
+        base: fixLogin.base,
+        branch: fixLogin.branch,
+        branchCreated: true,
+        runLogScript,
+        workspaceRunScript,
+        workspace: fixLogin.workspace,
+      });
+      const claudeMds = files.filter((file) => file.path.endsWith("CLAUDE.md"));
+
+      expect(claudeMds.map((file) => file.path)).toEqual([
+        inRoot("CLAUDE.md"),
+        "workspace/CLAUDE.md",
+      ]);
+      for (const { path, content } of claudeMds) {
+        expect(content, path).not.toMatch(/^- Variable /m);
+      }
+    });
+
+    it("takes no variable values for a session's CLAUDE.md", () => {
+      expectTypeOf<Parameters<typeof workspaceClaudeMd>[0]>().not.toHaveProperty("values");
     });
 
     it("names the target repo's absolute path as read only while building", () => {
@@ -400,7 +434,7 @@ describe("emit", () => {
       expect(after).toBe("");
     });
 
-    it("carries the standard rules exactly once in every build, whatever its name, blueprint, values and repo", () => {
+    it("carries the standard rules exactly once in every build, whatever its name, blueprint and repo", () => {
       const login = summaryOf(fileAt(emitted(fixLogin), inRoot("CLAUDE.md")));
       const signup = summaryOf(fileAt(emitted(fixSignup), inRoot("CLAUDE.md")));
 
@@ -422,7 +456,6 @@ describe("emit per container", () => {
       workspace: {
         id: "b-login",
         name: "fix-login",
-        values: {},
         repo: "/repos/android",
         base: "main",
         branch: "flowdeck/fix-login",
@@ -834,7 +867,6 @@ describe("emit per container", () => {
         workspace: {
           id: "b-login",
           name: "fix-login",
-          values: {},
           repo: "/repos/android",
           base: "main",
           branch: "flowdeck/fix-login",

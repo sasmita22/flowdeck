@@ -68,8 +68,8 @@ const branchShapes = () =>
     ],
     [
       thenWire("trigger", "branch"),
-      wire("branch", "yes", "yes", "in"),
-      wire("branch", "no", "no", "in"),
+      wire("branch", "true", "yes", "in"),
+      wire("branch", "false", "no", "in"),
     ],
   );
 
@@ -212,9 +212,12 @@ for (const colorScheme of ["light", "dark"] satisfies ColorScheme[]) {
     await expect(node).not.toContainText("--no-");
 
     const port = (name: string) => window.getByTestId(`port-branch-${name}`);
-    for (const name of ["in", "yes", "no"]) await expect(port(name)).toBeAttached();
-    const [yes, no] = await Promise.all([port("yes").boundingBox(), port("no").boundingBox()]);
-    expect([yes?.x, yes?.y]).not.toEqual([no?.x, no?.y]);
+    for (const name of ["in", "true", "false"]) await expect(port(name)).toBeAttached();
+    const [onTrue, onFalse] = await Promise.all([
+      port("true").boundingBox(),
+      port("false").boundingBox(),
+    ]);
+    expect([onTrue?.x, onTrue?.y]).not.toEqual([onFalse?.x, onFalse?.y]);
 
     await expect(node).toHaveScreenshot(`${colorScheme}-branch.png`, exact);
   });

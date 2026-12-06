@@ -364,7 +364,7 @@ const wireRouter = (flow: Flow, { boxes, bodies, frameOf }: WireGeometry) => {
       .filter(([id]) => id !== wire.from.node && id !== wire.to.node)
       .map(([, bounds]) => bounds)
       .filter(clearOfEnds(from, to));
-    const ends = wireEnds(sender, wire.from.port, from, to);
+    const ends = wireEnds(sender, wire.from.port, from, to, flow.settings, flow.wires);
     if (!goesBack(from, to) && !bezierCrosses(ends.source, ends.side, ends.target, obstacles))
       return null;
     const foreignBodies = bodies

@@ -3,15 +3,18 @@ import type * as Electron from "electron";
 import { spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter, once } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { setImmediate } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { openDatabase } from "../../src/adapters/sqlite/open-database.js";
 import {
   drive,
   forceExit,
+  latestFlowId,
   launchApp,
   openCanvas,
   parseSteps,
@@ -1339,6 +1342,52 @@ describe("resolveHome", () => {
     expect(resolved.keep).toBe(false);
     expect(resolved.home.startsWith(join(tmpdir(), "fd-drive-home-"))).toBe(true);
     expect(existsSync(resolved.home)).toBe(true);
+  });
+});
+
+describe("latestFlowId", () => {
+  let home: string;
+
+  beforeEach(async () => {
+    home = await mkdtemp(join(tmpdir(), "fd-drive-latest-"));
+  });
+
+  afterEach(async () => {
+    await rm(home, { recursive: true, force: true });
+  });
+
+  it("finds the blueprint in a home saved before its rows were migrated to the current shape", async () => {
+    const migrationsDir = fileURLToPath(
+      new URL("../../src/adapters/sqlite/migrations/", import.meta.url),
+    );
+    const before = join(home, "migrations-before-032");
+    await mkdir(before);
+    for (const file of (await readdir(migrationsDir)).filter((each) => each < "032")) {
+      await copyFile(join(migrationsDir, file), join(before, file));
+    }
+    const db = openDatabase({ path: join(home, "flowdeck.db"), migrationsDir: before });
+    db.transaction(() => {
+      db.prepare(
+        "INSERT INTO flows (id, name, created_at) VALUES ('old', 'old', '2026-01-01')",
+      ).run();
+      db.prepare(
+        `INSERT INTO nodes (flow_id, version, ordinal, id, type, label, x, y, parent, settings)
+         VALUES ('old', 1, 0, 'plan', 'agent', 'plan', 0, 0, NULL, ?)`,
+      ).run(
+        JSON.stringify({
+          instructions: "Plan",
+          model: "sonnet",
+          produces: [{ variable: "go", yesIf: "tests pass", noIf: "tests fail" }],
+        }),
+      );
+      db.prepare(
+        `INSERT INTO flow_versions (flow_id, version, session, containers, settings, saved_at)
+         VALUES ('old', 1, '{}', '[]', '{}', '2026-01-01')`,
+      ).run();
+    })();
+    db.close();
+
+    expect(latestFlowId(home)).toBe("old");
   });
 });
 

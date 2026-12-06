@@ -27,6 +27,8 @@ import type { Manifest } from "../../src/core/compiler/lower.js";
 import { withPluginCopies } from "../../src/core/compiler/plugin-copies.js";
 import { verify } from "../fixtures/verify-build.js";
 import { parseFlow, type Flow } from "../../src/core/flow/schema.js";
+import type { Variable } from "../../src/core/flow/variables.js";
+import { checkedValue } from "../../src/core/run/run-variables.js";
 import { buildIdentity, buildIdentityFile } from "../../src/core/compiler/build-identity.js";
 import { canonicalJson } from "../../src/core/compiler/canonical-json.js";
 import { listRunSummaries, readRunDetail } from "../../src/core/run/workspace-reader.js";
@@ -72,7 +74,6 @@ const deps = (repo: string): BuildDeps["workspace"] => ({
   base: "main",
   branch: buildBranch,
   branchCreated: true,
-  values: {},
   runLogScript: "flowdeck-run-log",
   workspaceRunScript: "flowdeck-workspace-run",
 });
@@ -129,6 +130,13 @@ const plan = "workspace-1-plan";
 const buildStep = "workspace-1-build";
 const check = "workspace-1-check";
 const review = "session-1-review";
+
+const trueFalse = (name: string): Variable => ({
+  name,
+  type: "true/false",
+  options: [],
+  mode: "mandatory",
+});
 const hub = "s-hub";
 
 type Result = { status: number | null; stdout: string; stderr: string };
@@ -335,11 +343,11 @@ describe("flowdeck-workspace-run", () => {
     });
 
     it("records and prints the choices typed in the brief", () => {
-      const result = open("FD-12 fix login. Run choices: auto mode, go=yes");
+      const result = open("FD-12 fix login. Run choices: auto mode, go=true");
 
       expect(result.status, result.stderr).toBe(0);
-      expect(stateOf("FD-12").choices).toBe("auto mode, go=yes");
-      expect(outputLines(result)).toContain("Run choices: auto mode, go=yes");
+      expect(stateOf("FD-12").choices).toBe("auto mode, go=true");
+      expect(outputLines(result)).toContain("Run choices: auto mode, go=true");
     });
 
     it("records auto mode from the hub's auto permission mode and uses the capture up", () => {
@@ -618,6 +626,211 @@ describe("flowdeck-workspace-run", () => {
       expect(result.status).toBe(0);
       expect(stateOf("FD-12").frontier).toEqual([]);
       expect(result.stdout).toBe("");
+    });
+  });
+
+  describe("the run's variables", () => {
+    const declared: Variable[] = [
+      { name: "go", type: "true/false", options: [], mode: "mandatory" },
+      { name: "kind", type: "enum", options: ["bug", "feature"], mode: "mandatory" },
+      { name: "ticket", type: "text", options: [], mode: "mandatory" },
+      { name: "env", type: "text", options: [], mode: "optional", default: "dev" },
+      { name: "fast", type: "true/false", options: [], mode: "optional", default: "true" },
+    ];
+    const variablesFile = () => `${runFolder(ws, "FD-12")}/variables.json`;
+    const fileValues = (): unknown =>
+      existsSync(variablesFile()) ? JSON.parse(readFileSync(variablesFile(), "utf8")) : undefined;
+    const fileBytes = () =>
+      existsSync(variablesFile()) ? readFileSync(variablesFile(), "utf8") : undefined;
+    const variable = (...args: string[]) => run("variable", args);
+    const variables = () => run("variables");
+    const declaration = (name: string): Variable => {
+      const found = declared.find((each) => each.name === name);
+      if (found === undefined) throw new Error(`no declaration ${name}`);
+      return found;
+    };
+    const reasonFor = (name: string, raw: string): string => {
+      const checked = checkedValue(declaration(name), raw);
+      if (checked.ok) throw new Error(`${raw} is a good value for ${name}`);
+      return checked.reason;
+    };
+
+    const withVariables = (base: Flow, patch: (flow: Flow) => Flow = (flow) => flow): Flow =>
+      patch(parseFlow({ ...base, settings: { ...base.settings, variables: declared } }));
+
+    describe("variable and variables", () => {
+      beforeEach(async () => {
+        await lay(
+          ["Plan", "Build", "Check"],
+          withVariables(chainedFlow(["Plan", "Build", "Check"], repo.path)),
+        );
+        open("FD-12 fix login. Run choices: go=true");
+        startSession(hub);
+      });
+
+      it("records a value in the run's variables.json, typed by its declaration, keeping the values recorded before", () => {
+        expect(variable("go", "true").status).toBe(0);
+        expect(variable("kind", "bug").status).toBe(0);
+        expect(variable("ticket", "FD-12 login").status).toBe(0);
+
+        expect(fileValues()).toEqual({ go: true, kind: "bug", ticket: "FD-12 login" });
+      });
+
+      it("replaces a value recorded before", () => {
+        variable("go", "true");
+
+        expect(variable("go", "false").status).toBe(0);
+
+        expect(fileValues()).toEqual({ go: false });
+      });
+
+      it("refuses a name the blueprint does not declare, naming it, and leaves the file as it was", () => {
+        variable("go", "true");
+        const before = fileBytes();
+
+        const result = variable("nope", "x");
+
+        expect(result.status).toBe(1);
+        expect(result.stdout).toContain("nope");
+        expect(fileBytes()).toBe(before);
+      });
+
+      it.each([
+        ["go", "yes"],
+        ["kind", "chore"],
+        ["fast", "1"],
+      ])(
+        "refuses %s=%s with the reason the value is wrong, and leaves the file as it was",
+        (name, raw) => {
+          variable("kind", "bug");
+          const before = fileBytes();
+
+          const result = variable(name, raw);
+
+          expect(result.status).toBe(1);
+          expect(result.stdout).toBe(`${reasonFor(name, raw)}\n`);
+          expect(fileBytes()).toBe(before);
+        },
+      );
+
+      it("refuses without a name and a value, writing nothing", () => {
+        const result = variable("go");
+
+        expect(result.status).toBe(1);
+        expect(result.stdout.trim()).not.toBe("");
+        expect(result.stderr).toBe("");
+        expect(existsSync(variablesFile())).toBe(false);
+      });
+
+      it("waits for a held run lock before it writes", async () => {
+        const lock = `${runFolder(ws, "FD-12")}/${stateLockFile}`;
+        writeFileSync(lock, "");
+
+        const { child, closed } = startProcess(scriptPath, ["variable", ws, "go", "true"], "");
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+
+        expect(existsSync(variablesFile())).toBe(false);
+        expect(child.exitCode).toBeNull();
+
+        rmSync(lock);
+        expect((await closed).status).toBe(0);
+        expect(fileValues()).toEqual({ go: true });
+      });
+
+      it("prints the run's values as JSON, each unset Optional variable with its typed default", () => {
+        variable("go", "false");
+
+        const result = variables();
+
+        expect(result.status, result.stderr).toBe(0);
+        expect(JSON.parse(result.stdout)).toEqual({ go: false, env: "dev", fast: true });
+      });
+
+      it("prints a recorded Optional value over its default", () => {
+        variable("fast", "false");
+        variable("env", "prod");
+
+        expect(JSON.parse(variables().stdout)).toEqual({ env: "prod", fast: false });
+      });
+
+      it.each([
+        ["variable", ["go", "true"]],
+        ["variables", []],
+      ])("%s refuses as hub does when no run is in progress", (mode, args) => {
+        expect(run("close").status).toBe(0);
+
+        const result = run(mode, args);
+
+        expect(result).toMatchObject({ status: 1, stdout: "No run is in progress\n" });
+      });
+    });
+
+    describe("outcome of a step that produces values", () => {
+      const producing = (flow: Flow): Flow =>
+        parseFlow({
+          ...flow,
+          nodes: flow.nodes.map((node) =>
+            node.id === plan && node.type === "agent"
+              ? {
+                  ...node,
+                  settings: {
+                    ...node.settings,
+                    produces: [
+                      { variable: "go", trueIf: "the plan is sound", falseIf: "it is not" },
+                      { variable: "ticket", write: "the ticket id" },
+                    ],
+                  },
+                }
+              : node,
+          ),
+        });
+
+      const answered = (answer: Record<string, unknown>) => ({
+        ...ended(plan, true),
+        session_id: hub,
+        tool_response: {
+          ...(fixture("post-tool-use-agent.json")["tool_response"] as Record<string, unknown>),
+          content: [
+            {
+              type: "text",
+              text: `Planned.\n\n\`\`\`json\n${JSON.stringify(answer)}\n\`\`\``,
+            },
+          ],
+        },
+      });
+
+      beforeEach(async () => {
+        await lay(
+          ["Plan", "Build", "Check"],
+          withVariables(chainedFlow(["Plan", "Build", "Check"], repo.path), producing),
+        );
+        open("FD-12 fix the login");
+        startSession(hub);
+        expect(deniedReason(guard(dispatch(plan)).stdout)).toBeUndefined();
+      });
+
+      it("merges the values the step produces into the run's variables.json, keeping the values recorded before", () => {
+        expect(variable("kind", "bug").status).toBe(0);
+
+        expect(outcome(answered({ go: false, ticket: "FD-12" })).status).toBe(0);
+
+        expect(fileValues()).toEqual({ kind: "bug", go: false, ticket: "FD-12" });
+        expect(stateOf("FD-12")).toMatchObject({ step: plan, frontier: [buildStep] });
+      });
+
+      it("takes true or false given as text for a true/false value", () => {
+        expect(outcome(answered({ go: "true" })).status).toBe(0);
+
+        expect(fileValues()).toEqual({ go: true });
+      });
+
+      it("writes neither a badly typed value nor a value for a variable the step does not produce", () => {
+        expect(
+          outcome(answered({ go: "maybe", ticket: "FD-12", kind: "feature", stray: 1 })).status,
+        ).toBe(0);
+
+        expect(fileValues()).toEqual({ ticket: "FD-12" });
+      });
     });
   });
 
@@ -1629,6 +1842,7 @@ describe("flowdeck-workspace-run", () => {
         ]);
         return parseFlow({
           ...base,
+          settings: { ...base.settings, variables: [trueFalse("go")] },
           nodes: [...base.nodes, branch(choice, "go")],
           wires: [
             ...base.wires.filter(
@@ -1638,8 +1852,8 @@ describe("flowdeck-workspace-run", () => {
                 each.from.node !== fix,
             ),
             thenWire(review, choice),
-            wire(choice, "yes", fix, "in"),
-            wire(choice, "no", skip, "in"),
+            wire(choice, "true", fix, "in"),
+            wire(choice, "false", skip, "in"),
             thenWire(fix, "session-1-stop"),
             wire("workspace-1", "flow-out", "session-1", "flow-in"),
             wire("session-1", "flow-out", "session-2", "flow-in"),
@@ -1699,53 +1913,57 @@ describe("flowdeck-workspace-run", () => {
       });
     });
 
-    describe("in a container whose Branch reads its Review's answer: yes runs Fix, no goes to the Stop", () => {
+    const fixingAlpha = (fixVariable: Variable = trueFalse("fix")): Flow => {
       const fix = "session-1-fix";
       const choice = "session-1-branch";
-
-      const fixingAlpha = (): Flow => {
-        const base = sessionsWorkflow([
-          { name: "alpha", repo: repo.path, branch: "main", members: ["Review", "Fix"] },
-          { name: "beta", repo: repo.path, branch: "main", members: ["Check"] },
-        ]);
-        return parseFlow({
-          ...base,
-          nodes: [
-            ...base.nodes.map((node) =>
-              node.id === review
-                ? {
-                    ...node,
-                    settings: {
-                      ...node.settings,
-                      produces: [{ variable: "fix", yesIf: "it needs a fix", noIf: "it does not" }],
-                    },
-                  }
-                : node,
-            ),
-            branch(choice, "fix"),
-          ],
-          wires: [
-            ...base.wires.filter(
-              (each) =>
-                each.from.node !== "workspace-1" &&
-                each.from.node !== review &&
-                each.from.node !== fix,
-            ),
-            thenWire(review, choice),
-            wire(choice, "yes", fix, "in"),
-            wire(choice, "no", "session-1-stop", "in"),
-            thenWire(fix, "session-1-stop"),
-            wire("workspace-1", "flow-out", "session-1", "flow-in"),
-            wire("session-1", "flow-out", "session-2", "flow-in"),
-            wire("session-2", "flow-out", "canvas-stop", "in"),
-          ],
-          containers: base.containers.map((container) =>
-            container.id === "session-1"
-              ? { ...container, nodes: [...container.nodes, choice] }
-              : container,
+      const base = sessionsWorkflow([
+        { name: "alpha", repo: repo.path, branch: "main", members: ["Review", "Fix"] },
+        { name: "beta", repo: repo.path, branch: "main", members: ["Check"] },
+      ]);
+      return parseFlow({
+        ...base,
+        settings: { ...base.settings, variables: [fixVariable] },
+        nodes: [
+          ...base.nodes.map((node) =>
+            node.id === review
+              ? {
+                  ...node,
+                  settings: {
+                    ...node.settings,
+                    produces: [
+                      { variable: "fix", trueIf: "it needs a fix", falseIf: "it does not" },
+                    ],
+                  },
+                }
+              : node,
           ),
-        });
-      };
+          branch(choice, "fix"),
+        ],
+        wires: [
+          ...base.wires.filter(
+            (each) =>
+              each.from.node !== "workspace-1" &&
+              each.from.node !== review &&
+              each.from.node !== fix,
+          ),
+          thenWire(review, choice),
+          wire(choice, "true", fix, "in"),
+          wire(choice, "false", "session-1-stop", "in"),
+          thenWire(fix, "session-1-stop"),
+          wire("workspace-1", "flow-out", "session-1", "flow-in"),
+          wire("session-1", "flow-out", "session-2", "flow-in"),
+          wire("session-2", "flow-out", "canvas-stop", "in"),
+        ],
+        containers: base.containers.map((container) =>
+          container.id === "session-1"
+            ? { ...container, nodes: [...container.nodes, choice] }
+            : container,
+        ),
+      });
+    };
+
+    describe("in a container whose Branch reads its Review's answer: yes runs Fix, no goes to the Stop", () => {
+      const fix = "session-1-fix";
 
       const reviewed = (needsFix: boolean) => {
         const base = { ...ended(review, true), session_id: "s-alpha" };
@@ -1800,6 +2018,71 @@ describe("flowdeck-workspace-run", () => {
         expect(report(["alpha", "finished"], "s-alpha").status).toBe(0);
 
         expect(stateOf("FD-12")).toMatchObject({ frontier: [check], ended: { alpha: "finished" } });
+      });
+
+      describe("routing by the run's variables.json", () => {
+        const notFinished =
+          "Container alpha has not reached its Stop step, so it is not finished; go on with its next step\n";
+        const record = (values: Record<string, unknown>) =>
+          writeFileSync(`${runFolder(ws, "FD-12")}/variables.json`, JSON.stringify(values));
+
+        it("refuses finished after a Review with no json answer when the run file says true, then accepts it once Fix ran", () => {
+          record({ fix: true });
+          endedIn(review, "s-alpha");
+
+          expect(report(["alpha", "finished"], "s-alpha")).toMatchObject({
+            status: 1,
+            stdout: notFinished,
+          });
+
+          endedIn(fix, "s-alpha");
+          expect(report(["alpha", "finished"], "s-alpha").status).toBe(0);
+        });
+
+        it("follows the run file over the Review's answer", () => {
+          reviewed(false);
+          record({ fix: true });
+
+          expect(report(["alpha", "finished"], "s-alpha")).toMatchObject({
+            status: 1,
+            stdout: notFinished,
+          });
+        });
+
+        it("follows a value recorded with variable from the run's choices", () => {
+          expect(run("variable", ["fix", "true"]).status).toBe(0);
+          endedIn(review, "s-alpha");
+
+          expect(report(["alpha", "finished"], "s-alpha")).toMatchObject({
+            status: 1,
+            stdout: notFinished,
+          });
+        });
+      });
+    });
+
+    describe("in a container whose Branch reads an Optional variable defaulting to true: true runs Fix, false goes to the Stop", () => {
+      const fix = "session-1-fix";
+
+      beforeEach(async () => {
+        await lay([], fixingAlpha({ ...trueFalse("fix"), mode: "optional", default: "true" }));
+        open("FD-12 fix the login");
+        const { alpha, beta } = sessions();
+        writeState({
+          sessionId: hub,
+          hubName: "hub-name",
+          frontier: [review],
+          sessions: { alpha, beta },
+        });
+      });
+
+      it("refuses finished right after the Review while nothing is recorded, taking the default's true path", () => {
+        endedIn(review, "s-alpha");
+
+        expect(report(["alpha", "finished"], "s-alpha").status).toBe(1);
+
+        endedIn(fix, "s-alpha");
+        expect(report(["alpha", "finished"], "s-alpha").status).toBe(0);
       });
     });
 

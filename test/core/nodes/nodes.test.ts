@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { z } from "zod";
+import { flowSettings } from "../../fixtures/flow-builders.js";
 import { ports as agentPorts } from "../../../src/core/nodes/agent/ports.js";
 import { settings as agentSettings } from "../../../src/core/nodes/agent/settings.js";
 import { ports as forkPorts } from "../../../src/core/nodes/fork/ports.js";
@@ -12,7 +13,8 @@ import { ports as loopPorts } from "../../../src/core/nodes/loop/ports.js";
 import { settings as loopSettings } from "../../../src/core/nodes/loop/settings.js";
 import { ports as outputPorts } from "../../../src/core/nodes/output/ports.js";
 import { settings as outputSettings } from "../../../src/core/nodes/output/settings.js";
-import { registry } from "../../../src/core/nodes/registry.js";
+import { FlowSettings, type Node } from "../../../src/core/flow/schema.js";
+import { portsOf, registry } from "../../../src/core/nodes/registry.js";
 import { ports as triggerPorts } from "../../../src/core/nodes/trigger/ports.js";
 import { settings as triggerSettings } from "../../../src/core/nodes/trigger/settings.js";
 
@@ -37,7 +39,7 @@ const cases: Case[] = [
     valid: {
       instructions: "Review",
       model: "sonnet",
-      produces: [{ variable: "approved", yesIf: "it reads well", noIf: "it does not" }],
+      produces: [{ variable: "approved", trueIf: "it reads well", falseIf: "it does not" }],
     },
     bad: { instructions: "Review", model: 1 },
     badPath: ["model"],
@@ -169,11 +171,43 @@ describe("branch node", () => {
     expect(result.error?.issues[0]?.path).toEqual(["variable"]);
   });
 
-  it("has an in port and yes and no out ports", () => {
-    expect(registry.branch.ports).toEqual([
+  const branchOn = (variable: string): Node => ({
+    id: "b",
+    label: "b",
+    position: { x: 0, y: 0 },
+    type: "branch",
+    settings: { variable },
+  });
+
+  const declared = FlowSettings.parse({
+    ...flowSettings,
+    variables: [
+      { name: "go", type: "true/false", options: [], mode: "mandatory" },
+      { name: "kind", type: "enum", options: ["bug", "feature"], mode: "mandatory" },
+      { name: "ticket", type: "text", options: [], mode: "mandatory" },
+    ],
+  });
+
+  const outs = (...names: string[]) =>
+    names.map((name) => ({ name, direction: "out", kind: "then" }));
+
+  it("has an in port and true and false out ports on a true/false variable", () => {
+    expect(portsOf(branchOn("go"), declared)).toEqual([inPort, ...outs("true", "false")]);
+  });
+
+  it("has an in port, one out port per option and an else port on an enum variable", () => {
+    expect(portsOf(branchOn("kind"), declared)).toEqual([
       inPort,
-      { name: "yes", direction: "out", kind: "then" },
-      { name: "no", direction: "out", kind: "then" },
+      ...outs("bug", "feature", "else"),
     ]);
+  });
+
+  it.each([
+    ["a text variable", "ticket", declared],
+    ["an undeclared variable", "missing", declared],
+    ["no variable", "", declared],
+    ["settings with no declarations", "go", FlowSettings.parse(flowSettings)],
+  ])("keeps true and false out ports on %s", (_case, variable, settings) => {
+    expect(portsOf(branchOn(variable), settings)).toEqual([inPort, ...outs("true", "false")]);
   });
 });

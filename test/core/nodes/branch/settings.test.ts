@@ -7,15 +7,13 @@ describe("Branch settings", () => {
     expect(settings.safeParse({ variable: "approved" }).success).toBe(true);
   });
 
-  it("holds the shared flag set by picking an existing variable", () => {
-    expect(settings.safeParse({ variable: "approved", shared: true }).success).toBe(true);
-  });
-
   it.each([
     { decidedBy: "variable" },
     { decidedBy: "value" },
     { value: "" },
     { value: "approved" },
+    { shared: true },
+    { shared: false },
   ])("rejects the removed field in %o", (removed) => {
     expect(settings.safeParse({ variable: "approved", ...removed }).success).toBe(false);
   });

@@ -8,6 +8,7 @@ import { GITHUB_READ_TOOLS } from "../../src/core/compiler/blueprint-session.js"
 import { rules, validate } from "../../src/core/compiler/validate.js";
 import { checkEdit } from "../../src/core/flow/blueprint-edits.js";
 import { toolNames } from "../../src/core/flow/blueprint-tools.js";
+import { VariableType } from "../../src/core/flow/variables.js";
 import {
   FlowSettings,
   SessionContainer,
@@ -322,13 +323,13 @@ describe("the blueprint kit", () => {
     expect(fields.get("description") ?? "").not.toBe("");
   });
 
-  it("names all twelve tools, each with a row in its tools table, and no set_variable", () => {
+  it("names all thirteen tools, each with a row in its tools table, and no set_variable", () => {
     const content = skill();
 
-    expect(toolNames).toHaveLength(12);
+    expect(toolNames).toHaveLength(13);
     expect(toolsIn(content)).toEqual(expect.arrayContaining([...toolNames]));
-    expect(frontmatterOf(content).get("description")).toContain("twelve tools");
-    expect(content).not.toContain("set_variable");
+    expect(frontmatterOf(content).get("description")).toContain("thirteen tools");
+    expect(content).not.toMatch(/set_variable\b/);
   });
 
   it("no longer forbids tidying the layout", () => {
@@ -471,14 +472,40 @@ describe("the blueprint kit", () => {
     expect(files.filter((file) => readKit(file).includes("repo-required"))).toEqual([]);
   });
 
-  it("says variables are found in Branch nodes and Agent instructions, never declared", () => {
+  it("says variables are declared in the blueprint settings with set_variables", () => {
+    const sentences = sectionOf(
+      skill(),
+      "## Container settings, blueprint settings and variables",
+    ).split(/(?<=\.)\s+/);
+
+    expect(
+      sentences.some(
+        (sentence) =>
+          /\bdeclared\b/i.test(sentence) &&
+          sentence.includes("`variables`") &&
+          sentence.includes("`set_variables`"),
+      ),
+    ).toBe(true);
+    expect(skill()).toContain("`{{name}}`");
+  });
+
+  it("names the three variable types and Mandatory and Optional", () => {
     const content = skill();
 
-    expect(content).toMatch(/variables are found/i);
-    expect(content).toContain("`{{name}}`");
-    expect(content).not.toContain("`variables`");
-    expect(content).not.toMatch(/declared once|that is declared|a declared variable/i);
+    for (const type of VariableType.options) expect(content, type).toContain(`\`${type}\``);
+    expect(content).toMatch(/\bmandatory\b/i);
+    expect(content).toMatch(/\boptional\b/i);
   });
+
+  it.each(kitFiles())(
+    "%s says true/false, never yes/no or variables found and never declared",
+    (file) => {
+      const content = readKit(file);
+
+      expect(content).not.toMatch(/yes\/no|yes or no|`yes`|`no`|yesIf|noIf/i);
+      expect(content).not.toMatch(/variables are found|never declared/i);
+    },
+  );
 
   it("names no allowed tools for the session or an Agent", () => {
     const content = skill();
@@ -548,7 +575,7 @@ describe("the blueprint kit", () => {
 
     it.each([
       ["agent", ["given", "writes"]],
-      ["branch", ["decidedBy", "value"]],
+      ["branch", ["decidedBy", "value", "shared"]],
     ])("names no removed setting in the %s row", (type, removed) => {
       const row = rows.find((candidate) => candidate.type === type);
 

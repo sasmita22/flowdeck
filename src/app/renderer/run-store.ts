@@ -2,15 +2,10 @@ import { z } from "zod";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { Problem } from "../../core/compiler/problems.js";
 import { openedFlowSchema } from "../../core/flow/flow-store.js";
-import { labelPrefix, unknownLibraries, type LibraryLookup } from "../../core/flow/libraries.js";
+import { labelPrefix, type LibraryLookup } from "../../core/flow/libraries.js";
 import { mainFlow } from "../../core/flow/main-flow.js";
 import { Flow, type BuildConfig } from "../../core/flow/schema.js";
-import {
-  blueprintVariables,
-  groupVariables,
-  type FoundVariable,
-  type LibraryUse,
-} from "../../core/flow/variables.js";
+import type { LibraryUse } from "../../core/flow/variables.js";
 import {
   isValidBranchName,
   recommendedBranch,
@@ -71,8 +66,6 @@ export type BuildDialog = {
   name: string;
   repo: string;
   base: string;
-  variables: FoundVariable[];
-  values: Record<string, string | boolean>;
   buildModel: string;
   branches: string[];
   checkedOut: Record<string, string>;
@@ -98,35 +91,7 @@ type BuildSource = {
   flowId: string;
   version: number;
   buildConfig: BuildConfig;
-  variables: FoundVariable[];
   problem?: string;
-};
-
-type VariableGroup = {
-  path: string | null;
-  heading: string | null;
-  variables: FoundVariable[];
-};
-
-const toAsk = (flow: Flow): FoundVariable[] => blueprintVariables(flow, unknownLibraries).toAsk;
-
-export const variableGroups = (variables: readonly FoundVariable[]): VariableGroup[] => {
-  const used = new Map<string, VariableGroup>();
-  for (const variable of variables) {
-    if (variable.group === undefined) continue;
-    const { path, name } = variable.group;
-    const group = used.get(path) ?? { path, heading: `${path} · ${name}`, variables: [] };
-    group.variables.push(variable);
-    used.set(path, group);
-  }
-  return [
-    {
-      path: null,
-      heading: null,
-      variables: variables.filter((variable) => variable.group === undefined),
-    },
-    ...[...used.values()].sort((a, b) => (a.path ?? "").localeCompare(b.path ?? "")),
-  ];
 };
 
 const expandAnswerSchema = z.union([
@@ -200,7 +165,6 @@ export type RunState = {
   watchRuns(): () => void;
   openBuild(source?: BuildSource): Promise<void>;
   editBuild(patch: BuildDialogEdit): void;
-  setValue(name: string, value: string | boolean): void;
   confirmBuild(): Promise<string | null>;
   cancelBuild(): void;
   dismissProblems(): void;
@@ -251,16 +215,8 @@ const chosenBranch = (dialog: BuildDialog): RequestBranch | null => {
   return free ? { mode: "existing", name } : null;
 };
 
-const emptyTextValues = ({ variables, values }: BuildDialog): string[] =>
-  variables
-    .filter(({ kind, name }) => kind === "text" && (values[name] ?? "") === "")
-    .map(({ name }) => name);
-
-export const selectBuildRefusal = (run: Pick<RunState, "buildDialog">): string | null => {
-  if (run.buildDialog?.problem != null) return run.buildDialog.problem;
-  const empty = run.buildDialog === null ? [] : emptyTextValues(run.buildDialog);
-  return empty.length === 0 ? null : `Give a value for ${empty.join(", ")}`;
-};
+export const selectBuildRefusal = (run: Pick<RunState, "buildDialog">): string | null =>
+  run.buildDialog?.problem ?? null;
 
 export const selectCanBuild = (run: Pick<RunState, "buildDialog">): boolean => {
   const dialog = run.buildDialog;
@@ -271,8 +227,7 @@ export const selectCanBuild = (run: Pick<RunState, "buildDialog">): boolean => {
     dialog.name.trim() !== "" &&
     (!repoOverride || dialog.repo !== "") &&
     (!repoOverride || dialog.branchMode === "existing" || dialog.base !== "") &&
-    (!dialog.target.branch || chosenBranch(dialog) !== null) &&
-    emptyTextValues(dialog).length === 0
+    (!dialog.target.branch || chosenBranch(dialog) !== null)
   );
 };
 
@@ -307,11 +262,6 @@ export const selectKeptNote = (kept: KeptBuild): string => {
 
 export const selectKeptNotes = ({ kept }: Pick<RunState, "kept">): string[] =>
   (kept ?? []).map(selectKeptNote);
-
-const defaults = (variables: readonly FoundVariable[]): Record<string, string | boolean> =>
-  Object.fromEntries(
-    variables.flatMap(({ name, kind }) => (kind === "yes-no" ? [[name, false]] : [])),
-  );
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -404,14 +354,9 @@ export const createRunStore = ({
       const { flow } = canvas.getState();
       const source = { flowId, version, buildConfig: sessionFolder(flow) };
       const answer = expandAnswerSchema.safeParse(await bridge.expandFlow({ flow }));
-      if (!answer.success) {
-        return { ...source, variables: toAsk(flow), problem: unexpandable };
-      }
-      if ("problem" in answer.data) {
-        return { ...source, variables: toAsk(flow), problem: answer.data.problem };
-      }
-      const { flow: expanded, uses } = answer.data;
-      return { ...source, variables: groupVariables(toAsk(expanded), uses) };
+      if (!answer.success) return { ...source, problem: unexpandable };
+      if ("problem" in answer.data) return { ...source, problem: answer.data.problem };
+      return source;
     };
 
     const startingBase = async ({ repo, base }: BuildConfig): Promise<string> => {
@@ -525,7 +470,7 @@ export const createRunStore = ({
       openBuild: async (source) => {
         const opened = source ?? (await savedSource());
         if (opened === null) return;
-        const { flowId, version, variables, problem = null } = opened;
+        const { flowId, version, problem = null } = opened;
         const { ignored, buildModel, target, buildConfig } = await openedVersion(flowId);
         const prefill = buildConfig ?? opened.buildConfig;
         const repo = prefill.repo ?? "";
@@ -541,8 +486,6 @@ export const createRunStore = ({
             name: "",
             repo,
             base,
-            variables,
-            values: defaults(variables),
             buildModel,
             branches,
             checkedOut,
@@ -586,9 +529,6 @@ export const createRunStore = ({
           });
       },
 
-      setValue: (name, value) =>
-        editDialog((dialog) => ({ ...dialog, values: { ...dialog.values, [name]: value } })),
-
       confirmBuild: async () => {
         const dialog = get().buildDialog;
         if (dialog === null || !selectCanBuild(get()) || get().starting) return null;
@@ -598,7 +538,7 @@ export const createRunStore = ({
           set({ buildDialog: { ...dialog, step: "confirm", error: null } });
           return null;
         }
-        const { flowId, version, name, values, target } = dialog;
+        const { flowId, version, name, target } = dialog;
         const repo = target.repoOverride ? dialog.repo : "";
         const base = target.repoOverride ? dialog.base : "";
         const buildModel = dialog.buildModel.trim();
@@ -616,7 +556,6 @@ export const createRunStore = ({
             ...(repo === "" ? {} : { repo }),
             ...(base === "" ? {} : { base }),
             ...(branch === undefined ? {} : { branch }),
-            values,
             ...(buildModel === "" ? {} : { buildModel }),
           });
         } catch (thrown) {

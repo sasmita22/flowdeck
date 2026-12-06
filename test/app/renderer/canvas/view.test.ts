@@ -441,7 +441,7 @@ describe("toViewNodes with a branch", () => {
     return nodeViews(source, [], {}, null).find((node) => node.id === "B")?.data;
   };
 
-  it("sub-lines the branch with the yes/no variable it follows", () => {
+  it("sub-lines the branch with the variable it follows", () => {
     expect(branchData()).toEqual({
       label: "E2E?",
       highlighted: false,
@@ -546,7 +546,7 @@ describe("toViewEdges selected arrowhead", () => {
 });
 
 describe("toViewEdges from a Branch", () => {
-  it("labels the wires leaving yes and no with their port", () => {
+  it("labels the wires leaving true and false with their port", () => {
     const source = inOneSession(
       [
         trigger("T", { settings: { flags: { e2e: true } } }),
@@ -554,13 +554,13 @@ describe("toViewEdges from a Branch", () => {
         agent("Y"),
         agent("N"),
       ],
-      [thenWire("T", "B"), wire("B", "yes", "Y", "in"), wire("B", "no", "N", "in")],
+      [thenWire("T", "B"), wire("B", "true", "Y", "in"), wire("B", "false", "N", "in")],
     );
 
     expect(toViewEdges(source).map(({ id, type, data }) => ({ id, type, data }))).toEqual([
       { id: "T:out->B:in", type: undefined, data: undefined },
-      { id: "B:yes->Y:in", type: "branch", data: { label: "yes" } },
-      { id: "B:no->N:in", type: "branch", data: { label: "no" } },
+      { id: "B:true->Y:in", type: "branch", data: { label: "true" } },
+      { id: "B:false->N:in", type: "branch", data: { label: "false" } },
     ]);
   });
 });
@@ -1218,11 +1218,13 @@ describe("toViewEdges routes wires that leave their row", () => {
 
   const typeOf = (current: Flow, id: string) => current.nodes.find((node) => node.id === id)?.type;
 
+  const exitsBelow = (port: string | null | undefined) => port === "false" || port === "else";
+
   const handles = (current: Flow, boxes: Map<string, Bounds>, wire: Wire) => {
     const from = box(boxes, wire.from.node);
     const to = box(boxes, wire.to.node);
     const target = { x: to.left, y: to.top + 24 };
-    if (typeOf(current, wire.from.node) === "branch" && wire.from.port === "no")
+    if (typeOf(current, wire.from.node) === "branch" && exitsBelow(wire.from.port))
       return {
         source: { x: (from.left + from.right) / 2, y: from.bottom },
         side: "bottom" as ExitSide,
@@ -1295,7 +1297,7 @@ describe("toViewEdges routes wires that leave their row", () => {
 
   const portLabelBox = (from: Bounds, port: string): Bounds => {
     const width = port.length * 0.6 * 9.5;
-    if (port === "no") {
+    if (exitsBelow(port)) {
       const x = (from.left + from.right) / 2 - 3 + 8;
       return { left: x, top: from.bottom + 3, right: x + width, bottom: from.bottom + 3 + 13 };
     }
@@ -1348,7 +1350,7 @@ describe("toViewEdges routes wires that leave their row", () => {
         const wire = current.wires.find((candidate) => edgeId(candidate) === edge.id);
         if (wire === undefined) return [`${edge.id}: no wire with this id`];
         const points = pointsOf(edge) ?? [];
-        const side = edge.sourceHandle === "no" ? "bottom" : "right";
+        const side = exitsBelow(edge.sourceHandle) ? "bottom" : "right";
         return [
           ...routeShapeProblems(points, side),
           ...pathCrossings(points, obstaclesFor(boxes, edge.source, edge.target)).map(
@@ -1397,7 +1399,7 @@ describe("toViewEdges routes wires that leave their row", () => {
     expect(routedBranches.flatMap((edge) => labelProblems(boxes, edge))).toEqual([]);
   });
 
-  it("routes a Branch no wire to a node a row above it downwards first, keeping its label", () => {
+  it("routes a Branch false wire to a node a row above it downwards first, keeping its label", () => {
     const current = inOneSession(
       [
         { ...branch("B", "flag"), position: { x: 300, y: 300 } },
@@ -1405,17 +1407,17 @@ describe("toViewEdges routes wires that leave their row", () => {
         { ...agent("X"), position: { x: 600, y: 150 } },
         { ...agent("Z"), position: { x: 300, y: 520 } },
       ],
-      [wire("B", "no", "X", "in")],
+      [wire("B", "false", "X", "in")],
     );
-    const noWire = current.wires[0];
-    if (noWire === undefined) throw new Error("no wire");
+    const falseWire = current.wires[0];
+    if (falseWire === undefined) throw new Error("no wire");
     const boxes = labelledBoxes(current);
-    expect(crossesToday(current, boxes, noWire)).toBe(true);
+    expect(crossesToday(current, boxes, falseWire)).toBe(true);
 
     const [edge] = toViewEdges(current);
 
     expect(edge?.type).toBe("routed");
-    expect(edge?.data).toMatchObject({ label: "no" });
+    expect(edge?.data).toMatchObject({ label: "false" });
     expect(routeShapeProblems(pointsOf(edge) ?? [], "bottom")).toEqual([]);
     expect(edge === undefined ? ["no edge"] : labelProblems(boxes, edge)).toEqual([]);
   });
@@ -1427,14 +1429,14 @@ describe("toViewEdges routes wires that leave their row", () => {
         { ...agent("M"), position: { x: 440, y: 230 } },
         { ...agent("X"), position: { x: 600, y: 150 } },
       ],
-      [wire("B", "no", "X", "in")],
+      [wire("B", "false", "X", "in")],
     );
-    const noWire = current.wires[0];
-    if (noWire === undefined) throw new Error("no wire");
-    expect(crossesToday(current, labelledBoxes(current), noWire)).toBe(true);
+    const falseWire = current.wires[0];
+    if (falseWire === undefined) throw new Error("no wire");
+    expect(crossesToday(current, labelledBoxes(current), falseWire)).toBe(true);
 
     expect(toViewEdges(current).map(({ type, data }) => ({ type, data }))).toEqual([
-      { type: "branch", data: { label: "no" } },
+      { type: "branch", data: { label: "false" } },
     ]);
   });
 
@@ -1651,12 +1653,12 @@ describe("toViewEdges routes wires that leave their row", () => {
         { ...agent("Y"), position: { x: 300, y: -100 } },
         { ...agent("N"), position: { x: 300, y: 150 } },
       ],
-      [wire("B", "yes", "Y", "in"), wire("B", "no", "N", "in")],
+      [wire("B", "true", "Y", "in"), wire("B", "false", "N", "in")],
     );
 
     expect(toViewEdges(current).map(({ id, type, data }) => ({ id, type, data }))).toEqual([
-      { id: "B:yes->Y:in", type: "branch", data: { label: "yes" } },
-      { id: "B:no->N:in", type: "branch", data: { label: "no" } },
+      { id: "B:true->Y:in", type: "branch", data: { label: "true" } },
+      { id: "B:false->N:in", type: "branch", data: { label: "false" } },
     ]);
   });
 

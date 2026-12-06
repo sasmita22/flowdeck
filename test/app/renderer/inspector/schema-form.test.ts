@@ -265,27 +265,3 @@ describe("rows of objects", () => {
     });
   });
 });
-
-describe("a combo field", () => {
-  const schema = z.object({ name: z.string(), picked: z.boolean().optional() });
-  const form = {
-    prefix: "node-setting",
-    labels: { name: "Name" },
-    optionLabels: {},
-    hidden: new Set(["picked"]),
-    combos: { name: "picked" },
-  };
-
-  it("describes a string named as a combo as free text with a pick list beside it", () => {
-    expect(describeFields(schema, form)).toEqual([
-      {
-        control: "combo",
-        path: ["name"],
-        testId: "node-setting-name",
-        existingTestId: "node-setting-name-existing",
-        label: "Name",
-        options: [],
-      },
-    ]);
-  });
-});

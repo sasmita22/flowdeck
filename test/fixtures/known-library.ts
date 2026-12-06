@@ -1,10 +1,13 @@
 import type { BlueprintKind, LibraryLookup } from "../../src/core/flow/libraries.js";
+import type { Variable } from "../../src/core/flow/variables.js";
 
-const knownLibraries: Record<string, { name: string; uses: string[]; sends: string[] }> = {
-  "known-library": { name: "Known", uses: [], sends: [] },
-  "loop-a": { name: "Loop A", uses: ["loop-b"], sends: [] },
-  "loop-b": { name: "Loop B", uses: ["loop-a"], sends: [] },
-  "sending-library": { name: "Sending", uses: [], sends: ["approved"] },
+const approved: Variable = { name: "approved", type: "true/false", options: [], mode: "mandatory" };
+
+const knownLibraries: Record<string, { name: string; uses: string[]; sent: Variable[] }> = {
+  "known-library": { name: "Known", uses: [], sent: [] },
+  "loop-a": { name: "Loop A", uses: ["loop-b"], sent: [] },
+  "loop-b": { name: "Loop B", uses: ["loop-a"], sent: [] },
+  "sending-library": { name: "Sending", uses: [], sent: [approved] },
 };
 
 export const knownLibrary: LibraryLookup = (flowId) => {
@@ -16,7 +19,8 @@ export const knownLibrary: LibraryLookup = (flowId) => {
         kind: "node-library",
         sessions: [],
         uses: library.uses,
-        sends: library.sends,
+        sends: library.sent.map(({ name }) => name),
+        sentVariables: library.sent,
       };
 };
 

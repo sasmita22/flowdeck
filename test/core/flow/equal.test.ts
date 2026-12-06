@@ -16,7 +16,7 @@ const base = (settings: Record<string, unknown> = flowSettings): Flow =>
       agent("a1", {
         parent: "p1",
         settings: {
-          produces: [{ variable: "approved", yesIf: "it reads well", noIf: "it does not" }],
+          produces: [{ variable: "approved", trueIf: "it reads well", falseIf: "it does not" }],
         },
       }),
       agent("s1", { settings: { tools: ["Bash"] } }),
