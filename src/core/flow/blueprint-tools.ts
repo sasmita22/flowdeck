@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { LoadedFlow } from "./flow-store.js";
 import { Connection, NodeType, Wire, WireKind } from "./schema.js";
+import { Variable } from "./variables.js";
 
 const partialSettings = z.record(z.string(), z.unknown());
 
@@ -38,6 +39,7 @@ export const toolInputs = {
   tidy_layout: z.strictObject({}),
   add_connection: z.strictObject({ between: Connection.shape.between }),
   delete_connection: z.strictObject({ connectionId: z.string() }),
+  set_variables: z.strictObject({ variables: z.array(Variable) }),
 };
 
 export type ToolName = keyof typeof toolInputs;
@@ -62,6 +64,8 @@ const descriptions: Record<ToolName, string> = {
     "Connect two session containers so their sessions may message each other directly. `between` is the two session container ids. Answers the new `connectionId`.",
   delete_connection:
     "Delete one connection by its id, as `read_blueprint` lists it. The sessions stay.",
+  set_variables:
+    "Replace the blueprint's whole variables list with `variables`; every variable left out is removed. Read the blueprint first and send the full list.",
 };
 
 export const toolNames = Object.keys(toolInputs) as ToolName[];

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import {
+  blueprintVariableTestIds,
   branchVariableTestId,
   buildDialogTestIds,
   containerTestIds,
@@ -21,6 +22,7 @@ import {
   branch,
   bareFlow,
   flow,
+  flowSettings,
   fork,
   gate,
   inOneSession,
@@ -222,7 +224,7 @@ test("A refused Build lists every problem in plain words, and a click selects it
   expect(node.width).toBeGreaterThan(0);
 });
 
-test("A Branch takes a typed variable name, and its wires say yes and no", async () => {
+test("A Branch picks a declared variable, and its wires say true and false", async () => {
   const seeded = flow(
     [
       at(trigger("t"), 40, 120),
@@ -232,27 +234,97 @@ test("A Branch takes a typed variable name, and its wires say yes and no", async
     ],
     [
       thenWire("t", "b"),
-      { kind: "then", from: { node: "b", port: "yes" }, to: { node: "y", port: "in" } },
-      { kind: "then", from: { node: "b", port: "no" }, to: { node: "n", port: "in" } },
+      { kind: "then", from: { node: "b", port: "true" }, to: { node: "y", port: "in" } },
+      { kind: "then", from: { node: "b", port: "false" }, to: { node: "n", port: "in" } },
     ],
+    {
+      ...flowSettings,
+      variables: ["e2e", "docs"].map((name) => ({
+        name,
+        type: "true/false",
+        options: [],
+        mode: "mandatory",
+      })),
+    },
   );
   seedFlow(home, seeded);
   const window = await launch();
 
-  await expect(window.getByTestId("port-label-b-yes")).toHaveText("yes");
-  await expect(window.getByTestId("port-label-b-no")).toHaveText("no");
-  await expect(window.getByTestId("branch-wire-b-yes")).toHaveText("yes");
-  await expect(window.getByTestId("branch-wire-b-no")).toHaveText("no");
+  await expect(window.getByTestId("port-label-b-true")).toHaveText("true");
+  await expect(window.getByTestId("port-label-b-false")).toHaveText("false");
+  await expect(window.getByTestId("branch-wire-b-true")).toHaveText("true");
+  await expect(window.getByTestId("branch-wire-b-false")).toHaveText("false");
 
   await window.getByTestId("node-b").click();
   const variable = window.getByTestId(branchVariableTestId);
   await expect(variable).toHaveValue("e2e");
-  await variable.fill("docs");
-  await variable.press("Enter");
+  await variable.selectOption("docs");
   await expect
     .poll(async () => (await readout(window)).nodes.find((node) => node.id === "b")?.settings)
     .toEqual({ variable: "docs" });
   await expect(window.getByTestId("node-type-description")).not.toContainText("verdict");
+});
+
+test("A wire from a removed enum option stays drawn, marked, and can be deleted", async () => {
+  seedFlow(
+    home,
+    flow(
+      [
+        at(trigger("t"), 40, 120),
+        at(branch("b", "kind"), 240, 120),
+        at(agent("y"), 460, 60),
+        at(agent("n"), 460, 260),
+      ],
+      [
+        thenWire("t", "b"),
+        { kind: "then", from: { node: "b", port: "bug" }, to: { node: "y", port: "in" } },
+        { kind: "then", from: { node: "b", port: "feature" }, to: { node: "n", port: "in" } },
+      ],
+      {
+        ...flowSettings,
+        variables: [{ name: "kind", type: "enum", options: ["bug", "feature"], mode: "optional" }],
+      },
+    ),
+  );
+  const window = await launch();
+  const edge = window.getByTestId("rf__edge-b:feature->n:in");
+  await expect(edge).toBeAttached();
+  await expect(window.getByTestId("port-label-b-feature")).not.toHaveClass(/fd-port-label-stale/);
+
+  await window.getByTestId(controlTestIds.sessionSettings).click();
+  const options = window.getByTestId(blueprintVariableTestIds.field(0, "options"));
+  await options.fill("bug");
+  await options.blur();
+  await expect
+    .poll(async () => (await readout(window)).settings.variables?.[0]?.options)
+    .toEqual(["bug"]);
+
+  await expect(window.getByTestId("port-b-feature")).toBeAttached();
+  await expect(window.getByTestId("port-label-b-feature")).toHaveText("feature");
+  await expect(window.getByTestId("port-label-b-feature")).toHaveClass(/fd-port-label-stale/);
+  await expect(edge).toBeVisible();
+  await reviewShot(window, "stale-exit");
+
+  const middle = await edge
+    .locator("path")
+    .first()
+    .evaluate((path: SVGPathElement) => {
+      const point = path.getPointAtLength(path.getTotalLength() / 2);
+      const screen = path.getScreenCTM();
+      if (screen === null) throw new Error("wire has no screen transform");
+      return new DOMPoint(point.x, point.y).matrixTransform(screen).toJSON() as DOMPointInit;
+    });
+  await window.mouse.click(middle.x ?? 0, middle.y ?? 0);
+  await expect(window.getByTestId(readoutTestIds.wires)).toHaveText('["b:feature->n:in"]');
+  await window.keyboard.press("Delete");
+  await expect
+    .poll(async () =>
+      (await readout(window)).wires
+        .filter(({ from }) => from.node === "b")
+        .map(({ from }) => from.port),
+    )
+    .toEqual(["bug"]);
+  await expect(window.getByTestId("port-b-feature")).toHaveCount(0);
 });
 
 test("A dropped Agent shows an issue until its task is written", async () => {

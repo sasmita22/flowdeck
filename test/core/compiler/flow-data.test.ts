@@ -3,13 +3,20 @@ import { flowData, flowDataSchema } from "../../../src/core/compiler/flow-data.j
 import { lower } from "../../../src/core/compiler/lower.js";
 import { parseFlow, type Flow } from "../../../src/core/flow/schema.js";
 import {
+  agent,
+  branch,
   branchingWorkflow,
+  flow,
+  flowSettings,
+  output,
   sessionsWorkflow,
+  thenWire,
+  trigger,
   twoSessionWorkflow,
+  wire,
 } from "../../fixtures/flow-builders.js";
 
-const dataOf = (input: Flow) =>
-  flowData(input, lower(input, { name: "fix-login", values: {} }).manifest);
+const dataOf = (input: Flow) => flowData(input, lower(input, { name: "fix-login" }).manifest);
 
 const oneAgent = () => sessionsWorkflow([{ name: "main", repo: "/work/repo", branch: "main" }]);
 
@@ -63,7 +70,7 @@ describe("flowData", () => {
   describe("each container's plugin prefix and model", () => {
     it("carries the manifest container's prefix and model for every container", () => {
       const input = twoSessionWorkflow();
-      const { manifest } = lower(input, { name: "fix-login", values: {} });
+      const { manifest } = lower(input, { name: "fix-login" });
 
       const data = flowData(input, manifest);
 
@@ -115,7 +122,7 @@ describe("flowData", () => {
                 ...node,
                 settings: {
                   ...node.settings,
-                  produces: [{ variable: "proceed", yesIf: "it builds", noIf: "it does not" }],
+                  produces: [{ variable: "proceed", trueIf: "it builds", falseIf: "it does not" }],
                 },
               }
             : node,
@@ -125,9 +132,43 @@ describe("flowData", () => {
       expect(stepOf(dataOf(produced), "b").branch).toEqual({
         variable: "proceed",
         producers: ["p"],
-        yes: ["f"],
-        no: ["h"],
+        paths: { true: ["f"], false: ["h"] },
       });
+    });
+
+    const enumBranch = () =>
+      flow(
+        [trigger("t"), branch("b", "kind"), agent("x"), agent("y"), agent("z"), output("o")],
+        [
+          thenWire("t", "b"),
+          wire("b", "bug", "x", "in"),
+          wire("b", "feature", "y", "in"),
+          wire("b", "else", "z", "in"),
+          thenWire("x", "o"),
+          thenWire("y", "o"),
+          thenWire("z", "o"),
+        ],
+        {
+          ...flowSettings,
+          variables: [
+            { name: "kind", type: "enum", options: ["bug", "feature"], mode: "mandatory" },
+          ],
+        },
+      );
+
+    it("records an enum Branch's path per option and its else path", () => {
+      expect(stepOf(dataOf(enumBranch()), "b").branch).toEqual({
+        variable: "kind",
+        producers: [],
+        paths: { bug: ["x"], feature: ["y"] },
+        else: ["z"],
+      });
+    });
+
+    it("keeps an enum Branch's paths and else path through its own schema", () => {
+      const data = dataOf(enumBranch());
+
+      expect(flowDataSchema.parse(data).steps).toEqual(data.steps);
     });
 
     it("records no producer for a Branch whose variable no Agent produces", () => {
@@ -178,6 +219,57 @@ describe("flowData", () => {
     });
   });
 
+  describe("the blueprint's variable declarations", () => {
+    const declared = () =>
+      flow([trigger("t"), agent("a"), output("o")], [thenWire("t", "a"), thenWire("a", "o")], {
+        ...flowSettings,
+        variables: [
+          { name: "ticket", type: "text", options: [], mode: "mandatory" },
+          { name: "note", type: "text", options: [], mode: "optional", default: "none" },
+          { name: "go", type: "true/false", options: [], mode: "optional", default: "false" },
+          { name: "fix", type: "true/false", options: [], mode: "optional", default: "true" },
+          { name: "kind", type: "enum", options: ["bug", "feature"], mode: "mandatory" },
+          {
+            name: "size",
+            type: "enum",
+            options: ["s", "l"],
+            mode: "optional",
+            default: "l",
+          },
+          { name: "scope", type: "text", options: [], mode: "optional" },
+        ],
+      });
+
+    const written = [
+      { name: "ticket", type: "text", options: [], mode: "mandatory" },
+      { name: "note", type: "text", options: [], mode: "optional", default: "none" },
+      { name: "go", type: "true/false", options: [], mode: "optional", default: false },
+      { name: "fix", type: "true/false", options: [], mode: "optional", default: true },
+      { name: "kind", type: "enum", options: ["bug", "feature"], mode: "mandatory" },
+      { name: "size", type: "enum", options: ["s", "l"], mode: "optional", default: "l" },
+      { name: "scope", type: "text", options: [], mode: "optional" },
+    ];
+
+    it("writes each with its name, type, options, mode and typed default", () => {
+      expect(dataOf(declared()).variables).toEqual(written);
+    });
+
+    it("writes none for a blueprint that declares none", () => {
+      expect(dataOf(oneAgent()).variables).toEqual([]);
+    });
+
+    it("keeps them through its own schema", () => {
+      expect(flowDataSchema.parse(dataOf(declared())).variables).toEqual(written);
+    });
+
+    it("parses a flow.json written before it carried variables", () => {
+      const older: Record<string, unknown> = { ...dataOf(declared()) };
+      delete older["variables"];
+
+      expect(flowDataSchema.parse(older).variables ?? []).toEqual([]);
+    });
+  });
+
   describe("carries no budget and no retry other than a Loop's cap", () => {
     it.each([
       ["one Agent", oneAgent],
@@ -191,6 +283,7 @@ describe("flowData", () => {
         "retries",
         "start",
         "steps",
+        "variables",
       ]);
       for (const container of data.containers) {
         expect(Object.keys(container).sort()).toEqual([

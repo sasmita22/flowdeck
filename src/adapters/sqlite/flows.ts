@@ -4,7 +4,7 @@ import { blueprintFacts, noBlueprintFacts } from "../../core/flow/flow-store.js"
 import { usedBy, type LibraryResolver } from "../../core/flow/libraries.js";
 import { parseFlow, type BuildConfig, type Flow } from "../../core/flow/schema.js";
 import { sessionBuildConfig } from "../../core/flow/structure.js";
-import { registry } from "../../core/nodes/registry.js";
+import { portsOf } from "../../core/nodes/registry.js";
 import type {
   FlowStore,
   FlowSummary,
@@ -162,7 +162,7 @@ export class SqliteFlowStore implements FlowStore {
           node.parent ?? null,
           JSON.stringify(node.settings),
         );
-        for (const [portOrdinal, port] of registry[node.type].ports.entries()) {
+        for (const [portOrdinal, port] of portsOf(node, flow.settings).entries()) {
           insertPort.run(
             flowId,
             version,

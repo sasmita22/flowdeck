@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import { scopeLine } from "../../../../src/core/compiler/scope-line.js";
 import { compileAgent } from "../../../../src/core/nodes/agent/compile.js";
 import { bodyOf, frontmatter, sectionOf } from "../../../fixtures/frontmatter.js";
@@ -51,12 +51,16 @@ describe("compileAgent", () => {
     expect(description).not.toBe("Review");
   });
 
-  it("fills variable references in the description as in the steps", () => {
-    const content = compiled(agentNode({ instructions: "Review {{ticket}} on {{ base }}." }), {
-      values: { ticket: "FD-99", base: "main" },
-    }).content;
+  it("keeps variable references literal in the description", () => {
+    const content = compiled(
+      agentNode({ instructions: "Review {{ticket}} on {{ base }}." }),
+    ).content;
 
-    expect(afterScope(content)).toBe("Review FD-99 on main.");
+    expect(afterScope(content)).toBe("Review {{ticket}} on {{ base }}.");
+  });
+
+  it("takes no variable values", () => {
+    expectTypeOf<Parameters<typeof compileAgent>[1]>().not.toHaveProperty("values");
   });
 
   it("keeps multi-line instructions with YAML-special characters on one quoted description line", () => {
@@ -102,15 +106,13 @@ describe("compileAgent", () => {
     ]);
   });
 
-  it("drafts from the instructions, with the build's values filled in", () => {
+  it("drafts from the instructions, keeping each {{name}} for the run to fill", () => {
     const body = bodyOf(
-      compiled(agentNode({ instructions: "Review {{ticket}} on {{ base }}." }), {
-        values: { ticket: "FD-99", base: "main" },
-      }).content,
+      compiled(agentNode({ instructions: "Review {{ticket}} on {{ base }}." })).content,
     );
 
-    expect(body).toContain("Review FD-99 on main.");
-    expect(body).not.toContain("{{");
+    expect(sectionOf(body, /^## Role$/).trim()).toBe("Review {{ticket}} on {{ base }}.");
+    expect(sectionOf(body, /^## Steps$/).trim()).toBe("Review {{ticket}} on {{ base }}.");
   });
 
   it("points a session container's agent at the run's hand-off folder, never the repository folder", () => {

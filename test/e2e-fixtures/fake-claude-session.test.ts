@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { writeFakeClaude } from "../../e2e/fake-claude.js";
 import { ClaudeCli } from "../../src/adapters/claude/claude-cli.js";
 import { TmuxSessionHost } from "../../src/adapters/tmux/tmux-session-host.js";
+import { flowdeckPluginFolder } from "../../src/core/compiler/flowdeck-plugin.js";
 import { shellQuote } from "../../src/core/compiler/hook-settings.js";
 import { lower } from "../../src/core/compiler/lower.js";
 import { orchestratorSkill } from "../../src/core/compiler/orchestrator.js";
@@ -17,6 +18,7 @@ import {
   agent,
   branch,
   flow,
+  flowSettings,
   fork,
   gate,
   join as joinNode,
@@ -79,7 +81,7 @@ const producingFlow = (): Flow =>
       labelled(trigger("t"), "Start"),
       labelled(
         agent("c", {
-          settings: { produces: [{ variable: "x", yesIf: "it holds", noIf: "it does not" }] },
+          settings: { produces: [{ variable: "x", trueIf: "it holds", falseIf: "it does not" }] },
         }),
         "Check",
       ),
@@ -99,11 +101,36 @@ const branchFlow = (): Flow =>
     ],
     [
       thenWire("t", "b"),
-      wire("b", "yes", "y", "in"),
-      wire("b", "no", "n", "in"),
+      wire("b", "true", "y", "in"),
+      wire("b", "false", "n", "in"),
       thenWire("y", "o"),
       thenWire("n", "o"),
     ],
+  );
+
+const enumBranchFlow = (): Flow =>
+  flow(
+    [
+      labelled(trigger("t"), "Start"),
+      labelled(branch("b", "kind"), "Kind?"),
+      labelled(agent("x"), "Fix"),
+      labelled(agent("y"), "Build"),
+      labelled(agent("z"), "Skip"),
+      labelled(output("o"), "Stop"),
+    ],
+    [
+      thenWire("t", "b"),
+      wire("b", "bug", "x", "in"),
+      wire("b", "feature", "y", "in"),
+      wire("b", "else", "z", "in"),
+      thenWire("x", "o"),
+      thenWire("y", "o"),
+      thenWire("z", "o"),
+    ],
+    {
+      ...flowSettings,
+      variables: [{ name: "kind", type: "enum", options: ["bug", "feature"], mode: "mandatory" }],
+    },
   );
 
 const alwaysGateFlow = (): Flow =>
@@ -117,9 +144,9 @@ const alwaysGateFlow = (): Flow =>
     [thenWire("t", "g"), thenWire("g", "a"), thenWire("a", "o")],
   );
 
-const runSkillOf = (input: Flow) => {
-  const scope = { build: "fork", repo: "repo", workspace: "/fd/workspaces/fork" };
-  const { manifest } = lower(input, { name: scope.build, values: {} });
+const runSkillOf = (input: Flow, workspace: string) => {
+  const scope = { build: "fork", repo: "repo", workspace };
+  const { manifest } = lower(input, { name: scope.build });
   const session = manifest.containers.find((container) => container.kind === "session");
   if (session === undefined) throw new Error("the flow has no session container");
   const pieces = pieceNames(input);
@@ -130,6 +157,7 @@ const runSkillOf = (input: Flow) => {
   return orchestratorSkill(
     { ...session, nodes, orchestrator: "plugin/skills/run/SKILL.md" },
     scope,
+    input.settings.variables,
   );
 };
 
@@ -284,13 +312,17 @@ describe("the fake Claude session", () => {
   const runFake = async (
     input: Flow,
     agentFiles: Record<string, string> = {},
-    { prompt = "/fork:run", claudeMd }: { prompt?: string; claudeMd?: string } = {},
+    { prompt = "/fork:run", values }: { prompt?: string; values?: Record<string, unknown> } = {},
   ) => {
     dir = await mkdtemp(join(tmpdir(), "fd-fake-session-"));
     const bin = join(dir, "bin");
     await writeFakeClaude(bin);
-    if (claudeMd !== undefined) await writeFile(join(dir, "CLAUDE.md"), claudeMd);
-    const skill = runSkillOf(input);
+    if (values !== undefined) {
+      const script = join(dir, flowdeckPluginFolder, "hooks", "flowdeck-workspace-run.cjs");
+      await mkdir(dirname(script), { recursive: true });
+      await writeFile(script, `process.stdout.write(${JSON.stringify(JSON.stringify(values))});`);
+    }
+    const skill = runSkillOf(input, dir);
     await mkdir(dirname(join(dir, skill.path)), { recursive: true });
     await writeFile(join(dir, skill.path), skill.content);
     const pieces = pieceNames(input);
@@ -370,25 +402,36 @@ describe("the fake Claude session", () => {
   });
 
   describe("a session Branch", () => {
-    const summary = "# Build fork\n\n- Variable go: false\n";
     const dispatched = (events: HookEvent[]) =>
       events.filter((event) => event.hook_event_name === "PreToolUse").map(labelOf);
 
-    it("takes the path the run's choices pick over the build summary", async () => {
+    it("takes the path the run's choices pick over the run's variables", async () => {
       const events = await runFake(
         branchFlow(),
         {},
-        { prompt: "/fork:run Run choices: auto mode, go=yes", claudeMd: summary },
+        { prompt: "/fork:run Run choices: auto mode, go=true", values: { go: false } },
       );
 
       expect(dispatched(events)).toEqual(["PreToolUse y"]);
     });
 
-    it("takes the build summary's path when the run has no choices", async () => {
-      const events = await runFake(branchFlow(), {}, { claudeMd: summary });
+    it("takes the path the run's variables pick when the run has no choices", async () => {
+      const events = await runFake(branchFlow(), {}, { values: { go: true } });
 
-      expect(dispatched(events)).toEqual(["PreToolUse n"]);
+      expect(dispatched(events)).toEqual(["PreToolUse y"]);
     });
+
+    it.each([
+      ["feature", "PreToolUse y"],
+      ["chore", "PreToolUse z"],
+    ])(
+      "on an enum takes the path %s picks, the otherwise path for a value no option names",
+      async (kind, taken) => {
+        const events = await runFake(enumBranchFlow(), {}, { values: { kind } });
+
+        expect(dispatched(events)).toEqual([taken]);
+      },
+    );
   });
 
   describe("a session Always Gate", () => {

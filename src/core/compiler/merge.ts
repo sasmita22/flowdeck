@@ -1,9 +1,10 @@
+import type { Variable } from "../flow/variables.js";
 import type { BuildReport } from "./build-report.js";
 import { canonicalJson } from "./canonical-json.js";
 import { reportPath } from "./emit.js";
 import { sha256Hex } from "./hash.js";
 import type { BuildFile, Manifest, ManifestContainer, ManifestNode } from "./lower.js";
-import { orchestratorSkill } from "./orchestrator.js";
+import { orchestratorSkill, producedInFlow } from "./orchestrator.js";
 import { scopeOf } from "./scope-line.js";
 
 export type MergeResult = {
@@ -57,11 +58,16 @@ const rejection = (
   return undefined;
 };
 
-const orchestratorOf = (container: ManifestContainer, laidDown: readonly BuildFile[]) => {
+const orchestratorOf = (
+  container: ManifestContainer,
+  laidDown: readonly BuildFile[],
+  variables: readonly Variable[],
+  producedElsewhere: readonly string[],
+) => {
   const old = laidDown.find((file) => file.path === container.orchestrator)?.content ?? "";
   const scope = scopeOf(descriptionOf(old));
   if (scope === undefined) throw new Error("the laid-down orchestrator has no scope line");
-  return orchestratorSkill(container, scope);
+  return orchestratorSkill(container, scope, variables, producedElsewhere);
 };
 
 export const applyMerges = (
@@ -115,7 +121,15 @@ export const applyMerges = (
   const orchestrators = new Map(
     merged
       .filter((container) => !containers.includes(container))
-      .map((container) => [container.orchestrator, orchestratorOf(container, laidDown)]),
+      .map((container) => [
+        container.orchestrator,
+        orchestratorOf(
+          container,
+          laidDown,
+          manifest.settings?.variables ?? [],
+          producedInFlow(merged),
+        ),
+      ]),
   );
 
   const kept = laidDown

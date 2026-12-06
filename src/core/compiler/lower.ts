@@ -1,7 +1,6 @@
 import { order } from "../flow/order.js";
 import type { Flow, FlowContainer, FlowSettings, Node, Wire } from "../flow/schema.js";
 import { flowContainerMembers } from "../flow/structure.js";
-import type { VariableValues } from "../flow/variables.js";
 import { compileAgent } from "../nodes/agent/compile.js";
 import { repoFolder } from "../run/workspace.js";
 import { orchestratorPath } from "./orchestrator.js";
@@ -40,7 +39,6 @@ export type Manifest = {
   version: 1;
   kitVersion?: string;
   layout?: "workspace";
-  values?: VariableValues;
   outputs?: ManifestOutput[];
   settings?: FlowSettings;
   containers: ManifestContainer[];
@@ -51,24 +49,21 @@ export type Manifest = {
 
 type LowerInputs = {
   name: string;
-  values: VariableValues;
   workspace?: string;
   kitVersion?: string;
 };
 
-type LoweredManifest = Omit<Manifest, "files"> &
-  Required<Pick<Manifest, "layout" | "values" | "settings">>;
+type LoweredManifest = Omit<Manifest, "files"> & Required<Pick<Manifest, "layout" | "settings">>;
 
 const compile = (
   node: Node,
   piece: string | undefined,
   scope: { build: string; repo: string; workspace: string },
-  values: VariableValues,
 ): BuildFile | undefined => {
   if (piece === undefined) return undefined;
   switch (node.type) {
     case "agent":
-      return compileAgent(node, { piece, scope, values });
+      return compileAgent(node, { piece, scope });
     default:
       return undefined;
   }
@@ -113,7 +108,7 @@ const lowerContainer = (
   };
   const compiled = nodes.map((node) => {
     const piece = pieces.get(node.id);
-    const file = compile(node, piece, scope, inputs.values);
+    const file = compile(node, piece, scope);
     return { node, piece, file: file && { ...file, path: `${root}/${file.path}` } };
   });
   return {
@@ -165,7 +160,6 @@ export function lower(
       version: 1,
       ...(inputs.kitVersion === undefined ? {} : { kitVersion: inputs.kitVersion }),
       layout: "workspace",
-      values: inputs.values,
       ...(outputs.length === 0 ? {} : { outputs }),
       settings: flow.settings,
       containers: lowered.map(({ container }) => container),

@@ -36,10 +36,30 @@ describe("Agent settings", () => {
 
   it("holds several produce rows, complete or not", () => {
     const produces = [
-      { variable: "a", yesIf: "x", noIf: "y" },
-      { variable: "b", yesIf: "", noIf: "" },
+      { variable: "a", trueIf: "x", falseIf: "y" },
+      { variable: "b", trueIf: "", falseIf: "" },
     ];
     expect(settings.safeParse({ ...base, produces }).success).toBe(true);
+  });
+
+  it.each([
+    ["true/false", { variable: "approved", trueIf: "tests pass", falseIf: "tests fail" }],
+    ["enum", { variable: "kind", ifs: { bug: "it crashes", feature: "it asks for more" } }],
+    ["text", { variable: "summary", write: "one line on the fix" }],
+    ["just picked", { variable: "approved" }],
+  ])("keeps a %s produce row as written", (_type, row) => {
+    const parsed = settings.safeParse({ ...base, produces: [row] });
+
+    expect(parsed.success).toBe(true);
+    expect(parsed.data?.produces).toEqual([row]);
+  });
+
+  it.each([
+    { variable: "approved", yesIf: "tests pass", noIf: "tests fail" },
+    { variable: "approved", yesIf: "tests pass" },
+    { variable: "approved", noIf: "tests fail" },
+  ])("rejects a produce row in the old yes/no words: %o", (row) => {
+    expect(settings.safeParse({ ...base, produces: [row] }).success).toBe(false);
   });
 
   it.each([{ given: [] }, { given: ["plan.md"] }, { writes: [] }, { writes: ["out.md"] }])(
@@ -50,7 +70,7 @@ describe("Agent settings", () => {
   );
 
   it("rejects a produce row named after the Loop verdict", () => {
-    const produces = [{ variable: "done", yesIf: "x", noIf: "y" }];
+    const produces = [{ variable: "done", trueIf: "x", falseIf: "y" }];
     expect(settings.safeParse({ ...base, produces }).success).toBe(false);
   });
 
@@ -59,7 +79,7 @@ describe("Agent settings", () => {
   });
 
   it("rejects an unknown key on a produce row", () => {
-    const produces = [{ variable: "a", yesIf: "x", noIf: "y", answer: true }];
+    const produces = [{ variable: "a", trueIf: "x", falseIf: "y", answer: true }];
     expect(settings.safeParse({ ...base, produces }).success).toBe(false);
   });
 

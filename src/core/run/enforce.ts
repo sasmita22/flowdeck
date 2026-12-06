@@ -2,6 +2,7 @@ import type { FlowData } from "../compiler/flow-data.js";
 import { containerStartLine } from "../compiler/flowdeck-plugin.js";
 import { markerOf } from "./agent-calls.js";
 import type { NodeType } from "../flow/schema.js";
+import type { Variable, VariableValues } from "../flow/variables.js";
 import { registry } from "../nodes/registry.js";
 import {
   loopRoundOf,
@@ -11,6 +12,7 @@ import {
   type RunState,
 } from "./run-folder.js";
 import { reportOf } from "./activity.js";
+import { checkedValue, runValues } from "./run-variables.js";
 import { gateOnly, handsOnByReport } from "./session-states.js";
 import { agentOutcomes } from "./workspace-reader.js";
 import { sessionWorktree } from "./workspace.js";
@@ -102,7 +104,10 @@ export function nextSteps(flow: FlowData, node: string): string[] {
 }
 
 const outPorts = (step: Step): number =>
-  (registry[step.type as NodeType]?.ports ?? []).filter((port) => port.direction === "out").length;
+  step.branch === undefined
+    ? (registry[step.type as NodeType]?.ports ?? []).filter((port) => port.direction === "out")
+        .length
+    : Object.keys(step.branch.paths).length + (step.branch.else === undefined ? 0 : 1);
 
 type TakenPath = (step: Step) => string[] | undefined;
 
@@ -140,27 +145,37 @@ function endsAt(flow: FlowData, id: string, walk: Walk): boolean {
 
 const fencedJson = /```json[^\n]*\n([\s\S]*?)```/g;
 
-function answerOf(payload: Record<string, unknown>, variable: string): boolean | undefined {
+export function answerOf(payload: Record<string, unknown>): Record<string, unknown> | undefined {
   const block = [...(reportOf(payload) ?? "").matchAll(fencedJson)].at(-1)?.[1];
   if (block === undefined) return undefined;
   try {
-    const value: unknown = (JSON.parse(block) as Record<string, unknown>)[variable];
-    return typeof value === "boolean" ? value : undefined;
+    const parsed: unknown = JSON.parse(block);
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : undefined;
   } catch {
     return undefined;
   }
 }
 
+const branchFlag = (name: string): Variable => ({
+  name,
+  type: "true/false",
+  options: [],
+  mode: "mandatory",
+});
+
 const takenPath =
-  (outcomes: ReturnType<typeof agentOutcomes>): TakenPath =>
+  (values: Readonly<Record<string, string | boolean>>): TakenPath =>
   ({ branch }) => {
     if (branch === undefined) return undefined;
-    const latest = outcomes
-      .filter(({ node, event }) => event === "PostToolUse" && branch.producers.includes(node))
-      .at(-1);
-    const answer = latest === undefined ? undefined : answerOf(latest.payload, branch.variable);
-    if (answer === undefined) return undefined;
-    return answer ? branch.yes : branch.no;
+    const value = values[branch.variable];
+    if (branch.else === undefined) {
+      const checked = checkedValue(branchFlag(branch.variable), value);
+      return checked.ok ? branch.paths[String(checked.value)] : undefined;
+    }
+    if (typeof value !== "string") return undefined;
+    return Object.hasOwn(branch.paths, value) ? branch.paths[value] : branch.else;
   };
 
 const loopDecided = (flow: FlowData, events: readonly EventLine[]) => {
@@ -178,26 +193,32 @@ function walksToStop(
   flow: FlowData,
   slug: string,
   events: readonly EventLine[],
+  file: VariableValues,
   decided: Walk["decided"],
 ): boolean {
   const own = new Set(
     flow.steps.filter((step) => step.container === slug).map((step) => step.node),
   );
   const outcomes = agentOutcomes(events);
-  const walk = { taken: takenPath(outcomes), decided };
+  const walk = { taken: takenPath(runValues(flow.variables ?? [], file)), decided };
   if (gateOnly(flow, slug)) return entriesOf(flow, slug).every((id) => endsAt(flow, id, walk));
   const last = outcomes.filter(({ node }) => own.has(node)).at(-1);
   const step = stepOf(flow, last?.node ?? null);
   return last?.event === "PostToolUse" && step !== undefined && leaves(flow, step, walk);
 }
 
-export const reachedStop = (flow: FlowData, slug: string, events: readonly EventLine[]): boolean =>
-  walksToStop(flow, slug, events, loopDecided(flow, events));
+export const reachedStop = (
+  flow: FlowData,
+  slug: string,
+  events: readonly EventLine[],
+  file: VariableValues,
+): boolean => walksToStop(flow, slug, events, file, loopDecided(flow, events));
 
 export function openLoop(
   flow: FlowData,
   slug: string,
   events: readonly EventLine[],
+  file: VariableValues,
 ): string | undefined {
   const decided = loopDecided(flow, events);
   let open: string | undefined;
@@ -206,7 +227,7 @@ export function openLoop(
     if (!done) open ??= loop;
     return done;
   };
-  return walksToStop(flow, slug, events, noting) ? undefined : open;
+  return walksToStop(flow, slug, events, file, noting) ? undefined : open;
 }
 
 const allow = (state: RunState | undefined): Decision => ({ kind: "allow", state });

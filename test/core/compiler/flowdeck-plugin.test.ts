@@ -5,6 +5,8 @@ import {
   containerRoundLine,
   containerStartLine,
   runCloseLine,
+  runVariableLine,
+  runVariablesLine,
   flowdeckPluginFiles,
 } from "../../../src/core/compiler/flowdeck-plugin.js";
 import {
@@ -157,6 +159,16 @@ describe("flowdeckPluginFiles", () => {
       );
     });
 
+    it("tells the hub to record each name=value of the run's choices with the variable mode", () => {
+      const line =
+        skill("run")
+          .split("\n")
+          .find((each) => each.includes(`${script} variable "${ws}"`)) ?? "";
+
+      expect(line).toContain("Run choices:");
+      expect(line).toContain("name=value");
+    });
+
     describe("the run skill and the session containers", () => {
       const lines = () => skill("run").split("\n");
       const lineWith = (...words: string[]) =>
@@ -306,6 +318,34 @@ describe("containerHubLine", () => {
         "node",
         shellQuote("/w s/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs"),
         "hub",
+        shellQuote("/w s"),
+      ].join(" "),
+    );
+  });
+});
+
+describe("runVariableLine", () => {
+  it("runs the workspace script's variable mode with the name and value, every part quoted", () => {
+    expect(runVariableLine("/w s", "go", "true")).toBe(
+      [
+        "node",
+        shellQuote("/w s/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs"),
+        "variable",
+        shellQuote("/w s"),
+        shellQuote("go"),
+        shellQuote("true"),
+      ].join(" "),
+    );
+  });
+});
+
+describe("runVariablesLine", () => {
+  it("runs the workspace script's variables mode, every part quoted", () => {
+    expect(runVariablesLine("/w s")).toBe(
+      [
+        "node",
+        shellQuote("/w s/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs"),
+        "variables",
         shellQuote("/w s"),
       ].join(" "),
     );

@@ -42,6 +42,7 @@ const allMigrations = [
   { name: "029_drop_old_branch_and_agent_settings.sql" },
   { name: "030_drop_agent_role.sql" },
   { name: "031_drop_build_and_run_tables.sql" },
+  { name: "032_branch_true_false.sql" },
 ];
 
 const migrationsTo021 = allMigrations.filter(({ name }) => name < "022");

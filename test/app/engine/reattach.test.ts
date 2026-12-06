@@ -201,7 +201,6 @@ describe("an app restart", () => {
         flowId,
         version,
         name,
-        values: {},
         ...request,
       })) as { kind: string; pendingId: string; message?: string };
       if (answered.kind !== "started") throw new Error(`did not build: ${answered.message}`);
@@ -531,6 +530,41 @@ describe("an app restart", () => {
       expect(await new NodeFileSystem().exists(spec.workspaceDir)).toBe(false);
     });
 
+    it("ends a build left going whose snapshot predates declared variables failed, saying to build again", async () => {
+      const startPendingBuild = progress.startPendingBuild.bind(progress);
+      vi.spyOn(progress, "startPendingBuild").mockImplementation((start) => {
+        if (start.snapshot?.flow === undefined) return startPendingBuild(start);
+        const settings = { ...start.snapshot.flow.settings };
+        delete settings.variables;
+        return startPendingBuild({
+          ...start,
+          snapshot: { ...start.snapshot, flow: { ...start.snapshot.flow, settings } },
+        });
+      });
+      const { pendingId, spec } = await leftMidTurn();
+      expect(progress.buildSnapshot({ pendingId })?.flow?.settings).not.toHaveProperty("variables");
+      const after = new FakeBuildAgents({
+        fs: new NodeFileSystem(),
+        script: { aliveAfterRestart: true },
+      });
+      const logged = vi.spyOn(console, "log");
+      onTestFinished(() => {
+        vi.restoreAllMocks();
+      });
+      pushes = [];
+
+      const second = newHandler({ buildAgents: after });
+      await second.reattach();
+
+      await vi.waitFor(() => expect(progress.listPendingBuilds()).toEqual([]), { timeout: 3000 });
+      expect(endPush(pendingId)?.progress).toMatchObject({ outcomeLabel: "Failed" });
+      expect(logged).toHaveBeenCalledWith(
+        `engine: build ${pendingId} not reattached (it was started before this version; build the blueprint again)`,
+      );
+      expect(after.turns).toEqual([]);
+      expect(await new NodeFileSystem().exists(spec.workspaceDir)).toBe(false);
+    });
+
     it("lists a build that needed the user as needs you after a restart over a new build-progress store on the same data", async () => {
       const question = { nodeId: "p1", text: "Which file does p1 write its plan to?" };
       const backing = new Map();
@@ -548,7 +582,6 @@ describe("an app restart", () => {
         flowId,
         version,
         name: "asked",
-        values: {},
       })) as { pendingId: string };
       await vi.waitFor(() =>
         expect(progress.pendingBuild(asked.pendingId)?.outcome).toBe("needs-you"),
@@ -578,7 +611,6 @@ describe("an app restart", () => {
         flowId,
         version,
         name: "asked",
-        values: {},
       })) as { pendingId: string };
       await vi.waitFor(() =>
         expect(

@@ -24,8 +24,8 @@
         "produces": [
           {
             "variable": "approved",
-            "yesIf": "tests pass",
-            "noIf": ""
+            "trueIf": "tests pass",
+            "falseIf": ""
           }
         ]
       }
@@ -166,6 +166,7 @@
   ],
   "settings": {
     "buildModel": "sonnet",
-    "permissionMode": "default"
+    "permissionMode": "default",
+    "variables": [{ "name": "approved", "type": "true/false", "options": [], "mode": "mandatory" }]
   }
 }

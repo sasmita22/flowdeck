@@ -35,8 +35,11 @@ const settings: Record<Lowered, Record<string, [unknown, Landing]>> = {
       inFile(`${sessionRoot}/plugin/agents/label-agent.md`, "M-agent-model"),
     ],
     produces: [
-      [{ variable: "M-variable", yesIf: "M-agent-yes-if", noIf: "M-agent-no-if" }],
-      inFile(`${sessionRoot}/plugin/skills/run/SKILL.md`, "M-agent-yes-if, false if M-agent-no-if"),
+      [{ variable: "M-variable", trueIf: "M-agent-true-if", falseIf: "M-agent-false-if" }],
+      inFile(
+        `${sessionRoot}/plugin/skills/run/SKILL.md`,
+        "M-agent-true-if, false if M-agent-false-if",
+      ),
     ],
   },
   gate: {
@@ -61,7 +64,6 @@ const settings: Record<Lowered, Record<string, [unknown, Landing]>> = {
   },
   branch: {
     variable: ["M-variable", atRunTime("M-variable")],
-    shared: [true, atRunTime(true)],
   },
 };
 
@@ -81,6 +83,13 @@ const blueprintSettings: Record<string, [unknown, Landing]> = {
   permissionMode: [
     "M-permission-mode",
     inFile(`${sessionRoot}/settings.json`, "M-permission-mode"),
+  ],
+  variables: [
+    [{ name: "M-variable", type: "true/false", options: [], mode: "mandatory" }],
+    {
+      manifest: "settings",
+      value: [{ name: "M-variable", type: "true/false", options: [], mode: "mandatory" }],
+    },
   ],
 };
 
@@ -133,7 +142,6 @@ const builtFiles = () => {
   const files = emit(
     lower(everyNode(), {
       name: "M-build",
-      values: { "M-variable": true },
       workspace: target.workspace,
     }),
     target,
@@ -233,7 +241,7 @@ describe("every setting lands in the build", () => {
       .map(([, content]) => content)
       .join("\n");
 
-    for (const marker of ["M-agent-instructions", "M-agent-yes-if", "M-agent-no-if"]) {
+    for (const marker of ["M-agent-instructions", "M-agent-true-if", "M-agent-false-if"]) {
       expect(claudeFiles).toContain(marker);
     }
   });

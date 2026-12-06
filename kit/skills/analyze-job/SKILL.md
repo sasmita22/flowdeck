@@ -13,7 +13,7 @@ An Agent node's instructions say what the agent does. Before the agent is writte
 2. For each node, read its `settings` (`instructions`, `produces`).
 3. List its needs, from those settings alone:
    - **Input**: each file or value it reads, and where it comes from.
-   - **Output**: each file it writes, each yes/no variable in its `produces` rows, or the state it leaves (a branch, a commit).
+   - **Output**: each file it writes, each variable in its `produces` rows, or the state it leaves (a branch, a commit).
    - **Tool**: each tool its instructions need.
    - **Procedure**: each piece of work the instructions spell out as a series of steps, or call by a name, such as "run the tests and report the failures".
 4. Name each need in kebab-case, verb first, from the instructions' own words: `run-tests`, `read-review-notes`. Give one procedure the same name wherever it appears, in any node, so `extract-shared` can match it. Never put a node id, label or file name in a procedure's name.

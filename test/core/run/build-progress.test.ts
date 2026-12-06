@@ -74,7 +74,6 @@ describe("buildEventSchema", () => {
         buildId: "b1",
         repo: "/repo",
         base: "main",
-        values: { ticket: "FD-1", dry: true },
       },
     ],
     [
@@ -97,7 +96,6 @@ describe("buildEventSchema", () => {
         buildId: "b1",
         repo: "/repo",
         base: "main",
-        values: {},
         model: "haiku",
       },
     ],
@@ -120,7 +118,6 @@ describe("buildEventSchema", () => {
         buildId: "b1",
         repo: "/repo",
         base: "main",
-        values: {},
         branch: "flowdeck/nightly",
         branchCreated: true,
       },
@@ -134,7 +131,6 @@ describe("buildEventSchema", () => {
         buildId: "b1",
         repo: "/repo",
         base: "main",
-        values: {},
         branch: "feat-y",
         branchCreated: false,
       },
@@ -202,7 +198,6 @@ describe("sessionBranch", () => {
     buildId: "b1c2d3e4f5",
     repo: "/repo",
     base: "main",
-    values: {},
     ...over,
   });
 

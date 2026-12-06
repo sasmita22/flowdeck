@@ -93,14 +93,14 @@ describe("nodeLook", () => {
     expect(nodeLook("branch").box).toEqual({ width: 116, height: 48 });
   });
 
-  it("gives branch an in port and yes and no out ports", () => {
+  it("gives branch an in port and true and false out ports", () => {
     const names = (direction: "in" | "out") =>
       nodeLook("branch")
         .ports.filter((port) => port.direction === direction)
         .map((port) => port.name);
 
     expect(names("in")).toEqual(["in"]);
-    expect(names("out")).toEqual(["yes", "no"]);
+    expect(names("out")).toEqual(["true", "false"]);
   });
 
   it.each(types)("gives %s the registry's ports", (type) => {

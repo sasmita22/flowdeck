@@ -4,7 +4,8 @@ const id = "branch-variable";
 
 export const rule: Rule = {
   id,
-  message: "A Branch names its variable and cannot sit inside a Loop body.",
+  message:
+    "A Branch names a true/false or enum variable to branch on and cannot sit inside a Loop body.",
   check: (flow) =>
     flow.nodes.flatMap((node): ValidationError[] => {
       if (node.type !== "branch") return [];
@@ -15,7 +16,16 @@ export const rule: Rule = {
           rule: id,
           node: node.id,
           field: "variable",
-          message: `${node.id} has no variable picked; pick a yes/no variable to branch on.`,
+          message: `${node.id} needs a variable; pick a true/false or enum variable to branch on.`,
+        });
+      }
+      const declared = flow.settings.variables?.find(({ name }) => name === variable);
+      if (declared?.type === "text") {
+        errors.push({
+          rule: id,
+          node: node.id,
+          field: "variable",
+          message: `${node.id} branches on ${JSON.stringify(variable)}, a text variable; pick a true/false or enum variable.`,
         });
       }
       if (node.parent !== undefined) {

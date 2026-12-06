@@ -7,6 +7,7 @@ import {
   fillVariables,
   referencedVariables,
   type LibraryUse,
+  type Variable,
 } from "./variables.js";
 
 export type BlueprintKind = "workflow" | "node-library" | "session-library" | "incomplete";
@@ -22,6 +23,7 @@ export type LibraryLookup = (flowId: string) =>
       sessions: LibrarySession[];
       uses: readonly string[];
       sends: readonly string[];
+      sentVariables?: readonly Variable[];
     }
   | undefined;
 
@@ -180,42 +182,55 @@ export function libraryLookup(resolve: LibraryResolver): LibraryLookup {
     const expanded = expandedOrAsIs(library.flow, resolve).flow;
     const sessions =
       kind === "node-library" || kind === "session-library" ? reachedSessions(expanded) : [];
+    const { sends } = blueprintVariables(expanded, unknownLibraries);
     return {
       name: library.name,
       kind,
       sessions,
       uses: libraryUses(library.flow),
-      sends: blueprintVariables(expanded, unknownLibraries).sends,
+      sends,
+      sentVariables: (expanded.settings.variables ?? []).filter(({ name }) => sends.includes(name)),
     };
   };
 }
 
-const prefixedText = (text: string, prefix: string): string =>
+type Qualify = (name: string) => string;
+
+const qualifier =
+  (prefix: string, sent: ReadonlySet<string>): Qualify =>
+  (name) =>
+    sent.has(name) ? name : `${prefix}.${name}`;
+
+const qualifiedText = (text: string, qualified: Qualify): string =>
   fillVariables(
     text,
     Object.fromEntries(
       referencedVariables(text)
         .filter((name) => name !== "")
-        .map((name) => [name, `{{${prefix}.${name}}}`]),
+        .map((name) => [name, `{{${qualified(name)}}}`]),
     ),
   );
 
-const definedWithin = (library: Flow): ReadonlySet<string> =>
-  new Set(
-    blueprintVariables(library, unknownLibraries)
-      .owned.filter(({ definedBy }) => definedBy !== undefined)
-      .map(({ name }) => name),
-  );
+const sentVariables = (library: Flow): ReadonlySet<string> =>
+  new Set(blueprintVariables(library, unknownLibraries).sends);
 
-const withPrefixedVariables = (node: Node, prefix: string, defined: ReadonlySet<string>): Node => {
-  const qualified = (name: string) => (defined.has(name) ? `${prefix}.${name}` : name);
+const carriedVariables = (host: Flow, library: Flow, qualified: Qualify): Variable[] => {
+  const own = host.settings.variables ?? [];
+  const taken = new Set(own.map(({ name }) => name));
+  const carried = (library.settings.variables ?? [])
+    .map((variable) => ({ ...variable, name: qualified(variable.name) }))
+    .filter(({ name }) => !taken.has(name));
+  return [...own, ...carried];
+};
+
+const withQualifiedVariables = (node: Node, qualified: Qualify): Node => {
   if (node.type === "agent") {
     const { produces } = node.settings;
     return {
       ...node,
       settings: {
         ...node.settings,
-        instructions: prefixedText(node.settings.instructions, prefix),
+        instructions: qualifiedText(node.settings.instructions, qualified),
         ...(produces === undefined
           ? {}
           : { produces: produces.map((row) => ({ ...row, variable: qualified(row.variable) })) }),
@@ -275,11 +290,11 @@ function splice(host: Flow, use: LibraryNode, library: Flow, prefix: string): Fl
       return { id, between: [rename(first), rename(second)] };
     });
   const end = ({ node, port }: Wire["from"]) => ({ node: rename(node), port });
-  const defined = definedWithin(library);
+  const qualified = qualifier(prefix, sentVariables(library));
 
   const placed = members.map((node): Node => {
     const parent = node.parent === undefined ? use.parent : rename(node.parent);
-    const moved = withPrefixedVariables({ ...node, id: rename(node.id) }, prefix, defined);
+    const moved = withQualifiedVariables({ ...node, id: rename(node.id) }, qualified);
     return parent === undefined ? moved : { ...moved, parent };
   });
   const topLevel = members
@@ -303,6 +318,7 @@ function splice(host: Flow, use: LibraryNode, library: Flow, prefix: string): Fl
 
   return {
     ...host,
+    settings: { ...host.settings, variables: carriedVariables(host, library, qualified) },
     nodes: [...host.nodes.filter((node) => node.id !== use.id), ...placed],
     wires: [
       ...host.wires.filter((wire) => wire.from.node !== use.id && wire.to.node !== use.id),

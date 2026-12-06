@@ -70,14 +70,14 @@ const nodes = [
 
 const wires = [
   ...chained(["start", ...head, "g1", "q1", "b1"]),
-  wire("b1", "yes", "y1", "in"),
+  wire("b1", "true", "y1", "in"),
   ...chained([...yes, "r1", ...loop1, ...middle, "g2", "F"]),
-  wire("b1", "no", "n1", "in"),
+  wire("b1", "false", "n1", "in"),
   ...chained([...no, "stop"]),
   ...paths.flatMap((path) => chained(["F", path, "J"])),
   ...chained(["J", ...each, ...loop2, ...loop3, "g3", ...tail, "q2", "g4", "b2"]),
-  wire("b2", "yes", "stop", "in"),
-  wire("b2", "no", "h1", "in"),
+  wire("b2", "true", "stop", "in"),
+  wire("b2", "false", "h1", "in"),
 ];
 
 export const featureLibrary: Flow = sessionLibrary(nodes, wires);

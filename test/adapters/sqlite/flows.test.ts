@@ -7,7 +7,7 @@ import { SqliteFlowStore } from "../../../src/adapters/sqlite/flows.js";
 import { openDatabase } from "../../../src/adapters/sqlite/open-database.js";
 import { flowsEqual } from "../../../src/core/flow/equal.js";
 import { parseFlow, type CanvasNote, type Flow } from "../../../src/core/flow/schema.js";
-import { registry } from "../../../src/core/nodes/registry.js";
+import { portsOf } from "../../../src/core/nodes/registry.js";
 import {
   agent,
   branch,
@@ -51,7 +51,7 @@ const sendsUse = (id: string, libraryId: string) => ({
 const sendsLibrary = (members: { id: string; type: string }[]): Flow => {
   const path = ["canvas-start", ...members.map(({ id }) => id), "canvas-stop"];
   const portOf = (id: string) =>
-    members.find((member) => member.id === id)?.type === "branch" ? ["yes", "no"] : ["out"];
+    members.find((member) => member.id === id)?.type === "branch" ? ["true", "false"] : ["out"];
   return parseFlow({
     nodes: [trigger("canvas-start"), ...members, output("canvas-stop")],
     wires: path
@@ -198,7 +198,11 @@ describe("SqliteFlowStore", () => {
 
       const loaded = open().loadLatest()?.flow;
 
-      expect(loaded?.settings).toEqual({ buildModel: "opus", permissionMode: "acceptEdits" });
+      expect(loaded?.settings).toEqual({
+        buildModel: "opus",
+        permissionMode: "acceptEdits",
+        variables: [],
+      });
       expect(loaded !== undefined && flowsEqual(saved, loaded)).toBe(true);
     });
 
@@ -262,7 +266,7 @@ describe("SqliteFlowStore", () => {
     it("keeps two Branches claiming one variable in the order they were added", () => {
       const original = onMainFlow(
         [branch("zeta", "approved"), branch("alpha", "approved")],
-        [wire("zeta", "yes", "alpha", "in"), wire("zeta", "no", "alpha", "in")],
+        [wire("zeta", "true", "alpha", "in"), wire("zeta", "false", "alpha", "in")],
       );
       open().save(original);
 
@@ -307,22 +311,63 @@ describe("SqliteFlowStore", () => {
     );
   });
 
-  it("snapshots each node's registry ports in order", () => {
+  it("snapshots each node's ports in order", () => {
     const flow = roundTripFlow();
     open().save(flow);
     const db = raw();
-    const portsOf = db.prepare(
+    const savedPorts = db.prepare(
       "SELECT name, direction, kind FROM ports WHERE node_id = ? ORDER BY ordinal",
     );
 
     for (const node of flow.nodes) {
-      expect(portsOf.all(node.id)).toEqual(
-        registry[node.type].ports.map(({ name, direction, kind }) => ({ name, direction, kind })),
+      expect(savedPorts.all(node.id)).toEqual(
+        portsOf(node, flow.settings).map(({ name, direction, kind }) => ({
+          name,
+          direction,
+          kind,
+        })),
       );
     }
     expect(count(db, "ports")).toBe(
-      flow.nodes.reduce((total, node) => total + registry[node.type].ports.length, 0),
+      flow.nodes.reduce((total, node) => total + portsOf(node, flow.settings).length, 0),
     );
+  });
+
+  const enumBranch = (): Flow =>
+    onMainFlow(
+      [branch("b", "kind"), agent("x"), agent("y"), agent("z")],
+      [wire("b", "bug", "x", "in"), wire("b", "feature", "y", "in"), wire("b", "else", "z", "in")],
+    );
+
+  const withKind = (input: Flow): Flow =>
+    parseFlow({
+      ...input,
+      settings: {
+        ...input.settings,
+        variables: [{ name: "kind", type: "enum", options: ["bug", "feature"], mode: "mandatory" }],
+      },
+    });
+
+  it("writes an enum Branch's ports from its variable's options", () => {
+    open().save(withKind(enumBranch()));
+
+    const rows = raw()
+      .prepare("SELECT name, direction FROM ports WHERE node_id = 'b' ORDER BY ordinal")
+      .all();
+
+    expect(rows).toEqual([
+      { name: "in", direction: "in" },
+      { name: "bug", direction: "out" },
+      { name: "feature", direction: "out" },
+      { name: "else", direction: "out" },
+    ]);
+  });
+
+  it("reopens a saved enum Branch with its declaration and option wires", () => {
+    const original = withKind(enumBranch());
+    open().save(original);
+
+    expect(open().loadLatest()?.flow).toEqual(original);
   });
 
   describe("versions", () => {
@@ -597,7 +642,7 @@ describe("SqliteFlowStore", () => {
       store.save(
         sendsLibrary([
           agent("review", {
-            settings: { produces: [{ variable: "approved", yesIf: "ok", noIf: "not ok" }] },
+            settings: { produces: [{ variable: "approved", trueIf: "ok", falseIf: "not ok" }] },
           }),
           branch("decide", "approved"),
         ]),
@@ -612,7 +657,7 @@ describe("SqliteFlowStore", () => {
       });
     });
 
-    it("lists the version count, last save, Build configuration and found variables of each, last saved first", () => {
+    it("lists the version count, last save, Build configuration and declared variables of each, last saved first", () => {
       const times = [
         "2026-01-01T00:00:00.000Z",
         "2026-01-02T00:00:00.000Z",
@@ -654,8 +699,8 @@ describe("SqliteFlowStore", () => {
           kind: "workflow",
           buildConfig: { repo: "/repo", base: "dev" },
           variables: [
-            { name: "ship", kind: "yes-no", nodeIds: ["decide"] },
-            { name: "ticket", kind: "text", nodeIds: ["say"] },
+            { name: "ship", type: "true/false", options: [], mode: "mandatory" },
+            { name: "ticket", type: "text", options: [], mode: "mandatory" },
           ],
           sessions: [],
           uses: [],
@@ -906,6 +951,7 @@ describe("SqliteFlowStore", () => {
       { name: "029_drop_old_branch_and_agent_settings.sql" },
       { name: "030_drop_agent_role.sql" },
       { name: "031_drop_build_and_run_tables.sql" },
+      { name: "032_branch_true_false.sql" },
     ]);
   });
 });

@@ -9,6 +9,7 @@ import {
 } from "../../../src/core/flow/blueprint-edits.js";
 import { libraryLabelFor, type LibraryLookup } from "../../../src/core/flow/libraries.js";
 import { WireKind, type Flow } from "../../../src/core/flow/schema.js";
+import { VariableType, type Variable } from "../../../src/core/flow/variables.js";
 import { defaultSettings as agentDefaults } from "../../../src/core/nodes/agent/defaults.js";
 import {
   agent,
@@ -60,8 +61,25 @@ describe("checkEdit refuses", () => {
     refused("add_node", { type, label: "Old", settings: {} });
   });
 
-  it("a variable declaration, which no edit applies", () => {
+  it("a tool that is not a blueprint edit, naming it", () => {
     expect(refused("set_variable", { name: "ticket", kind: "text" })).toContain("set_variable");
+  });
+
+  it.each([
+    [
+      "a variable of an unknown type",
+      { variables: [{ name: "n", type: "number", options: [], mode: "mandatory" }] },
+      zodMessage(VariableType, "number"),
+    ],
+    ["a variables list that is not an array", { variables: "ticket" }, expectedArray],
+    ["no variables list", {}, zodMessage(z.object({ variables: z.array(z.string()) }), {})],
+    [
+      "an extra key",
+      { variables: [], blueprint: "flow-1" },
+      zodMessage(z.strictObject({}), { blueprint: "flow-1" }),
+    ],
+  ])("set_variables with %s, with the zod issue as the reason", (_, input, reason) => {
+    expect(refused("set_variables", input)).toContain(reason);
   });
 
   it("add_node settings that fail the type's settings schema", () => {
@@ -340,6 +358,51 @@ describe("checkEdit accepts", () => {
     expect(checkEdit(blueprint(), name, input)).toMatchObject({ ok: true });
   });
 
+  describe("set_variables", () => {
+    const ticket: Variable = { name: "ticket", type: "text", options: [], mode: "mandatory" };
+    const declared = (): Flow => ({
+      ...blueprint(),
+      settings: { ...flowSettings, variables: [ticket] },
+    });
+
+    it("replaces the whole variables list and keeps every other setting", () => {
+      const variables = [
+        { name: "approved", type: "true/false", options: [], mode: "optional", default: "true" },
+        { name: "size", type: "enum", options: ["s", "m"], mode: "mandatory" },
+      ];
+
+      expect(checkEdit(declared(), "set_variables", { variables })).toEqual({
+        ok: true,
+        edit: { tool: "set_variables", settings: { ...flowSettings, variables } },
+      });
+    });
+
+    it("clears the list when given none", () => {
+      expect(checkEdit(declared(), "set_variables", { variables: [] })).toEqual({
+        ok: true,
+        edit: { tool: "set_variables", settings: { ...flowSettings, variables: [] } },
+      });
+    });
+
+    it("drops a Mandatory variable's default, as the Variable schema does", () => {
+      const input = { variables: [{ ...ticket, default: "FD-1" }] };
+
+      expect(checkEdit(declared(), "set_variables", input)).toEqual({
+        ok: true,
+        edit: { tool: "set_variables", settings: { ...flowSettings, variables: [ticket] } },
+      });
+    });
+
+    it("leaves the flow it checks untouched", () => {
+      const before = declared();
+      const untouched = structuredClone(before);
+
+      checkEdit(before, "set_variables", { variables: [] });
+
+      expect(before).toEqual(untouched);
+    });
+  });
+
   it("tidy_layout with no input, as an edit that carries nothing", () => {
     expect(checkEdit(blueprint(), "tidy_layout", {})).toEqual({
       ok: true,
@@ -421,7 +484,7 @@ describe("newProblems", () => {
 
     it.each([
       ["an Agent with no instructions", agent("loose", { settings: { instructions: "" } }), "out"],
-      ["a Branch with no variable picked", branch("loose", ""), "yes"],
+      ["a Branch with no variable picked", branch("loose", ""), "true"],
     ])(
       "reports nothing when a wire brings %s already on the canvas onto it",
       (_name, loose, out) => {
@@ -526,8 +589,8 @@ describe("newProblems", () => {
       expect.objectContaining({ rule: "ports", node: "p1", wire: index });
 
     it("reports a problem on another wire between the same nodes, from a different port", () => {
-      const before = onFlow([badPort("b1", "yes")]);
-      const after = onFlow([badPort("b1", "yes"), badPort("b1", "no")]);
+      const before = onFlow([badPort("b1", "true")]);
+      const after = onFlow([badPort("b1", "true"), badPort("b1", "false")]);
 
       expect(newProblems(before, after)).toEqual([portProblem(1)]);
     });
@@ -580,36 +643,6 @@ describe("editProblems", () => {
     const relabelled = flow([...mainNodes, { ...blank("stray"), label: "Renamed" }], mainWires);
 
     expect(editProblems(withStray, relabelled, ["stray"])).toEqual([]);
-  });
-});
-
-describe("change_node on a shared Branch", () => {
-  it("reports variable-unique when it renames the Branch to an earlier Branch's variable", () => {
-    const sharedBranch = {
-      ...branch("two", "other"),
-      settings: { variable: "other", shared: true },
-    };
-    const wires = [
-      thenWire("start", "one"),
-      wire("one", "yes", "two", "in"),
-      wire("one", "no", "two", "in"),
-    ];
-    const before = flow([trigger("start"), branch("one", "approved"), sharedBranch], wires);
-    const result = checkEdit(before, "change_node", {
-      nodeId: "two",
-      settings: { variable: "approved" },
-    });
-    const settings = result.ok && result.edit.tool === "change_node" ? result.edit.settings : {};
-    const after = {
-      ...before,
-      nodes: before.nodes.map((node) =>
-        node.id === "two" ? ({ ...node, settings } as typeof node) : node,
-      ),
-    };
-
-    expect(editProblems(before, after, ["two"])).toEqual([
-      expect.objectContaining({ rule: "variable-unique", node: "two" }),
-    ]);
   });
 });
 

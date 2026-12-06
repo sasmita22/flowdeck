@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { flowProblems } from "../../../src/core/compiler/flow-problems.js";
 import type { Flow } from "../../../src/core/flow/schema.js";
+import type { Variable } from "../../../src/core/flow/variables.js";
 import {
   agent,
   canvasPath,
@@ -105,6 +106,42 @@ describe("flowProblems", () => {
     it("raises nothing with every setting set", () => {
       expect(flowProblems(seeded(["start", "a", "stop"]))).toEqual([]);
     });
+
+    it.each<[string, Variable, string]>([
+      [
+        "variable-names",
+        { name: "a b", type: "text", options: [], mode: "mandatory" },
+        "variables.0.name",
+      ],
+      [
+        "variable-options",
+        { name: "kind", type: "enum", options: [], mode: "mandatory" },
+        "variables.0.options",
+      ],
+      [
+        "variable-defaults",
+        { name: "ticket", type: "text", options: [], mode: "optional" },
+        "variables.0.default",
+      ],
+    ])(
+      "raises %s on the blueprint's settings, with no node or container",
+      (id, variable, field) => {
+        const blueprint = seeded(["start", "a", "stop"]);
+        const declaring = {
+          ...blueprint,
+          settings: { ...blueprint.settings, variables: [variable] },
+        } as Flow;
+
+        expect(
+          flowProblems(declaring).map(({ rule, node, container, field: at }) => ({
+            rule,
+            node,
+            container,
+            field: at,
+          })),
+        ).toEqual([{ rule: id, node: undefined, container: undefined, field }]);
+      },
+    );
 
     it("raises stop-required naming the session once its Stop is removed", () => {
       expect(

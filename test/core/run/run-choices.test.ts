@@ -3,8 +3,8 @@ import { runChoices, runChoicesLine } from "../../../src/core/run/run-choices.js
 
 describe("runChoices", () => {
   it("takes the choices typed in the brief", () => {
-    expect(runChoices("FD-12 fix login. Run choices: auto mode, go=yes", undefined)).toBe(
-      "auto mode, go=yes",
+    expect(runChoices("FD-12 fix login. Run choices: auto mode, go=true", undefined)).toBe(
+      "auto mode, go=true",
     );
   });
 
@@ -20,7 +20,7 @@ describe("runChoices", () => {
   );
 
   it("puts auto mode first when it comes from the permission mode", () => {
-    expect(runChoices("FD-12 fix login. Run choices: go=yes", "auto")).toBe("auto mode, go=yes");
+    expect(runChoices("FD-12 fix login. Run choices: go=true", "auto")).toBe("auto mode, go=true");
   });
 
   it.each(["auto mode", "Auto Mode"])("does not repeat auto mode typed as %s", (typed) => {
@@ -40,6 +40,6 @@ describe("runChoices", () => {
 
 describe("runChoicesLine", () => {
   it("labels the choices", () => {
-    expect(runChoicesLine("auto mode, go=yes")).toBe("Run choices: auto mode, go=yes");
+    expect(runChoicesLine("auto mode, go=true")).toBe("Run choices: auto mode, go=true");
   });
 });

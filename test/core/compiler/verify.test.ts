@@ -20,7 +20,6 @@ const workspace: BuildDeps["workspace"] = {
   branchCreated: true,
   runLogScript: "flowdeck-run-log",
   workspaceRunScript: "flowdeck-workspace-run",
-  values: {},
 };
 const succeeded = (result: BuildResult) => {
   if (!result.ok) throw new Error("build failed");

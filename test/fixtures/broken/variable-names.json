@@ -159,6 +159,14 @@
   ],
   "settings": {
     "buildModel": "sonnet",
-    "permissionMode": "default"
+    "permissionMode": "default",
+    "variables": [
+      {
+        "name": "bad name",
+        "type": "text",
+        "options": [],
+        "mode": "mandatory"
+      }
+    ]
   }
 }

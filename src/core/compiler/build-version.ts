@@ -1,16 +1,10 @@
 import { z } from "zod";
 import { latestLibraries, type FlowStore } from "../flow/flow-store.js";
 import { flowSvg } from "../flow/flow-svg.js";
-import {
-  expandLibraries,
-  LibraryError,
-  libraryLookup,
-  unknownLibraries,
-} from "../flow/libraries.js";
+import { expandLibraries, LibraryError, libraryLookup } from "../flow/libraries.js";
 import { mainFlowOnly } from "../flow/main-flow.js";
 import type { Flow, SessionContainer } from "../flow/schema.js";
 import { isWorkflow, libraryBuildReason } from "../flow/structure.js";
-import { blueprintVariables, foundVariables, type VariableValues } from "../flow/variables.js";
 import type { FolderState } from "../flow/workspace-info.js";
 import type { AgentCall } from "../run/agent-calls.js";
 import {
@@ -69,7 +63,6 @@ import { rule as libraryLoops } from "./rules/library-loops.js";
 import { rule as libraryUse } from "./rules/library-use.js";
 import { rule as variableClash } from "./rules/variable-clash.js";
 import { rule as variableDot } from "./rules/variable-dot.js";
-import { rule as variableUnique } from "./rules/variable-unique.js";
 import { validate, validateExpanded, type ValidationError } from "./validate.js";
 import { workspaceListing, workspaceRootFiles } from "./verify.js";
 
@@ -79,7 +72,6 @@ export type BuildRequest = {
   base?: string;
   branch?: RequestBranch;
   buildModel?: string;
-  values: VariableValues;
   answers?: readonly BuildAnswer[];
 };
 
@@ -130,21 +122,6 @@ export type BuildFlowDeps = Omit<BuildDeps, "workspace"> & {
 };
 
 const kebabCase = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-
-const withDefaults = (flow: Flow, values: VariableValues): VariableValues => ({
-  ...Object.fromEntries(
-    blueprintVariables(flow, unknownLibraries).toAsk.flatMap((variable) =>
-      variable.kind === "yes-no" ? [[variable.name, false]] : [],
-    ),
-  ),
-  ...values,
-});
-
-const emptyTextVariables = (flow: Flow, values: VariableValues): string[] =>
-  foundVariables(flow)
-    .filter((variable) => variable.kind === "text")
-    .filter((variable) => values[variable.name] === undefined || values[variable.name] === "")
-    .map((variable) => variable.name);
 
 export const stoppedRule = "build-stopped";
 
@@ -231,10 +208,6 @@ async function requestProblems(
       return [{ rule: "build-repo", message: `${container.repo} ${problem}.` }];
     }
   }
-  const unset = emptyTextVariables(flow, request.values);
-  if (unset.length > 0) {
-    return [{ rule: "build-values", message: `Give a value for ${unset.join(", ")}.` }];
-  }
   if (request.branch === undefined) return [];
   for (const session of sessions) {
     const branch = await branchProblem(
@@ -248,7 +221,6 @@ async function requestProblems(
 }
 
 export const buildInputsSchema = z.object({
-  values: z.record(z.string(), z.union([z.string(), z.boolean()])),
   repo: z.string().optional(),
   base: z.string().optional(),
   branch: requestBranchSchema.optional(),
@@ -326,7 +298,6 @@ const libraryRules = new Set([
   libraryUse.id,
   libraryLabels.id,
   libraryLoops.id,
-  variableUnique.id,
   variableClash.id,
   variableDot.id,
 ]);
@@ -463,7 +434,6 @@ export const resumeRequest = (name: string, session: BuildSessionEvent): BuildRe
   name,
   repo: session.repo,
   base: session.base,
-  values: session.values,
 });
 
 const requestedBranch = (request: BuildRequest, buildId: string): SessionBranch =>
@@ -598,7 +568,6 @@ export async function runBuild(
     const identity = {
       id,
       name: request.name,
-      values: withDefaults(flow, request.values),
       repo: single?.repo ?? null,
       base: single?.base ?? null,
       branch: single?.branch ?? null,
@@ -696,7 +665,6 @@ export async function runBuild(
         buildId: id,
         repo: identity.repo ?? "",
         base: identity.base ?? "",
-        values: identity.values,
         branch: dialogBranch.branch,
         branchCreated: dialogBranch.branchCreated,
         model: flow.settings.buildModel,

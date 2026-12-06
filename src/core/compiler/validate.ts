@@ -26,10 +26,11 @@ import { rule as sessionRequired } from "./rules/session-required.js";
 import { rule as sessionSettings } from "./rules/session-settings.js";
 import { rule as stopRequired } from "./rules/stop-required.js";
 import { rule as variableClash } from "./rules/variable-clash.js";
+import { rule as variableDeclared } from "./rules/variable-declared.js";
+import { rule as variableDefaults } from "./rules/variable-defaults.js";
 import { rule as variableDot } from "./rules/variable-dot.js";
-import { rule as variableKind } from "./rules/variable-kind.js";
 import { rule as variableNames } from "./rules/variable-names.js";
-import { rule as variableUnique } from "./rules/variable-unique.js";
+import { rule as variableOptions } from "./rules/variable-options.js";
 import { rule as workflowPath } from "./rules/workflow-path.js";
 import { rule as workspaceCount } from "./rules/workspace-count.js";
 
@@ -64,8 +65,10 @@ export const rules = [
   branchVariable,
   produceRows,
   gateCondition,
-  variableKind,
+  variableDeclared,
   variableNames,
+  variableOptions,
+  variableDefaults,
   workspaceCount,
   sessionSettings,
   sessionNames,
@@ -77,7 +80,6 @@ export const rules = [
   libraryUse,
   libraryLabels,
   libraryLoops,
-  variableUnique,
   variableClash,
   variableDot,
   oneStart,

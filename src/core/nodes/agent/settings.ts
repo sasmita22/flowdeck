@@ -10,8 +10,10 @@ export const produceRow = z
         (name) => name !== verdictKey,
         `"${verdictKey}" is the name a Loop's verdict uses; give the value another name`,
       ),
-    yesIf: z.string(),
-    noIf: z.string(),
+    trueIf: z.string().optional(),
+    falseIf: z.string().optional(),
+    ifs: z.record(z.string(), z.string()).optional(),
+    write: z.string().optional(),
   })
   .strict();
 

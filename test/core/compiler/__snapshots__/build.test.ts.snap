@@ -192,6 +192,7 @@ BRIEF
    - Never dispatch a step of a session container yourself. If its session is not started, run the start line \`next\` prints for it, once; that container's own session runs its steps.
    - Ask each Gate and Loop question of the workspace container in this chat, worded as its orchestrator skill words it.
    - If \`open\` or \`next\` prints a \`Run choices: …\` line, those are the run's choices: apply them to the workspace container's Gates and Branches as its orchestrator skill words the \`Run choices:\` text.
+   - At the start of the run, record each \`name=value\` of that \`Run choices:\` line with \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs" variable "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001" <name> <value>\`, then ask the user for each value the workspace container's orchestrator skill says to ask for at the start of the run, and record each answer the same way.
    - If a call is blocked, show the reason and do what it says.
    - When every step \`next\` lists belongs to a session container whose session is started, end your turn; each container's session messages you one line when its run ends. On each message, read \`$FD_SESSION_STATES\`, then:
      - \`<slug> finished\`: run \`next\` again.
@@ -312,7 +313,8 @@ Run \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/ski
       "parent": null,
       "type": "output"
     }
-  ]
+  ],
+  "variables": []
 }
 ",
   "manifest.json": "{
@@ -450,10 +452,10 @@ Run \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/ski
     ".claude/skills/flowdeck/hooks/hooks.json": "9cadbde363b605317aba8b4665f27d38a5dec7eb528fa86ce29c13ae001eab6b",
     ".claude/skills/flowdeck/skills/edit/SKILL.md": "d16ad44d47f6933f489c1b829e39cf31de72ad6596e282c4e13df2b57dcdbd38",
     ".claude/skills/flowdeck/skills/help/SKILL.md": "52f6a7d161cd70e7cbcf1f736540a0f7fd7c3b014945c5d99974c357590d7e97",
-    ".claude/skills/flowdeck/skills/run/SKILL.md": "e06908b50fedc5a20d183f7ca9d472f8e76ce6ca0f8ada8343453f31bf49acff",
+    ".claude/skills/flowdeck/skills/run/SKILL.md": "16820a3fee70c0dc846717d5114b6052b2b10efc24f4b88081a4f59c25d2ac02",
     ".claude/skills/flowdeck/skills/status/SKILL.md": "4453549ddbcc39bfbd8f5730245faf5d895f74d450112aa3d5c340c6f6b15649",
     ".claude/skills/flowdeck/skills/stop/SKILL.md": "77a4164e51d4d58e589b8947d32872cb7184bb29db03f83909f2d5cfb499de3c",
-    "flow.json": "39b137af275ca4d818759844185930974212509e3fee790d5cea1160eab13e84",
+    "flow.json": "9a632e6f90144fc38b1d17ed8c9701942a14ef296615324572306365fb756677",
     "sessions/main/CLAUDE.md": "db2faf17bf44ca71cbc7735883c9f3db5992a1034ba0fb2b034adfc770af0efc",
     "sessions/main/plugin/.claude-plugin/plugin.json": "889a5055dba69a8ba5e084f8f72077de21b44af9adee44d90d0e68ecb918dc9c",
     "sessions/main/plugin/agents/a.md": "566e48d39bd34b3b44a0fb4eb19fcc2d4c7f0f525c20561a22e0bfb8875e2efe",
@@ -462,7 +464,7 @@ Run \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/ski
     "sessions/main/plugin/hooks/hooks.json": "9104b1020ee9900f6cc310c1bb926b7f909746d95ab1e0ab8a8caf4306786e77",
     "sessions/main/plugin/hooks/no-force-push.sh": "eb7a0c70479abf06c8ff5ea6966ed3fb3e465a9799d4fcd6dc13b2a34ee44625",
     "sessions/main/plugin/hooks/rules-after-compact.sh": "be6ec85c23c48ecbc8219e52c0fc49b9fbece67d29767c92c2c961e80f6444e1",
-    "sessions/main/plugin/skills/run/SKILL.md": "736f838577e394f6d1d020573173f472275e99f27009d857d27344ca243efe56",
+    "sessions/main/plugin/skills/run/SKILL.md": "ff2995b97145bff383a999d70285095ad91912d20916585c5373b65d45e83216",
     "sessions/main/settings.json": "3307b2607533103219ccfc0764a39cf222a72113b3a4ab12cc88d37fab54f797",
     "workspace/CLAUDE.md": "4d6ff4bab110747ba274294b1db375381fa2ae6da17a335971f1073d5fab501b",
     "workspace/plugin/.claude-plugin/plugin.json": "8e0ed1032a519a50555f09a3c50972864cfe372b93977cffffb9b142c2e5baa9",
@@ -470,10 +472,10 @@ Run \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/ski
     "workspace/plugin/hooks/hooks.json": "3516d89189c8f876c4c7a7fb21fe687fba0b38350d927902c70991ab21bb0383",
     "workspace/plugin/hooks/no-force-push.sh": "eb7a0c70479abf06c8ff5ea6966ed3fb3e465a9799d4fcd6dc13b2a34ee44625",
     "workspace/plugin/hooks/rules-after-compact.sh": "be6ec85c23c48ecbc8219e52c0fc49b9fbece67d29767c92c2c961e80f6444e1",
-    "workspace/plugin/skills/run/SKILL.md": "8071df22b68e2ee901a542058654904ea7bc217b1030c7efe033b4027beafe7b",
+    "workspace/plugin/skills/run/SKILL.md": "6b7027ce38619af3abf1ccafc08fa7b66e48d2c979662eadf44d8b28910dcc93",
     "workspace/settings.json": "1ecefb7457ec56704f34c6e34f0bca16b14e7d2e94b4b47326595d50743d77fd"
   },
-  "hash": "39eb022010756c41002bc0628cb451bbd8d8f46b5e9c809b35e749b244588a6a",
+  "hash": "ab365a29e5b26e98474e62970eb8c74bbb79d16d1ae526a080ec298326e178c5",
   "layout": "workspace",
   "outputs": [
     {
@@ -489,9 +491,9 @@ Run \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/ski
   ],
   "settings": {
     "buildModel": "sonnet",
-    "permissionMode": "default"
+    "permissionMode": "default",
+    "variables": []
   },
-  "values": {},
   "version": 1
 }
 ",
@@ -761,7 +763,7 @@ description: "Part of build fix-login-main (repo repo, build folder /fd-home/wor
 
 Run these steps in order. Agent and Fork steps only hand off: each goes to its agents; never do that work yourself. Do every other step as its line says. Wait for every step's result before the next.
 
-The run's choices, if any, are the \`Run choices:\` text after \`/fix-login-main:run\`, for example \`Run choices: auto mode, go=yes\`. With none, ask at every Always Gate and use the build summary in CLAUDE.md.
+The run's choices, if any, are the \`Run choices:\` text after \`/fix-login-main:run\`, for example \`Run choices: auto mode, go=true\`. With none, ask at every Always Gate and use the run's variables file, which \`node '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs' variables '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001'\` prints.
 
 Hand-off files are read and written in \`../runs/<ticket>/handoff/\`, where \`<ticket>\` is the text of \`../runs/active\`; when \`../runs/active\` is missing, they go in \`../runs/app-handoff/\`. These paths are relative to the folder this session starts in, its worktree.
 
@@ -985,7 +987,9 @@ description: "Part of build fix-login-workspace (repo workspace, build folder /f
 
 Run these steps in order. Agent and Fork steps only hand off: each goes to its agents; never do that work yourself. Do every other step as its line says. Wait for every step's result before the next.
 
-The run's choices, if any, are the \`Run choices:\` text after \`/fix-login-workspace:run\`, for example \`Run choices: auto mode, go=yes\`. With none, ask at every Always Gate and use the build summary in CLAUDE.md.
+The run's choices, if any, are the \`Run choices:\` text after \`/fix-login-workspace:run\`, for example \`Run choices: auto mode, go=true\`. With none, ask at every Always Gate and use the run's variables file, which \`node '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs' variables '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001'\` prints.
+
+At the start of the run, record each \`name=value\` of the \`Run choices:\` text with \`node '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs' variable '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001' '<name>' '<value>'\`; if it refuses, show its reason to the user.
 
 Hand-off files are read and written in \`../runs/<ticket>/handoff/\`, where \`<ticket>\` is the text of \`../runs/active\`; when \`../runs/active\` is missing, they go in \`../runs/app-handoff/\`. These paths are relative to the folder this session starts in, the workspace folder.
 

@@ -3,7 +3,7 @@ import { lower } from "../src/core/compiler/lower.js";
 import type { Flow } from "../src/core/flow/schema.js";
 
 export const manifestOf = (input: Flow, hash: string): string => {
-  const files = emit(lower(input, { name: "stale", values: {} }), {
+  const files = emit(lower(input, { name: "stale" }), {
     repo: "/nowhere",
     base: "main",
     branch: "flowdeck/stale",

@@ -51,7 +51,6 @@ const depsOf = (named: Named): LayDownDeps => ({
     branchCreated: true,
     runLogScript: "flowdeck-run-log",
     workspaceRunScript: "flowdeck-workspace-run",
-    values: {},
   },
 });
 

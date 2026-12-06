@@ -366,7 +366,6 @@ describe("build turns per container", () => {
       workspace: {
         id: "b-two",
         name: "ship-it",
-        values: {},
         repo: "/repos/android",
         base: "main",
         branch: "flowdeck/ship-it",

@@ -3,13 +3,14 @@ import { lower } from "../../../src/core/compiler/lower.js";
 import { orchestratorPath, orchestratorSkill } from "../../../src/core/compiler/orchestrator.js";
 import { pieceNames } from "../../../src/core/compiler/pieces.js";
 import { scopeLine } from "../../../src/core/compiler/scope-line.js";
-import { agentPrompt } from "../../../src/core/nodes/agent/execute.js";
+import { agentPrompt, agentTurnNode } from "../../../src/core/nodes/agent/execute.js";
 import { order } from "../../../src/core/flow/order.js";
 import type { Flow } from "../../../src/core/flow/schema.js";
 import {
   agent,
   branch,
   flow,
+  flowSettings,
   fork,
   gate,
   join,
@@ -22,14 +23,19 @@ import {
   workspaceFlow,
 } from "../../fixtures/flow-builders.js";
 import { handoffFolderLine } from "../../../src/core/flow/handoff.js";
-import { containerRoundLine } from "../../../src/core/compiler/flowdeck-plugin.js";
+import {
+  containerRoundLine,
+  runVariableLine,
+  runVariablesLine,
+} from "../../../src/core/compiler/flowdeck-plugin.js";
+import type { Variable } from "../../../src/core/flow/variables.js";
 
 const scope = { build: "fix-login", repo: "carousell-web", workspace: "/fd/workspaces/b1" };
 
 const testsPassed = {
   variable: "tests-passed",
-  yesIf: "all tests pass",
-  noIf: "a test fails",
+  trueIf: "all tests pass",
+  falseIf: "a test fails",
 };
 
 const labelled = <T extends { label: string }>(node: T, label: string): T => ({ ...node, label });
@@ -62,8 +68,8 @@ const sample = (): Flow =>
       thenWire("k", "l"),
       thenWire("l", "la"),
       thenWire("l", "b"),
-      wire("b", "yes", "f", "in"),
-      wire("b", "no", "h", "in"),
+      wire("b", "true", "f", "in"),
+      wire("b", "false", "h", "in"),
       thenWire("f", "x"),
       thenWire("f", "y"),
       thenWire("x", "j"),
@@ -74,7 +80,7 @@ const sample = (): Flow =>
   );
 
 const manifestOf = (input: Flow) => {
-  const { manifest } = lower(input, { name: scope.build, values: {} });
+  const { manifest } = lower(input, { name: scope.build });
   const session = manifest.containers.find((container) => container.kind === "session");
   if (session === undefined) throw new Error("the flow has no session container");
   const pieces = pieceNames(input);
@@ -87,7 +93,8 @@ const manifestOf = (input: Flow) => {
   };
 };
 
-const skill = (input: Flow = sample()) => orchestratorSkill(manifestOf(input), scope);
+const skill = (input: Flow = sample()) =>
+  orchestratorSkill(manifestOf(input), scope, input.settings.variables);
 
 const frontmatter = (content: string) => {
   const match = /^---\n([\s\S]*?)\n---\n/.exec(content);
@@ -142,7 +149,7 @@ describe("orchestratorSkill", () => {
   });
 
   it("points the workspace's hand-off files at the run's folder, never the repository folder", () => {
-    const workspace = lower(sample(), { name: scope.build, values: {} }).manifest.containers.find(
+    const workspace = lower(sample(), { name: scope.build }).manifest.containers.find(
       (container) => container.kind === "workspace",
     );
     expect(workspace).toBeDefined();
@@ -175,7 +182,10 @@ describe("orchestratorSkill", () => {
     const header = content.split("\n").find((line) => line.includes("Run choices:")) ?? "";
 
     expect(header).toContain("`/fix-login-main:run`");
-    expect(header).toMatch(/with none, ask at every Always Gate and use the build summary/i);
+    expect(header).toContain(
+      `With none, ask at every Always Gate and use the run's variables file, which \`${runVariablesLine(scope.workspace)}\` prints.`,
+    );
+    expect(header).not.toMatch(/build summary/);
     expect(stepLines(content)).not.toContain(header);
   });
 
@@ -202,16 +212,19 @@ describe("orchestratorSkill", () => {
     expect(lineOf(content, "l")).toMatch(/repeat.*NODE la.*tests pass.*at most 4 rounds/);
   });
 
-  it("reads a Branch's variable that no Agent produces from the run's choices, then the build summary, and names both ways", () => {
+  it("reads a Branch's variable that no Agent produces from what the variables line prints, and names both ways", () => {
     const line = lineOf(skill().content, "b");
 
-    expect(line).toMatch(/proceed.*run's choices.*build summary.*yes.*NODE f.*no.*NODE h/i);
-    expect(line).not.toMatch(/ask/i);
+    expect(line).toContain("`proceed`");
+    expect(line).toContain(runVariablesLine(scope.workspace));
+    expect(line).toMatch(/if true, go to NODE f; if false, go to NODE h\./);
+    expect(line).not.toMatch(/\b(yes|no)\b/i);
     expect(line).not.toMatch(/json answer/);
+    expect(line).not.toMatch(/build summary/);
     expect(line).not.toMatch(/decided/i);
   });
 
-  it("reads a Branch's variable from the latest Agent producing it, then the run's choices, then the build summary, never asking", () => {
+  it("reads a Branch's variable that an Agent produces from what the variables line prints, not from the Agent's json answer", () => {
     const line = lineOf(
       skill(
         flow(
@@ -226,8 +239,8 @@ describe("orchestratorSkill", () => {
           [
             thenWire("t", "c"),
             thenWire("c", "b"),
-            wire("b", "yes", "y", "in"),
-            wire("b", "no", "n", "in"),
+            wire("b", "true", "y", "in"),
+            wire("b", "false", "n", "in"),
             thenWire("y", "o"),
             thenWire("n", "o"),
           ],
@@ -236,10 +249,52 @@ describe("orchestratorSkill", () => {
       "b",
     );
 
-    expect(line).toMatch(/tests-passed.*json answer.*NODE c.*run's choices.*build summary/i);
-    expect(line).not.toMatch(/ask/i);
+    expect(line).toContain("`tests-passed`");
+    expect(line).toContain(runVariablesLine(scope.workspace));
+    expect(line).not.toMatch(/json answer/);
+    expect(line).not.toMatch(/build summary/);
     expect(line).not.toMatch(/missing|malformed/i);
-    expect(line).toMatch(/yes.*NODE y.*no.*NODE n/);
+    expect(line).toMatch(/if true, go to NODE y; if false, go to NODE n\./);
+    expect(line).not.toMatch(/\b(yes|no)\b/i);
+  });
+
+  it("names a Branch's exit for every option of its enum variable and its otherwise exit", () => {
+    const line = lineOf(
+      skill(
+        flow(
+          [
+            trigger("t"),
+            branch("b", "kind"),
+            labelled(agent("x"), "Fix"),
+            labelled(agent("y"), "Build"),
+            labelled(agent("z"), "Skip"),
+            output("o"),
+          ],
+          [
+            thenWire("t", "b"),
+            wire("b", "bug", "x", "in"),
+            wire("b", "feature", "y", "in"),
+            wire("b", "else", "z", "in"),
+            thenWire("x", "o"),
+            thenWire("y", "o"),
+            thenWire("z", "o"),
+          ],
+          {
+            ...flowSettings,
+            variables: [
+              { name: "kind", type: "enum", options: ["bug", "feature"], mode: "mandatory" },
+            ],
+          },
+        ),
+      ).content,
+      "b",
+    );
+
+    expect(line).toMatch(
+      /; if bug, go to NODE x[^;]*; if feature, go to NODE y[^;]*; otherwise, go to NODE z[^;]*\.$/,
+    );
+    expect(line).not.toMatch(/\belse\b/);
+    expect(line).not.toMatch(/\b(yes|no|true|false)\b/i);
   });
 
   it("stops the run at a producing Agent whose json answer does not set what it produces", () => {
@@ -288,7 +343,16 @@ describe("orchestratorSkill", () => {
       "c",
     );
 
-    expect(line).toContain(JSON.stringify(agentPrompt({ id: "c", produces: [testsPassed] })));
+    expect(line).toContain(
+      JSON.stringify(
+        agentPrompt(
+          agentTurnNode(
+            { id: "c", settings: { instructions: "", model: "", produces: [testsPassed] } },
+            [],
+          ),
+        ),
+      ),
+    );
     expect(line).toMatch(/fenced code block tagged json/);
     expect(line).toContain('\\"tests-passed\\": true if all tests pass, false if a test fails');
   });
@@ -400,9 +464,9 @@ describe("orchestratorSkill", () => {
     const rewired = {
       ...base,
       wires: base.wires.map((item) =>
-        item.kind === "then" && item.from.node === "b" && item.from.port === "yes"
+        item.kind === "then" && item.from.node === "b" && item.from.port === "true"
           ? { ...item, to: { node: "h", port: "in" } }
-          : item.kind === "then" && item.from.node === "b" && item.from.port === "no"
+          : item.kind === "then" && item.from.node === "b" && item.from.port === "false"
             ? { ...item, to: { node: "f", port: "in" } }
             : item,
       ),
@@ -422,7 +486,7 @@ describe("orchestratorSkill", () => {
 
 describe("an orchestrator per container", () => {
   const containers = () =>
-    lower(twoSessionWorkflow(), { name: "fix-login", values: {} }).manifest.containers ?? [];
+    lower(twoSessionWorkflow(), { name: "fix-login" }).manifest.containers ?? [];
 
   const rootOf = (container: { kind: string; slug: string }) =>
     container.kind === "workspace" ? "workspace" : `sessions/${container.slug}`;
@@ -503,8 +567,8 @@ describe("a session container's report to the workspace session", () => {
         [
           thenWire("t", "r"),
           thenWire("r", "b"),
-          wire("b", "yes", "y", "in"),
-          wire("b", "no", "n", "in"),
+          wire("b", "true", "y", "in"),
+          wire("b", "false", "n", "in"),
           thenWire("y", "o"),
           thenWire("n", "o"),
         ],
@@ -607,7 +671,7 @@ describe("a session container's report to the workspace session", () => {
       ],
       [thenWire("t", "l"), thenWire("l", "la"), thenWire("l", "o")],
     );
-    const container = lower(input, { name: scope.build, values: {} }).manifest.containers.find(
+    const container = lower(input, { name: scope.build }).manifest.containers.find(
       (each) => each.kind === "workspace",
     );
     if (container === undefined) throw new Error("the flow has no workspace container");
@@ -622,7 +686,7 @@ describe("a session container's report to the workspace session", () => {
       [trigger("t"), labelled(agent("a1"), "Code"), hardGate("g"), output("o")],
       [thenWire("t", "a1"), thenWire("a1", "g"), thenWire("g", "o")],
     );
-    const container = lower(input, { name: scope.build, values: {} }).manifest.containers.find(
+    const container = lower(input, { name: scope.build }).manifest.containers.find(
       (each) => each.kind === "workspace",
     );
     if (container === undefined) throw new Error("the flow has no workspace container");
@@ -635,5 +699,110 @@ describe("a session container's report to the workspace session", () => {
     expect(lineOf(content, "g")).not.toContain("workspace session");
     expect(lineOf(content, "o")).toContain("handed back to the user");
     expect(content).not.toContain("finished`");
+  });
+});
+
+describe("run-time variable values", () => {
+  const ws = scope.workspace;
+  const declared: Variable[] = [
+    { name: "ticket", type: "text", options: [], mode: "mandatory" },
+    { name: "env", type: "text", options: [], mode: "optional", default: "dev" },
+    { name: "approved", type: "true/false", options: [], mode: "mandatory" },
+  ];
+  const approvedRow = { variable: "approved", trueIf: "it is fine", falseIf: "it is not" };
+
+  const workspaceContainer = () => {
+    const input = workspaceFlow(
+      [
+        trigger("t"),
+        labelled(
+          agent("c", {
+            settings: { instructions: "Review {{env}}.", produces: [approvedRow] },
+          }),
+          "Check",
+        ),
+        branch("b", "approved"),
+        labelled(agent("y", { settings: { instructions: "Ship {{ticket}}." } }), "Ship"),
+        labelled(agent("p", { settings: { instructions: "Tidy up." } }), "Tidy"),
+        output("o"),
+      ],
+      [
+        thenWire("t", "c"),
+        thenWire("c", "b"),
+        wire("b", "true", "y", "in"),
+        wire("b", "false", "p", "in"),
+        thenWire("y", "o"),
+        thenWire("p", "o"),
+      ],
+      { ...flowSettings, variables: declared },
+    );
+    const container = lower(input, { name: scope.build }).manifest.containers.find(
+      (each) => each.kind === "workspace",
+    );
+    if (container === undefined) throw new Error("the flow has no workspace container");
+    return container;
+  };
+  const content = () => orchestratorSkill(workspaceContainer(), scope, declared).content;
+  const headerLines = () =>
+    content()
+      .split("\n")
+      .filter((line) => !/^\d+\. /.test(line));
+
+  it("gives true/false run choices as true or false in its example", () => {
+    expect(content()).toContain("Run choices: auto mode, go=true");
+    expect(content()).not.toContain("go=yes");
+  });
+
+  it("records each name=value of the run's choices with the variable line at the start of the run", () => {
+    const line =
+      headerLines().find((each) => each.includes(runVariableLine(ws, "<name>", "<value>"))) ?? "";
+
+    expect(line).toContain("Run choices:");
+    expect(line).toContain("name=value");
+  });
+
+  it("asks at the start for each Mandatory variable still unset that no Agent produces, and records it", () => {
+    const line = headerLines().find((each) => each.includes("`ticket`")) ?? "";
+
+    expect(line).toMatch(/ask/i);
+    expect(line).toContain(runVariablesLine(ws));
+    expect(line).toContain(runVariableLine(ws, "<name>", "<value>"));
+    expect(line).not.toContain("`approved`");
+    expect(line).not.toContain("`env`");
+  });
+
+  it("has an Agent step whose instructions use a Mandatory variable ask for it when still unset, and record it, before dispatching", () => {
+    const line = lineOf(content(), "y");
+
+    expect(line).toContain("`ticket`");
+    expect(line).toContain(runVariablesLine(ws));
+    expect(line).toMatch(/ask/i);
+    expect(line).toContain(runVariableLine(ws, "ticket", "<value>"));
+    expect(line.indexOf(runVariablesLine(ws))).toBeLessThan(line.indexOf("dispatch"));
+  });
+
+  it("dispatches an Agent whose instructions use variables with the fill line of agentPrompt", () => {
+    const node = workspaceContainer().nodes.find((each) => each.id === "y");
+    if (node === undefined) throw new Error("the container has no node y");
+
+    expect(lineOf(content(), "y")).toContain(
+      JSON.stringify(agentPrompt(agentTurnNode(node, declared, runVariablesLine(ws)))),
+    );
+  });
+
+  it("asks for nothing at an Agent step whose instructions use only an Optional variable", () => {
+    expect(lineOf(content(), "c")).not.toMatch(/\bask\b/i);
+  });
+
+  it("leaves an Agent step that uses no variable without the variables line", () => {
+    expect(lineOf(content(), "p")).not.toContain(runVariablesLine(ws));
+  });
+
+  it("has a Branch on a Mandatory variable read it from the variables line", () => {
+    const line = lineOf(content(), "b");
+
+    expect(line).toContain("`approved`");
+    expect(line).toContain(runVariablesLine(ws));
+    expect(line).toMatch(/if true, go to NODE y; if false, go to NODE p\./);
   });
 });

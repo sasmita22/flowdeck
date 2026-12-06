@@ -253,7 +253,7 @@ describe("tool handler edits", () => {
     expect(canvas.getState().undoStack).toHaveLength(1);
   });
 
-  it("refuses set_variable, since variables are found, not declared", async () => {
+  it("refuses set_variable, a tool that does not exist", async () => {
     const { call, canvas } = await setup();
     const before = canvas.getState().flow;
 
@@ -319,6 +319,97 @@ describe("tool handler edits", () => {
 
     expect(bridge.saveFlow).not.toHaveBeenCalled();
     expect(selectDirty(canvas.getState())).toBe(true);
+  });
+});
+
+describe("tool handler set_variables", () => {
+  const approved = { name: "approved", type: "true/false", options: [], mode: "mandatory" };
+  const size = { name: "size", type: "enum", options: ["s", "m"], mode: "optional", default: "s" };
+
+  it("replaces the variables, keeps the other settings and the nodes, and answers the problems", async () => {
+    const { call, canvas } = await setup();
+    const before = canvas.getState().flow;
+
+    const result = await call("set_variables", { variables: [approved, size] });
+
+    const after = canvas.getState().flow;
+    expect(after.settings).toEqual({ ...before.settings, variables: [approved, size] });
+    expect(after.nodes).toEqual(before.nodes);
+    expect(after.wires).toEqual(before.wires);
+    expect(result).toEqual({ ok: true, problems: editProblems(before, after, []) });
+  });
+
+  it("answers the problem a badly named variable adds", async () => {
+    const { call, canvas } = await setup();
+
+    const result = await call("set_variables", { variables: [{ ...approved, name: "bad name" }] });
+
+    expect(result).toEqual({
+      ok: true,
+      problems: [expect.objectContaining({ rule: "variable-names", field: "variables.0.name" })],
+    });
+    expect(canvas.getState().flow.settings.variables).toEqual([{ ...approved, name: "bad name" }]);
+  });
+
+  it("is one undo step, and undo brings the old settings back", async () => {
+    const { call, canvas } = await setup();
+    const before = canvas.getState().flow;
+
+    await call("set_variables", { variables: [approved] });
+
+    expect(canvas.getState().undoStack).toHaveLength(1);
+    canvas.getState().undo();
+    expect(canvas.getState().flow.settings).toEqual(before.settings);
+  });
+
+  it("joins the ask's one undo step with the ask's other edits", async () => {
+    const { call, canvas } = await setup();
+    const before = canvas.getState().flow;
+
+    await call("change_node", { nodeId: "p1", label: "Planner" });
+    await call("set_variables", { variables: [approved] });
+    await call("set_variables", { variables: [approved, size] });
+
+    expect(canvas.getState().flow.settings.variables).toEqual([approved, size]);
+    expect(canvas.getState().undoStack).toHaveLength(1);
+    canvas.getState().undo();
+    expect(canvas.getState().flow).toEqual(before);
+  });
+
+  it("refuses a bad list with the zod reason, leaving the flow and the undo stack alone", async () => {
+    const { call, canvas } = await setup();
+    const before = canvas.getState().flow;
+
+    const result = await call("set_variables", { variables: [{ ...approved, type: "number" }] });
+
+    expect(result).toEqual({ ok: false, reason: expect.stringContaining("type") });
+    expect(canvas.getState().flow).toBe(before);
+    expect(canvas.getState().undoStack).toEqual([]);
+  });
+
+  it("refuses set_variables from a session whose blueprint is not open", async () => {
+    const { call, canvas, save } = await setup();
+    await save.getState().open("flow-2");
+    const before = canvas.getState().flow;
+
+    const result = await call("set_variables", { variables: [approved] }, "fd-bp-flow-1");
+
+    expect(result).toEqual({ ok: false, reason: offBlueprint });
+    expect(canvas.getState().flow).toBe(before);
+  });
+
+  it("leaves the edit unsaved, and read_blueprint returns the settings with the variables", async () => {
+    const { bridge, call } = await setup();
+
+    await call("set_variables", { variables: [approved, size] });
+    const result = await call("read_blueprint", {});
+
+    expect(bridge.saveFlow).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      ok: true,
+      unsaved: true,
+      flow: { settings: { ...flowSettings, variables: [approved, size] } },
+    });
   });
 });
 

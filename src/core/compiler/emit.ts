@@ -1,4 +1,4 @@
-import type { VariableValues } from "../flow/variables.js";
+import type { Variable } from "../flow/variables.js";
 import { repoFolder, sessionFolder, sessionWorktree, workspaceFolder } from "../run/workspace.js";
 import { handoffFolderLine } from "../flow/handoff.js";
 import { emptyReport } from "./build-report.js";
@@ -16,7 +16,7 @@ import {
   sessionStatesVariable,
 } from "./hook-settings.js";
 import type { BuildFile, lower, Manifest, ManifestContainer } from "./lower.js";
-import { orchestratorSkill } from "./orchestrator.js";
+import { orchestratorSkill, producedInFlow } from "./orchestrator.js";
 import { containerRoot } from "./pieces.js";
 import { standardRules } from "./standard-rules.js";
 
@@ -42,11 +42,6 @@ export type EmitTarget = {
 };
 
 const byPath = (a: BuildFile, b: BuildFile) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
-
-const sortedValues = (values: VariableValues) =>
-  Object.entries(values)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([name, value]) => `- Variable ${name}: ${String(value)}`);
 
 const withRules = (summary: readonly string[]) => `${summary.join("\n")}\n\n${standardRules.text}`;
 
@@ -104,7 +99,7 @@ const peerSection = (peers: readonly Peer[]) =>
       ];
 
 export function workspaceClaudeMd(
-  build: { name: string; values: VariableValues },
+  build: { name: string },
   target: SessionTarget,
   peers: readonly Peer[] = [],
 ): string {
@@ -118,7 +113,6 @@ export function workspaceClaudeMd(
     `- Target repo (read only while building): ${target.repo}`,
     `- Branch: ${target.branch} (${branchMode})`,
     ...(target.workspace === undefined ? [] : readOnlyWorkspace(target.workspace)),
-    ...sortedValues(build.values),
     ...peerSection(peers),
   ]);
 }
@@ -187,7 +181,7 @@ const sessionStatesSection = (containers: readonly ManifestContainer[]) =>
     : [];
 
 const workspaceSessionClaudeMd = (
-  build: { name: string; values: VariableValues },
+  build: { name: string },
   target: Pick<ContainerTarget, "workspace">,
   containers: readonly ManifestContainer[],
   connections: Connections,
@@ -199,7 +193,6 @@ const workspaceSessionClaudeMd = (
     "- Plugin folder: plugin/ in this folder; run sessions reach it as ${CLAUDE_PLUGIN_ROOT}",
     "- Only this session talks to the user: raise every issue the sessions send here, coordinate the user and all sessions, and send each decision back to the session with SendMessage, addressed to the name in its tmux variable below",
     namedSendLine,
-    ...sortedValues(build.values),
     ...sessionList(containers, target.workspace),
     ...sessionStatesSection(containers),
     ...pairList(containers, connections),
@@ -219,7 +212,7 @@ type ContainerTarget = EmitTarget & { workspace: string };
 
 const containerFiles = (
   container: ManifestContainer,
-  build: { values: VariableValues; permissionMode: string },
+  build: { permissionMode: string; variables: readonly Variable[] },
   target: ContainerTarget,
   containers: readonly ManifestContainer[],
   connections: Connections,
@@ -245,7 +238,7 @@ const containerFiles = (
       ? { skipDangerousModePermissionPrompt: true }
       : {}),
   };
-  const named = { name: container.prefix, values: build.values };
+  const named = { name: container.prefix };
   const claudeMd = session
     ? workspaceClaudeMd(
         named,
@@ -261,7 +254,7 @@ const containerFiles = (
     : workspaceSessionClaudeMd(named, target, containers, connections);
   const inRoot = (file: BuildFile): BuildFile => ({ ...file, path: `${root}/${file.path}` });
   return [
-    orchestratorSkill(container, scope),
+    orchestratorSkill(container, scope, build.variables, producedInFlow(containers)),
     ...guardHookFiles().map(inRoot),
     { path: `${root}/settings.json`, content: canonicalJson(settings) },
     {
@@ -299,11 +292,14 @@ export function emit(
   target: ContainerTarget,
   rootFiles: readonly BuildFile[] = [],
 ): BuildFile[] {
-  const { values, settings } = lowered.manifest;
+  const { settings } = lowered.manifest;
   const containers = lowered.manifest.containers.map((container) =>
     withWorktree(container, target),
   );
-  const build = { values, permissionMode: settings.permissionMode };
+  const build = {
+    permissionMode: settings.permissionMode,
+    variables: settings.variables ?? [],
+  };
   const files: BuildFile[] = [
     ...lowered.nodeFiles,
     ...rootFiles,

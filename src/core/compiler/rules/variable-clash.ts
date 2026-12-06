@@ -8,7 +8,7 @@ type Claim = { holder: string; fromLibrary: boolean };
 export const rule: Rule = {
   id,
   message:
-    "A library cannot send up a variable this blueprint already has, from its own Branch or another library.",
+    "A library cannot send up a variable this blueprint already has, from its own Branch or another library, or one it declares with another type.",
   check: (flow, context) => {
     const claims = new Map<string, Claim>();
     return flow.nodes.flatMap((node): ValidationError[] => {
@@ -28,7 +28,8 @@ export const rule: Rule = {
         ];
       }
       if (node.type !== "library") return [];
-      const sends = context?.libraries(node.settings.libraryId)?.sends ?? [];
+      const library = context?.libraries(node.settings.libraryId);
+      const sends = library?.sends ?? [];
       const clashes = sends.flatMap((name) => {
         const earlier = claims.get(name);
         return earlier === undefined ? [] : [{ name, earlier }];
@@ -36,11 +37,26 @@ export const rule: Rule = {
       for (const name of sends) {
         if (!claims.has(name)) claims.set(name, { holder: node.settings.label, fromLibrary: true });
       }
-      return clashes.map(({ name, earlier }) => ({
-        rule: id,
-        node: node.id,
-        message: `${node.settings.label} sends up "${name}", which ${earlier.holder} already has; rename it in one of them.`,
-      }));
+      const mismatches = (library?.sentVariables ?? []).flatMap((sent) => {
+        const own = flow.settings.variables?.find(({ name }) => name === sent.name);
+        return own === undefined ||
+          own.type === sent.type ||
+          clashes.some(({ name }) => name === sent.name)
+          ? []
+          : [{ name: sent.name, own: own.type, sent: sent.type }];
+      });
+      return [
+        ...clashes.map(({ name, earlier }) => ({
+          rule: id,
+          node: node.id,
+          message: `${node.settings.label} sends up "${name}", which ${earlier.holder} already has; rename it in one of them.`,
+        })),
+        ...mismatches.map(({ name, own, sent }) => ({
+          rule: id,
+          node: node.id,
+          message: `${node.settings.label} sends up "${name}" as ${sent}, but this blueprint declares it as ${own}; give them one type or rename one.`,
+        })),
+      ];
     });
   },
 };

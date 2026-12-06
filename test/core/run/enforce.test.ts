@@ -4,6 +4,7 @@ import { lower } from "../../../src/core/compiler/lower.js";
 import { parseFlow, type Flow } from "../../../src/core/flow/schema.js";
 import {
   afterStep,
+  answerOf,
   decide,
   endContainer,
   firstSteps,
@@ -26,7 +27,7 @@ import { branchingWorkflow, sessionsWorkflow, wire } from "../../fixtures/flow-b
 const ws = "/fd/workspaces/b1";
 
 const dataOf = (input: Flow): FlowData =>
-  flowData(input, lower(input, { name: "fix-login", values: {} }).manifest);
+  flowData(input, lower(input, { name: "fix-login" }).manifest);
 
 const chained = (): FlowData => {
   const base = sessionsWorkflow(
@@ -779,18 +780,18 @@ describe("a session container holding only a Gate", () => {
   });
 
   it("reaches its Stop with no Agent outcome", () => {
-    expect(reachedStop(gatesFirst(), "gates", [])).toBe(true);
+    expect(reachedStop(gatesFirst(), "gates", [], {})).toBe(true);
   });
 
   it("does not reach its Stop while a Loop around its Gate is undecided, naming the Loop", () => {
-    expect(reachedStop(loopedGate(), "gates", [])).toBe(false);
-    expect(openLoop(loopedGate(), "gates", [])).toBe("l");
+    expect(reachedStop(loopedGate(), "gates", [], {})).toBe(false);
+    expect(openLoop(loopedGate(), "gates", [], {})).toBe("l");
   });
 
   it("reaches its Stop once the Loop around its Gate is done", () => {
     const done = loopRoundLine("2026-12-05T00:00:00.000Z", "s-gates", "l", "done");
 
-    expect(reachedStop(loopedGate(), "gates", [done])).toBe(true);
+    expect(reachedStop(loopedGate(), "gates", [done], {})).toBe(true);
   });
 });
 
@@ -872,25 +873,30 @@ describe("reachedStop", () => {
       [outcome("la")],
     ],
   ])("when %s, reachedStop is %s", (_case, expected, flow, slug, events) => {
-    expect(reachedStop(flow, slug, events)).toBe(expected);
+    expect(reachedStop(flow, slug, events, {})).toBe(expected);
   });
 
-  describe("with a Branch whose yes path runs Fix and whose no path goes straight to the Stop", () => {
-    const fixing = (): FlowData => ({
+  describe("with a Branch whose true path runs Fix and whose false path goes straight to the Stop", () => {
+    const fixing = (variables: FlowData["variables"] = []): FlowData => ({
       start: ["alpha"],
       containers: [{ slug: "alpha", kind: "session", worktree: "alpha", next: ["stop"] }],
       steps: [
         step("a1", "agent", "alpha", ["br"]),
         {
           ...step("br", "branch", "alpha", ["y1", "ao"]),
-          branch: { variable: "fix", producers: ["a1"], yes: ["y1"], no: ["ao"] },
+          branch: { variable: "fix", producers: ["a1"], paths: { true: ["y1"], false: ["ao"] } },
         },
         step("y1", "agent", "alpha", ["ao"]),
         step("ao", "output", "alpha", []),
       ],
       loops: [],
       retries: 2,
+      variables,
     });
+
+    const optionalFix = (fallback: boolean): FlowData["variables"] => [
+      { name: "fix", type: "true/false", options: [], mode: "optional", default: fallback },
+    ];
 
     const answered = (node: string, report: string): EventLine => {
       const line = outcome(node);
@@ -905,30 +911,139 @@ describe("reachedStop", () => {
 
     const json = (value: unknown) => `Reviewed.\n\n\`\`\`json\n${JSON.stringify(value)}\n\`\`\``;
 
-    it.each<[string, boolean, EventLine[]]>([
-      ["the answer says yes and Fix has not run", false, [answered("a1", json({ fix: true }))]],
-      ["the answer says no", true, [answered("a1", json({ fix: false }))]],
+    it.each<[string, boolean, FlowData, EventLine[], Record<string, string | boolean>]>([
       [
-        "the answer says yes and Fix ran",
-        true,
-        [answered("a1", json({ fix: true })), outcome("y1")],
-      ],
-      [
-        "the latest answer says yes after an earlier no",
+        "the run file says true and Fix has not run",
         false,
-        [answered("a1", json({ fix: false })), answered("a1", json({ fix: true }))],
+        fixing(),
+        [outcome("a1")],
+        { fix: true },
       ],
-      ["the answer holds no json", true, [answered("a1", "Reviewed, nothing to fix.")]],
-      ["the answer does not set the variable", true, [answered("a1", json({ other: true }))]],
+      ["the run file says false", true, fixing(), [outcome("a1")], { fix: false }],
       [
-        "the answer sets the variable to a non-boolean",
+        "the run file says true and Fix ran",
         true,
-        [answered("a1", json({ fix: "yes" }))],
+        fixing(),
+        [outcome("a1"), outcome("y1")],
+        { fix: true },
       ],
-      ["the answer's json does not parse", true, [answered("a1", "```json\n{fix: true\n```")]],
-      ["no response is recorded", true, [outcome("a1")]],
-    ])("when %s, reachedStop is %s", (_case, expected, events) => {
-      expect(reachedStop(fixing(), "alpha", events)).toBe(expected);
+      [
+        "the run file holds the text true and Fix has not run",
+        false,
+        fixing(),
+        [outcome("a1")],
+        { fix: "true" },
+      ],
+      ["the run file holds no value", true, fixing(), [outcome("a1")], {}],
+      [
+        "the run file holds a value that is neither true nor false",
+        true,
+        fixing(),
+        [outcome("a1")],
+        { fix: "yes" },
+      ],
+      [
+        "the producer's report says true but the run file holds no value",
+        true,
+        fixing(),
+        [answered("a1", json({ fix: true }))],
+        {},
+      ],
+      [
+        "the run file says true though the producer's report says false",
+        false,
+        fixing(),
+        [answered("a1", json({ fix: false }))],
+        { fix: true },
+      ],
+      [
+        "nothing is recorded and the Optional default is true",
+        false,
+        fixing(optionalFix(true)),
+        [outcome("a1")],
+        {},
+      ],
+      [
+        "the run file says false over an Optional default of true",
+        true,
+        fixing(optionalFix(true)),
+        [outcome("a1")],
+        { fix: false },
+      ],
+    ])("when %s, reachedStop is %s", (_case, expected, flow, events, file) => {
+      expect(reachedStop(flow, "alpha", events, file)).toBe(expected);
+    });
+  });
+
+  describe("with an enum Branch whose bug path goes to the Stop, feature path runs Build and else path runs Skip", () => {
+    const sorting = (): FlowData => ({
+      start: ["alpha"],
+      containers: [{ slug: "alpha", kind: "session", worktree: "alpha", next: ["stop"] }],
+      steps: [
+        step("a1", "agent", "alpha", ["br"]),
+        {
+          ...step("br", "branch", "alpha", ["ao", "bd", "sk"]),
+          branch: {
+            variable: "kind",
+            producers: ["a1"],
+            paths: { bug: ["ao"], feature: ["bd"] },
+            else: ["sk"],
+          },
+        },
+        step("bd", "agent", "alpha", ["ao"]),
+        step("sk", "agent", "alpha", ["ao"]),
+        step("ao", "output", "alpha", []),
+      ],
+      loops: [],
+      retries: 2,
+    });
+
+    const answered = (node: string, value: unknown): EventLine => {
+      const line = outcome(node);
+      const report = `Sorted.\n\n\`\`\`json\n${JSON.stringify({ kind: value })}\n\`\`\``;
+      return {
+        ...line,
+        payload: {
+          ...line.payload,
+          tool_response: { status: "completed", content: [{ type: "text", text: report }] },
+        },
+      };
+    };
+
+    it.each<[string, boolean, EventLine[], Record<string, string | boolean>]>([
+      ["the run file says bug", true, [outcome("a1")], { kind: "bug" }],
+      [
+        "the run file says feature and Build has not run",
+        false,
+        [outcome("a1")],
+        { kind: "feature" },
+      ],
+      [
+        "the run file says feature and Build ran",
+        true,
+        [outcome("a1"), outcome("bd")],
+        { kind: "feature" },
+      ],
+      [
+        "the run file holds a value the enum does not list and Skip has not run",
+        false,
+        [outcome("a1")],
+        { kind: "chore" },
+      ],
+      [
+        "the run file holds a value the enum does not list and Skip ran",
+        true,
+        [outcome("a1"), outcome("sk")],
+        { kind: "chore" },
+      ],
+      [
+        "the producer's report says feature but the run file holds no value",
+        true,
+        [answered("a1", "feature")],
+        {},
+      ],
+    ])("when %s, reachedStop is %s", (_case, expected, events, file) => {
+      expect(reachedStop(sorting(), "alpha", events, file)).toBe(expected);
     });
   });
 
@@ -968,7 +1083,7 @@ describe("reachedStop", () => {
           inLoop("a1", "agent", "l", ["br"]),
           {
             ...inLoop("br", "branch", "l", ["y1"]),
-            branch: { variable: "fix", producers: ["a1"], yes: ["y1"], no: [] },
+            branch: { variable: "fix", producers: ["a1"], paths: { true: ["y1"], false: [] } },
           },
           inLoop("y1", "agent", "l", []),
         ],
@@ -1053,14 +1168,14 @@ describe("reachedStop", () => {
         [outcome("la"), round("li", "continue"), round("lo", "done")],
       ],
       [
-        "the Branch in the body is answered and no round is recorded",
+        "the Branch in the body has false recorded and no round is recorded",
         false,
         "l",
         branched(),
         [noFix],
       ],
       [
-        "the Branch in the body is answered and done is recorded",
+        "the Branch in the body has false recorded and done is recorded",
         true,
         undefined,
         branched(),
@@ -1070,9 +1185,41 @@ describe("reachedStop", () => {
     ])(
       "when %s, reachedStop is %s and the open Loop is %s",
       (_case, expected, open, flow, events) => {
-        expect(reachedStop(flow, "alpha", events)).toBe(expected);
-        expect(openLoop(flow, "alpha", events)).toBe(open);
+        expect(reachedStop(flow, "alpha", events, { fix: false })).toBe(expected);
+        expect(openLoop(flow, "alpha", events, { fix: false })).toBe(open);
       },
     );
+  });
+});
+
+describe("answerOf", () => {
+  const reported = (...texts: string[]): Record<string, unknown> => ({
+    tool_response: {
+      status: "completed",
+      content: texts.map((text) => ({ type: "text", text })),
+    },
+  });
+  const fenced = (value: unknown) => `Done.\n\n\`\`\`json\n${JSON.stringify(value)}\n\`\`\``;
+
+  it("returns the fenced-json object's strings and booleans", () => {
+    expect(answerOf(reported(fenced({ fix: true, kind: "bug", summary: "Login breaks" })))).toEqual(
+      { fix: true, kind: "bug", summary: "Login breaks" },
+    );
+  });
+
+  it("returns the last fenced-json object when the report holds several", () => {
+    expect(answerOf(reported(fenced({ kind: "bug" }), fenced({ kind: "feature" })))).toEqual({
+      kind: "feature",
+    });
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ["the report holds no json", reported("Reviewed, nothing to fix.")],
+    ["the json does not parse", reported("```json\n{fix: true\n```")],
+    ["the json is not an object", reported(fenced(["bug"]))],
+    ["the json is a bare value", reported(fenced("bug"))],
+    ["no response is recorded", {}],
+  ])("returns nothing when %s", (_case, payload) => {
+    expect(answerOf(payload)).toBeUndefined();
   });
 });

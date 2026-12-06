@@ -211,7 +211,7 @@ const nodeOf = (manifest: Manifest, id: string): ManifestNode => {
   return node;
 };
 
-const detailsOf = (node: ManifestNode): string => agentPrompt(agentTurnNode(node));
+const detailsOf = (node: ManifestNode): string => agentPrompt(agentTurnNode(node, []));
 
 const endReport = (built: EndedBuild) => buildReportSchema.parse(built.outcome.report);
 

@@ -110,7 +110,6 @@ beforeAll(async () => {
       base: "main",
       branch,
       branchCreated: true,
-      values: {},
       runLogScript: "flowdeck-run-log",
       workspaceRunScript: "flowdeck-workspace-run",
     },

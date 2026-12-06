@@ -38,9 +38,13 @@ export const controlTestIds = {
   blueprintSettings: "blueprint-settings",
 } as const;
 
+export type VariableField = "name" | "type" | "options" | "mode" | "default";
+
 export const blueprintVariableTestIds = {
-  list: "blueprint-variables",
-  variable: (name: string) => `blueprint-variable-${name}`,
+  list: "settings-variables",
+  add: "settings-variables-add",
+  field: (index: number, field: VariableField) => `settings-variables-${index}-${field}`,
+  remove: (index: number) => `settings-variables-${index}-remove`,
 } as const;
 
 export type ContainerField = "name" | "model" | "repo" | "branch";
@@ -206,8 +210,6 @@ export const buildDialogTestIds = {
   session: (name: string) => `build-dialog-session-${name}`,
   sessionRepo: (name: string) => `build-dialog-session-repo-${name}`,
   sessionBranch: (name: string) => `build-dialog-session-branch-${name}`,
-  variable: (name: string) => `build-dialog-variable-${name}`,
-  group: (path: string) => `build-dialog-group-${path}`,
   refusal: "build-dialog-refusal",
   confirm: "build-dialog-confirm",
   cancel: "build-dialog-cancel",
@@ -220,15 +222,20 @@ export const buildDialogTestIds = {
 
 export const branchVariableTestId = "node-setting-variable";
 
-export const branchVariableExistingTestId = "node-setting-variable-existing";
+export const branchPortTestIds = {
+  port: (id: string, exit: string) => `port-${id}-${exit}`,
+  label: (id: string, exit: string) => `port-label-${id}-${exit}`,
+} as const;
 
 export const agentProducesTestId = "node-setting-produces";
 
 export const agentProducesAddTestId = "node-setting-produces-add";
 
-export const produceRowTestIds = {
+export const agentProduceRowTestIds = {
   variable: (index: number) => `node-setting-produces-${index}-variable`,
-  yesIf: (index: number) => `node-setting-produces-${index}-yes-if`,
-  noIf: (index: number) => `node-setting-produces-${index}-no-if`,
+  trueIf: (index: number) => `node-setting-produces-${index}-true-if`,
+  falseIf: (index: number) => `node-setting-produces-${index}-false-if`,
+  if: (index: number, option: string) => `node-setting-produces-${index}-if-${option}`,
+  write: (index: number) => `node-setting-produces-${index}-write`,
   remove: (index: number) => `node-setting-produces-${index}-remove`,
 } as const;

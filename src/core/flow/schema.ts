@@ -8,6 +8,7 @@ import { settings as library } from "../nodes/library/settings.js";
 import { settings as loop } from "../nodes/loop/settings.js";
 import { settings as output } from "../nodes/output/settings.js";
 import { settings as trigger } from "../nodes/trigger/settings.js";
+import { inferredVariables, Variable } from "./variables.js";
 
 export const NodeType = z.enum([
   "agent",
@@ -64,6 +65,7 @@ export const FlowContainer = z.discriminatedUnion("kind", [WorkspaceContainer, S
 export const FlowSettings = z.object({
   buildModel: z.string(),
   permissionMode: z.string(),
+  variables: z.array(Variable).optional(),
 });
 
 const NodeBase = z.object({
@@ -133,5 +135,7 @@ export class FlowParseError extends Error {
 export function parseFlow(input: unknown): Flow {
   const result = Flow.safeParse(input);
   if (!result.success) throw new FlowParseError(result.error);
-  return result.data;
+  const flow = result.data;
+  if (flow.settings.variables !== undefined) return flow;
+  return { ...flow, settings: { ...flow.settings, variables: inferredVariables(flow) } };
 }

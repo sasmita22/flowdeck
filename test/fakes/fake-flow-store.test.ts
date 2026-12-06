@@ -230,13 +230,34 @@ describe("FakeFlowStore", () => {
     ]);
   });
 
+  it("lists a saved blueprint's declared variables as they were declared", () => {
+    const store = new FakeFlowStore({ newId: ids("flow-a") });
+    const variables = [
+      { name: "ticket", type: "text" as const, options: [], mode: "mandatory" as const },
+      {
+        name: "kind",
+        type: "enum" as const,
+        options: ["bug", "feature"],
+        mode: "optional" as const,
+        default: "bug",
+      },
+    ];
+    const declared = flowOf("p1");
+    store.save(
+      { ...declared, settings: { ...declared.settings, variables } },
+      { name: "Declared" },
+    );
+
+    expect(store.list().map((summary) => summary.variables)).toEqual([variables]);
+  });
+
   it("lists what each blueprint sends up: a Branch variable nobody defines, through a nested library too", () => {
     const store = new FakeFlowStore({ newId: ids("flow-a", "flow-b", "flow-c") });
     store.save(sendsLibrary([branch("decide", "approved")]), { name: "Asks" });
     store.save(
       sendsLibrary([
         agent("review", {
-          settings: { produces: [{ variable: "approved", yesIf: "ok", noIf: "not ok" }] },
+          settings: { produces: [{ variable: "approved", trueIf: "ok", falseIf: "not ok" }] },
         }),
         branch("decide", "approved"),
       ]),

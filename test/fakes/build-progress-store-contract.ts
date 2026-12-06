@@ -72,7 +72,6 @@ const stepEvents: BuildEvent[] = [
     buildId: "b1",
     repo: "/repo",
     base: "main",
-    values: {},
   },
   { type: "step", step: 1, status: "done" },
 ];

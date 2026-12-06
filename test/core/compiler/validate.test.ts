@@ -36,7 +36,9 @@ describe("validate", () => {
 
     expect(ids).toEqual(
       expect.arrayContaining([
-        "variable-kind",
+        "variable-declared",
+        "variable-options",
+        "variable-defaults",
         "variable-names",
         "branch-variable",
         "workspace-count",
@@ -49,12 +51,13 @@ describe("validate", () => {
         "library-use",
         "library-labels",
         "library-loops",
-        "variable-unique",
         "variable-clash",
         "variable-dot",
         "produce-rows",
       ]),
     );
+    expect(ids).not.toContain("variable-kind");
+    expect(brokenFixtures).not.toContain("variable-kind.json");
     expect(ids).not.toContain("branch-value");
     expect(brokenFixtures).not.toContain("branch-value.json");
     expect(ids).not.toContain("handoffs");
@@ -70,9 +73,11 @@ describe("validate", () => {
   });
 
   it.each([
+    "variable-declared",
+    "variable-options",
+    "variable-defaults",
     "variable-names",
     "branch-variable",
-    "variable-unique",
     "variable-clash",
     "variable-dot",
     "produce-rows",

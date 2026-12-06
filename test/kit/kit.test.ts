@@ -413,6 +413,20 @@ describe("the build kit", () => {
     },
   );
 
+  it.each(kitFiles().filter((file) => file.startsWith("skills/")))(
+    "%s gives variables and produce rows no yes/no wording",
+    (file) => {
+      expect(readKit(file)).not.toMatch(/yesIf|noIf|yes\/no|yes or no/i);
+    },
+  );
+
+  it("skill write-workspace-rules keeps no Variables lines and points at the run's variables file", () => {
+    const content = skill("write-workspace-rules");
+
+    expect(content).not.toMatch(/Variables? lines?/);
+    expect(content).toContain("the run's variables file");
+  });
+
   it.each(kitFiles())("%s names no File wire", (file) => {
     expect(readKit(file)).not.toMatch(/\bfile`?[- ]wires?\b/i);
   });

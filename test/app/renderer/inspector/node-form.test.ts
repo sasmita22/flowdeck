@@ -9,14 +9,11 @@ import {
   describeFields,
   type FieldDescription,
 } from "../../../../src/app/renderer/inspector/schema-form.js";
-import type { LibraryLookup } from "../../../../src/core/flow/libraries.js";
-import { NodeType, type Node } from "../../../../src/core/flow/schema.js";
-import { blueprintVariables } from "../../../../src/core/flow/variables.js";
+import { NodeType, type Flow, type Node } from "../../../../src/core/flow/schema.js";
 import { registry } from "../../../../src/core/nodes/registry.js";
 import {
   agentProducesAddTestId,
-  branchVariableExistingTestId,
-  produceRowTestIds,
+  agentProduceRowTestIds,
 } from "../../../../src/app/renderer/test-ids.js";
 import { agent, branch, onMainFlow, thenWire } from "../../../fixtures/flow-builders.js";
 import { z } from "zod";
@@ -80,7 +77,7 @@ describe("describeNodeFields", () => {
       ],
     ],
     ["library", []],
-    ["branch", [["combo", "variable", "node-setting-variable"]]],
+    ["branch", [["select", "variable", "node-setting-variable"]]],
   ])("describes the %s settings", (type, expected) => {
     expect(describeNodeFields(type).map(summary)).toEqual(expected);
   });
@@ -154,145 +151,139 @@ describe("describeNodeFields", () => {
   });
 
   describe("a Branch's Variable name", () => {
-    const blueprint = onMainFlow(
-      [branch("first", "approved"), branch("second", "docs"), branch("third", "approved")],
-      [thenWire("first", "second"), thenWire("second", "third")],
-    );
-
-    it("is the only field: a name typed freely, with the other Branch variables to pick from", () => {
-      const fields = describeNodeFields(
-        "branch",
-        blueprint,
-        { variable: "docs" },
-        {
-          nodeId: "second",
-        },
+    const declaring = (variables: unknown[]): Flow => {
+      const blueprint = onMainFlow(
+        [branch("first", "approved"), branch("second", "size")],
+        [thenWire("first", "second")],
       );
+      return { ...blueprint, settings: { ...blueprint.settings, variables } } as Flow;
+    };
+    const declared = declaring([
+      { name: "approved", type: "true/false", options: [], mode: "mandatory" },
+      { name: "ticket", type: "text", options: [], mode: "mandatory" },
+      { name: "size", type: "enum", options: ["small", "large"], mode: "mandatory" },
+      { name: "docs", type: "true/false", options: [], mode: "optional", default: "false" },
+    ]);
+
+    it("is the only field: a pick of the declared true/false and enum variables, never a text one", () => {
+      const fields = describeNodeFields("branch", declared, { variable: "size" });
 
       expect(fields).toEqual([
         {
-          control: "combo",
+          control: "select",
           path: ["variable"],
           testId: "node-setting-variable",
-          existingTestId: branchVariableExistingTestId,
           label: "Variable name",
-          options: ["approved"],
+          options: ["approved", "size", "docs"],
+          optionLabels: { approved: "approved", size: "size", docs: "docs" },
+          variants: {},
         },
       ]);
     });
 
-    it("offers a name this Branch shares with another Branch, once", () => {
-      const [variable] = describeNodeFields(
-        "branch",
-        blueprint,
-        { variable: "approved" },
-        {
-          nodeId: "first",
-        },
-      );
+    it("offers the variable this Branch already follows, and those another Branch follows", () => {
+      const [variable] = describeNodeFields("branch", declared, { variable: "approved" });
 
-      expect(variable).toMatchObject({ options: ["docs", "approved"] });
+      expect(variable).toMatchObject({ options: ["approved", "size", "docs"] });
     });
 
-    it("offers nothing on a blueprint with no other Branch", () => {
-      const lone = onMainFlow([branch("only", "approved")], []);
+    it("offers nothing on a blueprint that declares only text variables", () => {
+      const textOnly = declaring([
+        { name: "approved", type: "text", options: [], mode: "mandatory" },
+      ]);
 
-      const [variable] = describeNodeFields(
-        "branch",
-        lone,
-        { variable: "approved" },
-        {
-          nodeId: "only",
-        },
-      );
+      const [variable] = describeNodeFields("branch", textOnly, { variable: "approved" });
 
       expect(variable).toMatchObject({ options: [] });
     });
   });
 
   describe("an Agent's produce rows", () => {
-    const sendsUp: LibraryLookup = (flowId) =>
-      flowId === "asks"
-        ? { name: "asks", kind: "node-library", sessions: [], uses: [], sends: ["up"] }
-        : undefined;
-    const library = {
-      id: "lib",
-      label: "lib",
-      position: { x: 0, y: 0 },
-      type: "library",
-      settings: { libraryId: "asks", label: "lib", overrides: {} },
-    };
-    const blueprint = onMainFlow(
-      [agent("check"), branch("decide", "approved"), branch("docs", "docs"), library],
-      [thenWire("check", "decide"), thenWire("decide", "docs"), thenWire("docs", "lib")],
-    );
+    const blueprint = onMainFlow([agent("check")], []);
+    const declared = {
+      ...blueprint,
+      settings: {
+        ...blueprint.settings,
+        variables: [
+          { name: "approved", type: "true/false", options: [], mode: "mandatory" },
+          { name: "kind", type: "enum", options: ["bug", "feature"], mode: "mandatory" },
+          { name: "summary", type: "text", options: [], mode: "optional", default: "none" },
+        ],
+      },
+    } as Flow;
     const rows = {
       produces: [
-        { variable: "approved", yesIf: "tests pass", noIf: "tests fail" },
-        { variable: "", yesIf: "", noIf: "" },
+        { variable: "approved", trueIf: "tests pass", falseIf: "tests fail" },
+        { variable: "kind", ifs: { bug: "it crashes" } },
+        { variable: "summary", write: "" },
+        { variable: "" },
       ],
     };
     const producesField = (settings: Record<string, unknown>) => {
-      const field = describeNodeFields("agent", blueprint, settings, {
-        nodeId: "check",
-        libraries: sendsUp,
-      }).find(({ path }) => path[0] === "produces");
+      const field = describeNodeFields("agent", declared, settings).find(
+        ({ path }) => path[0] === "produces",
+      );
       if (field?.control !== "rows") throw new Error("expected produce rows");
       return field;
     };
 
-    it("shows one row per produced variable, with an add button and a remove button per row", () => {
+    it("shows one row per produced variable, its guidance fields following the variable's type", () => {
       const field = producesField(rows);
 
       expect(field.label).toBe("Variables it produces");
       expect(field.addLabel).toBe("+ Produce variable");
       expect(field.addTestId).toBe(agentProducesAddTestId);
-      expect(field.rows.map(({ removeTestId }) => removeTestId)).toEqual([
-        produceRowTestIds.remove(0),
-        produceRowTestIds.remove(1),
-      ]);
+      expect(field.rows.map(({ removeTestId }) => removeTestId)).toEqual(
+        [0, 1, 2, 3].map(agentProduceRowTestIds.remove),
+      );
       expect(field.rows.map(({ fields }) => fields.map(summary))).toEqual([
         [
-          ["select", "produces.0.variable", produceRowTestIds.variable(0)],
-          ["text", "produces.0.yesIf", produceRowTestIds.yesIf(0)],
-          ["text", "produces.0.noIf", produceRowTestIds.noIf(0)],
+          ["select", "produces.0.variable", agentProduceRowTestIds.variable(0)],
+          ["text", "produces.0.trueIf", agentProduceRowTestIds.trueIf(0)],
+          ["text", "produces.0.falseIf", agentProduceRowTestIds.falseIf(0)],
         ],
         [
-          ["select", "produces.1.variable", produceRowTestIds.variable(1)],
-          ["text", "produces.1.yesIf", produceRowTestIds.yesIf(1)],
-          ["text", "produces.1.noIf", produceRowTestIds.noIf(1)],
+          ["select", "produces.1.variable", agentProduceRowTestIds.variable(1)],
+          ["text", "produces.1.ifs.bug", agentProduceRowTestIds.if(1, "bug")],
+          ["text", "produces.1.ifs.feature", agentProduceRowTestIds.if(1, "feature")],
         ],
+        [
+          ["select", "produces.2.variable", agentProduceRowTestIds.variable(2)],
+          ["text", "produces.2.write", agentProduceRowTestIds.write(2)],
+        ],
+        [["select", "produces.3.variable", agentProduceRowTestIds.variable(3)]],
       ]);
     });
 
-    it("names the row ids from the row index and field", () => {
-      expect([
-        produceRowTestIds.variable(0),
-        produceRowTestIds.yesIf(0),
-        produceRowTestIds.noIf(2),
-        produceRowTestIds.remove(1),
-        agentProducesAddTestId,
-      ]).toEqual([
-        "node-setting-produces-0-variable",
-        "node-setting-produces-0-yes-if",
-        "node-setting-produces-2-no-if",
-        "node-setting-produces-1-remove",
-        "node-setting-produces-add",
+    it("labels a true/false row's fields true if and false if", () => {
+      const [first] = producesField(rows).rows;
+
+      expect(first?.fields.map(({ label }) => label)).toEqual([
+        "Variable name",
+        "True if",
+        "False if",
       ]);
     });
 
-    it("labels each row's fields in plain words", () => {
-      const [first] = producesField(rows).rows;
+    it("names each option in an enum row's if labels", () => {
+      const [, second] = producesField(rows).rows;
 
-      expect(first?.fields.map(({ label }) => label)).toEqual(["Variable name", "Yes if", "No if"]);
+      expect(second?.fields[1]?.label).toContain("bug");
+      expect(second?.fields[2]?.label).toContain("feature");
     });
 
-    it("offers exactly the blueprint's own variables in each row: its Branch variables and what its libraries send up", () => {
-      const [first] = producesField(rows).rows;
-      const owned = blueprintVariables(blueprint, sendsUp).owned.map(({ name }) => name);
+    it("offers every declared variable in each row, of any type, in declaration order", () => {
+      for (const row of producesField(rows).rows) {
+        expect(row.fields[0]).toMatchObject({ options: ["approved", "kind", "summary"] });
+      }
+    });
 
-      expect(first?.fields[0]).toMatchObject({ options: owned });
-      expect(owned).toEqual(["approved", "docs", "up"]);
+    it("shows only the variable pick for a row naming an undeclared variable", () => {
+      const [row] = producesField({ produces: [{ variable: "gone" }] }).rows;
+
+      expect(row?.fields.map(summary)).toEqual([
+        ["select", "produces.0.variable", agentProduceRowTestIds.variable(0)],
+      ]);
     });
 
     it("shows no rows for an Agent that produces nothing, or was saved before rows existed", () => {
@@ -364,8 +355,7 @@ describe("applyNodeSetting", () => {
     ["join", ["wait"], "first", { wait: "first" }],
     ["join", ["onBranchFail"], "skip", { wait: "all", onBranchFail: "skip" }],
     ["branch", ["variable"], "deep", { variable: "deep" }],
-    ["branch", ["variable"], { pick: "deep" }, { variable: "deep", shared: true }],
-    ["agent", ["produces"], { row: "add" }, { produces: [{ variable: "", yesIf: "", noIf: "" }] }],
+    ["agent", ["produces"], { row: "add" }, { produces: [{ variable: "" }] }],
   ])("sets %s %s and keeps the settings valid", (type, path, value, expected) => {
     const before = nodeOf(type);
 
@@ -387,17 +377,9 @@ describe("applyNodeSetting", () => {
     expect(result).toEqual({ error: reason });
   });
 
-  it("marks a Branch variable picked from the other Branches as shared, and a typed one as not", () => {
-    const picked = applied(nodeOf("branch"), ["variable"], { pick: "approved" });
-    const typed = applied(picked, ["variable"], "approved");
-
-    expect(picked.settings).toEqual({ variable: "approved", shared: true });
-    expect(typed.settings).toEqual({ variable: "approved" });
-  });
-
-  it("refuses to set a Branch's shared mark directly", () => {
-    expect(applyNodeSetting(nodeOf("branch"), ["shared"], true)).toEqual({
-      error: "This setting is locked",
+  it("stores a picked Branch variable as the Branch's only setting", () => {
+    expect(applied(nodeOf("branch"), ["variable"], "approved").settings).toEqual({
+      variable: "approved",
     });
   });
 
@@ -405,12 +387,7 @@ describe("applyNodeSetting", () => {
     const once = applied(nodeOf("agent"), ["produces"], { row: "add" });
     const twice = applied(once, ["produces"], { row: "add" });
 
-    expect(twice.settings).toMatchObject({
-      produces: [
-        { variable: "", yesIf: "", noIf: "" },
-        { variable: "", yesIf: "", noIf: "" },
-      ],
-    });
+    expect(twice.settings).toMatchObject({ produces: [{ variable: "" }, { variable: "" }] });
   });
 
   it("adds a produce row to an Agent saved before rows existed", () => {
@@ -419,26 +396,26 @@ describe("applyNodeSetting", () => {
     expect(applied(old, ["produces"], { row: "add" }).settings).toEqual({
       instructions: "Go.",
       model: "sonnet",
-      produces: [{ variable: "", yesIf: "", noIf: "" }],
+      produces: [{ variable: "" }],
     });
   });
 
   it("fills one field of one produce row and leaves the others", () => {
-    const two = nodeOf("agent", {
+    const three = nodeOf("agent", {
       ...nodeDefaults.agent.settings,
-      produces: [
-        { variable: "approved", yesIf: "", noIf: "" },
-        { variable: "docs", yesIf: "", noIf: "" },
-      ],
+      produces: [{ variable: "approved" }, { variable: "kind" }, { variable: "summary" }],
     });
 
-    const yes = applied(two, ["produces", "1", "yesIf"], "docs changed");
-    const renamed = applied(yes, ["produces", "0", "variable"], "ship");
+    const truly = applied(three, ["produces", "0", "trueIf"], "tests pass");
+    const option = applied(truly, ["produces", "1", "ifs", "bug"], "it crashes");
+    const written = applied(option, ["produces", "2", "write"], "one line on the fix");
+    const renamed = applied(written, ["produces", "0", "variable"], "ship");
 
     expect(renamed.settings).toMatchObject({
       produces: [
-        { variable: "ship", yesIf: "", noIf: "" },
-        { variable: "docs", yesIf: "docs changed", noIf: "" },
+        { variable: "ship", trueIf: "tests pass" },
+        { variable: "kind", ifs: { bug: "it crashes" } },
+        { variable: "summary", write: "one line on the fix" },
       ],
     });
   });
@@ -447,13 +424,13 @@ describe("applyNodeSetting", () => {
     const two = nodeOf("agent", {
       ...nodeDefaults.agent.settings,
       produces: [
-        { variable: "approved", yesIf: "a", noIf: "b" },
-        { variable: "docs", yesIf: "c", noIf: "d" },
+        { variable: "approved", trueIf: "a", falseIf: "b" },
+        { variable: "docs", trueIf: "c", falseIf: "d" },
       ],
     });
 
     expect(applied(two, ["produces", "0"], { row: "remove" }).settings).toMatchObject({
-      produces: [{ variable: "docs", yesIf: "c", noIf: "d" }],
+      produces: [{ variable: "docs", trueIf: "c", falseIf: "d" }],
     });
   });
 

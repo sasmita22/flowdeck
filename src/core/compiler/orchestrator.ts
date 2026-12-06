@@ -1,10 +1,18 @@
 import { handoffFolderLine } from "../flow/handoff.js";
 import type { Wire } from "../flow/schema.js";
+import { referencedVariables, type Variable } from "../flow/variables.js";
 import { agentPrompt, agentTurnNode, agentType, producedRows } from "../nodes/agent/execute.js";
-import { producersOf } from "../nodes/branch/execute.js";
+import { branchExits, elsePort } from "../nodes/branch/ports.js";
+import type { BranchSettings } from "../nodes/branch/settings.js";
 import type { LoopDecision } from "../run/run-folder.js";
 import { stopMarker } from "../run/stop-marker.js";
-import { containerHubLine, containerReportLine, containerRoundLine } from "./flowdeck-plugin.js";
+import {
+  containerHubLine,
+  containerReportLine,
+  containerRoundLine,
+  runVariableLine,
+  runVariablesLine,
+} from "./flowdeck-plugin.js";
 import type { BuildFile, ManifestContainer, ManifestNode } from "./lower.js";
 import { pieceOf } from "./pieces.js";
 import { scopeLine, type ScopeParts } from "./scope-line.js";
@@ -68,10 +76,32 @@ export const forkOf = (
 ): string | undefined =>
   into(wires, id).find((from) => nodes.find((node) => node.id === from)?.type === "fork");
 
-export function orchestratorSkill(manifest: OrchestratorManifest, scope: ScopeParts): BuildFile {
+export const producedInFlow = (containers: readonly { nodes: readonly ManifestNode[] }[]) =>
+  containers.flatMap((container) =>
+    container.nodes.flatMap((node) => producedRows(node.settings).map(({ variable }) => variable)),
+  );
+
+export function orchestratorSkill(
+  manifest: OrchestratorManifest,
+  scope: ScopeParts,
+  variables: readonly Variable[] = [],
+  producedElsewhere: readonly string[] = [],
+): BuildFile {
   const { prefix, nodes, wires, orchestrator, kind, slug } = manifest;
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const session = kind === "session";
+  const ws = scope.workspace;
+  const valuesLine = runVariablesLine(ws);
+  const recordLine = (name: string) => `\`${runVariableLine(ws, name, "<value>")}\``;
+  const askFor = (name: string) =>
+    session
+      ? `send the workspace session a question asking for \`${name}\`'s value, as the messaging rules in CLAUDE.md say, and record the value its reply gives with ${recordLine(name)}`
+      : `ask the user for it in the chat and record the answer with ${recordLine(name)}`;
+  const mandatory = new Set(
+    variables.filter((variable) => variable.mode === "mandatory").map(({ name }) => name),
+  );
+  const produced = new Set([...producedElsewhere, ...producedInFlow([manifest])]);
+  const askedAtStart = [...mandatory].filter((name) => !produced.has(name));
 
   const stopInstruction = (nodeId: string) =>
     session
@@ -82,7 +112,7 @@ export function orchestratorSkill(manifest: OrchestratorManifest, scope: ScopePa
     : "handed back to the user, not a file any step writes.";
 
   const dispatch = (node: ManifestNode) =>
-    `\`${agentType(prefix, pieceOf(node))}\` with the prompt ${quoted(agentPrompt(agentTurnNode(node)))}`;
+    `\`${agentType(prefix, pieceOf(node))}\` with the prompt ${quoted(agentPrompt(agentTurnNode(node, variables, valuesLine)))}`;
   const branchCall = (id: string) => {
     const node = byId.get(id);
     return node?.type === "agent" ? dispatch(node) : `NODE ${id}`;
@@ -99,10 +129,17 @@ export function orchestratorSkill(manifest: OrchestratorManifest, scope: ScopePa
           fork === undefined
             ? `dispatch ${dispatch(node)}, and wait for it to return.`
             : `a branch of NODE ${fork}, dispatched there; wait for it to return.`;
-        const produced = producedRows(node.settings).map((row) => `\`${row.variable}\``);
-        return produced.length === 0
-          ? dispatched
-          : `${dispatched} If its json answer does not set ${produced.join(", ")}, ${stopInstruction(node.id)}.`;
+        const needed = referencedVariables(text(settings.instructions)).filter((name) =>
+          mandatory.has(name),
+        );
+        const checked =
+          needed.length === 0
+            ? dispatched
+            : `first check the values \`${valuesLine}\` prints: ${needed.map((name) => `if \`${name}\` is unset, ${askFor(name)}`).join("; ")}. Then ${dispatched}`;
+        const rows = producedRows(node.settings).map((row) => `\`${row.variable}\``);
+        return rows.length === 0
+          ? checked
+          : `${checked} If its json answer does not set ${rows.join(", ")}, ${stopInstruction(node.id)}.`;
       }
       case "gate":
         return settings.stopWhen === "conditional"
@@ -120,14 +157,14 @@ export function orchestratorSkill(manifest: OrchestratorManifest, scope: ScopePa
         return `${repeat} After each round, the last one included, record its decision: run ${round("done")} if ${text(settings.condition)}, otherwise run ${round("continue")}.`;
       }
       case "branch": {
-        const paths = `if yes, go to ${nodeList(outOf(wires, node.id, "yes"))}; if no, go to ${nodeList(outOf(wires, node.id, "no"))}.`;
+        const paths = `${branchExits(node.settings as BranchSettings, variables)
+          .map(
+            (exit) =>
+              `${exit === elsePort ? "otherwise" : `if ${exit}`}, go to ${nodeList(outOf(wires, node.id, exit))}`,
+          )
+          .join("; ")}.`;
         const name = text(settings.variable);
-        const producers = [...producersOf(nodes, name)];
-        const fallback = `read it from the run's choices; if they do not set it, read it from the build summary in CLAUDE.md`;
-        if (producers.length === 0) {
-          return `to get the value of \`${name}\`, ${fallback}; ${paths}`;
-        }
-        return `read \`${name}\` from the json answer the latest of ${nodeList(producers)} that ran before this step returned (true is yes, false is no); if none of them ran, ${fallback}; ${paths}`;
+        return `read \`${name}\` from what \`${valuesLine}\` prints; if it is unset, ${askFor(name)}; ${paths}`;
       }
       case "fork":
         return `dispatch every branch in one message, in parallel: ${outOf(wires, node.id).map(branchCall).join("; ")}.`;
@@ -149,6 +186,17 @@ export function orchestratorSkill(manifest: OrchestratorManifest, scope: ScopePa
     return after.length === 0 ? "" : ` Then go on to ${nodeList(after)}.`;
   };
 
+  const startLines = () => [
+    `At the start of the run, record each \`name=value\` of the \`Run choices:\` text with \`${runVariableLine(ws, "<name>", "<value>")}\`; if it refuses, show its reason to the user.`,
+    "",
+    ...(askedAtStart.length === 0
+      ? []
+      : [
+          `Then check the values \`${valuesLine}\` prints, and for each of ${askedAtStart.map((name) => `\`${name}\``).join(", ")} that is still unset, ask the user for its value in the chat and record it with \`${runVariableLine(ws, "<name>", "<value>")}\`.`,
+          "",
+        ]),
+  ];
+
   const description = `${scopeLine(scope)} Runs this container's flow one step at a time. Use when /${prefix}:run is typed: by hand in plain Claude Code, or by the start command the workspace's CLAUDE.md lists for a session container.`;
   const steps = nodes.map(
     (node, index) => `${index + 1}. NODE ${node.id} (${node.label}): ${step(node)}${next(node)}`,
@@ -164,8 +212,9 @@ export function orchestratorSkill(manifest: OrchestratorManifest, scope: ScopePa
       "",
       "Run these steps in order. Agent and Fork steps only hand off: each goes to its agents; never do that work yourself. Do every other step as its line says. Wait for every step's result before the next.",
       "",
-      `The run's choices, if any, are the \`Run choices:\` text after \`/${prefix}:run\`, for example \`Run choices: auto mode, go=yes\`. With none, ask at every Always Gate and use the build summary in CLAUDE.md.`,
+      `The run's choices, if any, are the \`Run choices:\` text after \`/${prefix}:run\`, for example \`Run choices: auto mode, go=true\`. With none, ask at every Always Gate and use the run's variables file, which \`${valuesLine}\` prints.`,
       "",
+      ...(session ? [] : startLines()),
       handoffFolderLine(scope.kind),
       "",
       ...steps,

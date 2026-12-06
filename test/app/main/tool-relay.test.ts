@@ -212,7 +212,6 @@ describe("createToolRelay", () => {
       const read = {
         repo: "/repos/app",
         base: "main",
-        values: {},
         workspace: { path: "/fd/workspaces/b1", exists: false, tree: [] },
         worktree: { path: "/fd/workspaces/b1/app", exists: false, dirty: null, unpushed: null },
       };

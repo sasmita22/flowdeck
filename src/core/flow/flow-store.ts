@@ -9,7 +9,7 @@ import {
   type LibraryResolver,
 } from "./libraries.js";
 import { BuildConfig, Flow, SessionContainer } from "./schema.js";
-import { FoundVariable, blueprintVariables, groupVariables } from "./variables.js";
+import { Variable, blueprintVariables } from "./variables.js";
 
 export interface SavedFlowRef {
   flowId: string;
@@ -34,7 +34,7 @@ export const flowSummarySchema = z.object({
   versions: z.number().int(),
   lastSavedAt: z.string().nullable(),
   buildConfig: BuildConfig.nullable(),
-  variables: z.array(FoundVariable),
+  variables: z.array(Variable),
   pinned: z.boolean(),
   kind: z.enum(["workflow", "node-library", "session-library", "incomplete"]),
   sessions: z.array(
@@ -51,10 +51,10 @@ type BlueprintFacts = Pick<FlowSummary, "kind" | "variables" | "sessions" | "use
 export function blueprintFacts(flow: Flow, resolve: LibraryResolver): BlueprintFacts {
   const kind = blueprintKind(flow, kindResolver(resolve));
   const expanded = expandedOrAsIs(flow, resolve);
-  const { toAsk, sends } = blueprintVariables(expanded.flow, libraryLookup(resolve));
+  const { sends } = blueprintVariables(expanded.flow, libraryLookup(resolve));
   return {
     kind,
-    variables: groupVariables(toAsk, expanded.uses),
+    variables: expanded.flow.settings.variables ?? [],
     sessions:
       kind === "node-library" || kind === "session-library" ? reachedSessions(expanded.flow) : [],
     uses: libraryUses(flow),

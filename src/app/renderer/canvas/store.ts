@@ -34,7 +34,6 @@ import {
   type Node,
   type Wire,
 } from "../../../core/flow/schema.js";
-import type { BranchSettings } from "../../../core/nodes/branch/settings.js";
 import { labelFor, nodeDefaults } from "../../../core/nodes/defaults.js";
 import { nodeLook } from "../nodes/look.js";
 import { noteLook } from "../nodes/note-look.js";
@@ -312,7 +311,7 @@ export const newCanvasFlow = (): Flow => {
     nodes: [],
     wires: [],
     containers: [],
-    settings: { buildModel: "sonnet", permissionMode: defaultPermissionMode },
+    settings: { buildModel: "sonnet", permissionMode: defaultPermissionMode, variables: [] },
   };
   const at = { x: firstPosition.x + startToStop, y: firstPosition.y };
   const withWorkspace = withItems(empty, flowContainerItems("workspace", empty, at));
@@ -418,6 +417,7 @@ const summaryLookup =
         sessions: summary.sessions,
         uses: summary.uses,
         sends: summary.sends,
+        sentVariables: summary.variables.filter(({ name }) => summary.sends.includes(name)),
       }
     );
   };
@@ -510,6 +510,20 @@ export const selectFlowContainerIssues = (
   libraries: LibraryLookup = unknownLibraries,
 ): Record<string, string> => containerIssues(flow, libraries)[containerId] ?? {};
 
+const flowSettingsIssues = byLibrariesAndFlow((flow, libraries) => {
+  const fields: Record<string, string> = {};
+  for (const { container, node, field, message } of flowProblems(flow, libraries)) {
+    if (container !== undefined || node !== undefined || field === undefined) continue;
+    if (!(field in fields)) fields[field] = message;
+  }
+  return fields;
+});
+
+export const selectFlowSettingsIssues = (
+  flow: Flow,
+  libraries: LibraryLookup = unknownLibraries,
+): Record<string, string> => flowSettingsIssues(flow, libraries);
+
 export const selectSelectedNode = (state: Pick<CanvasState, "flow" | "selection">): Node | null => {
   const [id, ...more] = state.selection;
   if (id === undefined || more.length > 0) return null;
@@ -562,12 +576,6 @@ const both = (first: Command, second: Command): Command => ({
 });
 
 const pasteGap = 32;
-
-const unshared = (settings: BranchSettings): BranchSettings => {
-  const copy = { ...settings };
-  delete copy.shared;
-  return copy;
-};
 
 const shifted = (position: Position, by: Position): Position => ({
   x: position.x + by.x,
@@ -755,7 +763,6 @@ export function createCanvasStore(
         const parent = parentOf(node);
         return {
           ...rest,
-          ...(node.type === "branch" ? { settings: unshared(node.settings) } : {}),
           id: renamed.get(node.id) ?? node.id,
           position: shifted(node.position, offset),
           ...(parent === undefined ? {} : { parent }),

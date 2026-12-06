@@ -12,14 +12,15 @@
     },
     {
       "id": "first",
-      "label": "Approved?",
-      "type": "branch",
+      "label": "Check",
+      "type": "agent",
       "position": {
         "x": 240,
         "y": 0
       },
       "settings": {
-        "variable": "approved"
+        "instructions": "Check whether {{approved}} describes the change the reviewer signed off on. Read the review notes first, compare them with the files the change touches, and report every place where the change goes beyond what the review approved.",
+        "model": "sonnet"
       }
     },
     {
@@ -112,18 +113,7 @@
       "kind": "then",
       "from": {
         "node": "first",
-        "port": "yes"
-      },
-      "to": {
-        "node": "use",
-        "port": "in"
-      }
-    },
-    {
-      "kind": "then",
-      "from": {
-        "node": "first",
-        "port": "no"
+        "port": "out"
       },
       "to": {
         "node": "use",
@@ -194,6 +184,14 @@
   ],
   "settings": {
     "buildModel": "sonnet",
-    "permissionMode": "default"
+    "permissionMode": "default",
+    "variables": [
+      {
+        "name": "approved",
+        "type": "text",
+        "options": [],
+        "mode": "mandatory"
+      }
+    ]
   }
 }

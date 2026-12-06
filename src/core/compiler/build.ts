@@ -1,5 +1,4 @@
 import type { Flow } from "../flow/schema.js";
-import type { VariableValues } from "../flow/variables.js";
 import type { NewBuild } from "./record.js";
 import { canonicalJson } from "./canonical-json.js";
 import { emit, reportPath, type EmitTarget } from "./emit.js";
@@ -25,7 +24,6 @@ export type BuildResult =
 type BuildWorkspace = EmitTarget & {
   id: string;
   name: string;
-  values: VariableValues;
 };
 
 export type BuildDeps = {
@@ -43,10 +41,10 @@ export const workspaceDir = (home: string, id: string) => `${home}/workspaces/${
 export async function layDown(flow: Flow, deps: LayDownDeps): Promise<LayDownResult> {
   const errors = validateExpanded(flow);
   if (errors.length > 0) return { ok: false, errors };
-  const { id, name, values, ...target } = deps.workspace;
+  const { id, name, ...target } = deps.workspace;
   const workspace = workspaceDir(deps.home, id);
   const kit = deps.kitVersion === undefined ? {} : { kitVersion: deps.kitVersion };
-  const lowered = lower(flow, { name, values, workspace, ...kit });
+  const lowered = lower(flow, { name, workspace, ...kit });
   const flowFile = { path: flowDataPath, content: canonicalJson(flowData(flow, lowered.manifest)) };
   return { ok: true, files: emit(lowered, { ...target, workspace }, [flowFile]) };
 }

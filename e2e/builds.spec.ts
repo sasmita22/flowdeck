@@ -80,10 +80,9 @@ const openBuildDialog = async (window: Page, flowId: string) => {
   await expect(window.getByTestId(buildDialogTestIds.dialog)).toBeVisible();
 };
 
-const build = async (window: Page, flowId: string, name: string, ticket: string) => {
+const build = async (window: Page, flowId: string, name: string) => {
   await openBuildDialog(window, flowId);
   await window.getByTestId(buildDialogTestIds.name).fill(name);
-  await window.getByTestId(buildDialogTestIds.variable("ticket")).fill(ticket);
   await window.getByTestId(buildDialogTestIds.confirm).click();
   await expect(window.getByTestId(buildDialogTestIds.dialog)).toBeHidden();
   return waitForBuilt(window, home, name);
@@ -135,7 +134,7 @@ test("The canvas offers Build and no Run, and a build's card and page offer no R
   await window.getByTestId(buildDialogTestIds.cancel).click();
   await expect(window.getByTestId(buildDialogTestIds.dialog)).toBeHidden();
 
-  const buildId = await build(window, flowId, "fix-a", "FD-1");
+  const buildId = await build(window, flowId, "fix-a");
   await expect(window.getByTestId(pageTestIds.buildRuns)).toBeVisible();
   await expect(window.getByRole("button", { name: /^run$/i })).toHaveCount(0);
   await toBuilds(window);
@@ -144,7 +143,7 @@ test("The canvas offers Build and no Run, and a build's card and page offer no R
   await expect(card.getByRole("button", { name: /^run$/i })).toHaveCount(0);
 });
 
-test("Build asks for a name, repo, base and every value, and refuses a name already taken", async () => {
+test("Build asks for a name, repo and base and no values, and refuses a name already taken", async () => {
   const { flowId } = seedBlueprint(home, "Fixer", blueprint(), repo.path);
   const window = await launch();
 
@@ -152,12 +151,9 @@ test("Build asks for a name, repo, base and every value, and refuses a name alre
   await expect(window.getByTestId(buildDialogTestIds.name)).toHaveValue("");
   await expect(window.getByTestId(buildDialogTestIds.repo)).toHaveValue(repo.path);
   await expect(window.getByTestId(buildDialogTestIds.base)).toHaveValue("main");
-  await expect(window.getByTestId(buildDialogTestIds.variable("ticket"))).toHaveValue("");
   const confirm = window.getByTestId(buildDialogTestIds.confirm);
   await expect(confirm).toBeDisabled();
   await window.getByTestId(buildDialogTestIds.name).fill("fix-a");
-  await expect(confirm).toBeDisabled();
-  await window.getByTestId(buildDialogTestIds.variable("ticket")).fill("FD-1");
   await expect(confirm).toBeEnabled();
   await confirm.click();
   await expect(window.getByTestId(buildDialogTestIds.dialog)).toBeHidden();
@@ -167,7 +163,6 @@ test("Build asks for a name, repo, base and every value, and refuses a name alre
 
   await openBuildDialog(window, flowId);
   await window.getByTestId(buildDialogTestIds.name).fill("fix-a");
-  await window.getByTestId(buildDialogTestIds.variable("ticket")).fill("FD-2");
   await window.getByTestId(buildDialogTestIds.confirm).click();
 
   await expect(window.getByTestId(buildDialogTestIds.error)).toContainText(
@@ -221,7 +216,6 @@ test("The Build dialog picks repo, branch and build model with the settings' fie
     await basePick.selectOption("dev");
     await modelPick.selectOption("haiku");
     await window.getByTestId(buildDialogTestIds.name).fill("fix-dialog");
-    await window.getByTestId(buildDialogTestIds.variable("ticket")).fill("FD-1");
     await window.getByTestId(buildDialogTestIds.confirm).click();
     await expect(window.getByTestId(buildDialogTestIds.dialog)).toBeHidden();
     const dialogBuild = await waitForBuilt(window, home, "fix-dialog");
@@ -317,7 +311,6 @@ test("A build on an existing branch shows that branch and no base on its page, a
   const window = await launch();
   await openBuildDialog(window, flowId);
   await window.getByTestId(buildDialogTestIds.name).fill("fix-existing");
-  await window.getByTestId(buildDialogTestIds.variable("ticket")).fill("FD-1");
   const existing = window.getByTestId(buildDialogTestIds.branchExisting);
   await expect(existing).toHaveAttribute("aria-pressed", "false");
   await existing.click();

@@ -22,7 +22,7 @@ const warningsOf = (flow: Flow, id: string): string[] => nodeWarnings(flow)[id] 
 
 const producing = (id: string, label: string) => ({
   ...agent(id, {
-    settings: { produces: [{ variable: "approved", yesIf: "it holds", noIf: "it does not" }] },
+    settings: { produces: [{ variable: "approved", trueIf: "it holds", falseIf: "it does not" }] },
   }),
   label,
 });

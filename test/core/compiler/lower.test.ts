@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import { lower } from "../../../src/core/compiler/lower.js";
 import { pieceNames } from "../../../src/core/compiler/pieces.js";
 import { validate } from "../../../src/core/compiler/validate.js";
@@ -34,7 +34,6 @@ const sample = (): Flow =>
 
 const workspace = {
   name: "fix-login",
-  values: {},
   repo: "/Users/dev/code/carousell-web",
   workspace: "/fd-home/workspaces/b1",
 };
@@ -235,25 +234,47 @@ describe("lower", () => {
   });
 
   it("carries the blueprint's settings into the manifest", () => {
-    expect(lower(sample(), workspace).manifest.settings).toStrictEqual(flowSettings);
+    expect(lower(sample(), workspace).manifest.settings).toStrictEqual({
+      ...flowSettings,
+      variables: [],
+    });
 
     const chosen = { buildModel: "opus", permissionMode: "acceptEdits" };
     const input = flow([trigger("start"), agent("p")], [thenWire("start", "p")], chosen);
 
-    expect(lower(input, workspace).manifest.settings).toStrictEqual(chosen);
+    expect(lower(input, workspace).manifest.settings).toStrictEqual({ ...chosen, variables: [] });
   });
 
-  it("records the build name and session slug as the prefix, the workspace layout and the build's values", () => {
-    const { manifest } = lower(sample(), {
-      ...workspace,
-      name: "fix-login",
-      values: { ticket: "FD-99", "proceed-e2e": true },
-    });
+  it("records the build name and session slug as the prefix and the workspace layout, and no values", () => {
+    const { manifest } = lower(sample(), { ...workspace, name: "fix-login" });
 
     expect(oneSession(manifest).prefix).toBe("fix-login-main");
     expect(manifest.layout).toBe("workspace");
-    expect(manifest.values).toStrictEqual({ ticket: "FD-99", "proceed-e2e": true });
+    expect(manifest).not.toHaveProperty("values");
     expect(manifest).not.toHaveProperty("inputs");
+  });
+
+  it("carries the declared variables through the manifest's settings", () => {
+    const variables = [
+      { name: "ticket", type: "text" as const, options: [], mode: "mandatory" as const },
+      {
+        name: "ship",
+        type: "true/false" as const,
+        options: [],
+        mode: "optional" as const,
+        default: "false",
+      },
+    ];
+    const input = sample();
+
+    expect(
+      lower({ ...input, settings: { ...input.settings, variables } }, workspace).manifest.settings
+        ?.variables,
+    ).toStrictEqual(variables);
+  });
+
+  it("takes no variable values", () => {
+    expectTypeOf<Parameters<typeof lower>[1]>().not.toHaveProperty("values");
   });
 
   it("lowers one flow under two build names to manifests that differ only in their prefix, and files that differ only in the build named", () => {
@@ -275,21 +296,17 @@ describe("lower", () => {
     );
   });
 
-  it("fills the build's values into the agent files", () => {
+  it("keeps each {{name}} literal in the agent files", () => {
     const input = flow(
       [agent("p", { settings: { instructions: "Fix {{ticket}}" } }), agent("a")],
       [thenWire("p", "a")],
     );
 
     const files = Object.fromEntries(
-      lower(input, { ...workspace, values: { ticket: "FD-99" } }).nodeFiles.map(
-        ({ path, content }) => [path, content],
-      ),
+      lower(input, workspace).nodeFiles.map(({ path, content }) => [path, content]),
     );
 
-    const filled = files["sessions/main/plugin/agents/p.md"] ?? "";
-    expect(filled).toContain("Fix FD-99");
-    expect(filled).not.toContain("{{ticket}}");
+    expect(files["sessions/main/plugin/agents/p.md"]).toContain("Fix {{ticket}}");
   });
 
   it("compiles one file per agent node, with its piece and this build's scope, and none for the rest", () => {

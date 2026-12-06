@@ -22,8 +22,8 @@ export function roundTripFlow(): Flow {
     return node.settings;
   };
   settingsOf("lint").produces = [
-    { variable: "clean", yesIf: "lint exits 0", noIf: "lint exits non-zero" },
-    { variable: "fast", yesIf: "lint takes under a minute", noIf: "" },
+    { variable: "clean", trueIf: "lint exits 0", falseIf: "lint exits non-zero" },
+    { variable: "fast", trueIf: "lint takes under a minute", falseIf: "" },
   ];
   flow.nodes.push({
     id: "ifclean",

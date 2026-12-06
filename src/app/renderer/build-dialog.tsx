@@ -6,14 +6,12 @@ import type { BranchState } from "./branch-store.js";
 import { BranchField } from "./fields/branch-field.js";
 import { ModelField } from "./fields/model-field.js";
 import { RepoField } from "./fields/repo-field.js";
-import { VariableField } from "./fields/variable-field.js";
 import type { LibraryState } from "./library-store.js";
 import type { NavState } from "./nav-store.js";
 import {
   selectBuildRefusal,
   selectCanBuild,
   selectExistingBranches,
-  variableGroups,
   type BranchMode,
   type BuildDialog as Dialog,
   type RunState,
@@ -251,24 +249,6 @@ function BuildForm({
         testId={controlTestIds.buildModel}
         onChange={(buildModel) => edit({ buildModel })}
       />
-      {variableGroups(dialog.variables).map(({ path, heading, variables }) => (
-        <div
-          key={path ?? ""}
-          data-testid={path === null ? undefined : buildDialogTestIds.group(path)}
-          style={{ display: "contents" }}
-        >
-          {heading !== null && <h3 className="fd-group-heading">{heading}</h3>}
-          {variables.map((variable) => (
-            <VariableField
-              key={variable.name}
-              variable={variable}
-              value={dialog.values[variable.name]}
-              testId={buildDialogTestIds.variable(variable.name)}
-              onChange={(value) => run.getState().setValue(variable.name, value)}
-            />
-          ))}
-        </div>
-      ))}
       {refusal !== null && (
         <p data-testid={buildDialogTestIds.refusal} role="status" style={errorStyle}>
           {refusal}

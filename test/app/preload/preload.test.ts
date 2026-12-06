@@ -70,7 +70,6 @@ describe("preload run-state wiring", () => {
         name: "fix-login",
         repo: "/code/shop",
         base: "main",
-        values: { ticket: "FD-1", deep: true },
       },
     ],
     ["listBuilds", "flowdeck:list-builds", undefined],
@@ -183,7 +182,6 @@ describe("preload run-state wiring", () => {
       repo?: string;
       base?: string;
       branch?: { mode: "new"; name: string; base: string } | { mode: "existing"; name: string };
-      values: Record<string, string | boolean>;
       buildModel?: string;
     }>();
     expectTypeOf<Parameters<EngineCalls["buildFiles"]>[0]>().toEqualTypeOf<{ buildId: string }>();

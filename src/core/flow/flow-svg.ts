@@ -193,7 +193,7 @@ const layoutOf = (flow: Flow) => {
       return null;
     const frame = frameById.get(container.id);
     if (frame === undefined) return null;
-    const ends = wireEnds(sender, wire.from.port, from, to);
+    const ends = wireEnds(sender, wire.from.port, from, to, flow.settings, flow.wires);
     const points = routeWire(
       {
         ...ends,

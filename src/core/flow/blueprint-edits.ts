@@ -7,7 +7,7 @@ import { nodeDefaults } from "../nodes/defaults.js";
 import { registry } from "../nodes/registry.js";
 import { toolInputs, type ToolName } from "./blueprint-tools.js";
 import { libraryLabelFor, unknownLibraries, type LibraryLookup } from "./libraries.js";
-import { Wire, type Flow, type NodeType } from "./schema.js";
+import { Wire, type Flow, type FlowSettings, type NodeType } from "./schema.js";
 
 type Settings = Record<string, unknown>;
 
@@ -18,7 +18,8 @@ export type BlueprintEdit =
   | { tool: "delete_node"; nodeId: string }
   | { tool: "tidy_layout" }
   | { tool: "add_connection"; between: [string, string] }
-  | { tool: "delete_connection"; connectionId: string };
+  | { tool: "delete_connection"; connectionId: string }
+  | { tool: "set_variables"; settings: FlowSettings };
 
 type EditCheck = { ok: true; edit: BlueprintEdit } | { ok: false; reason: string };
 
@@ -51,6 +52,7 @@ const isEditTool = (name: string): name is ToolName & BlueprintEdit["tool"] =>
     "tidy_layout",
     "add_connection",
     "delete_connection",
+    "set_variables",
   ].includes(name);
 
 const sessionLabel = (flow: Flow, id: string) => {
@@ -200,6 +202,14 @@ export function checkEdit(
         return refuse(`No connection "${data.connectionId}" in the blueprint.`);
       }
       return { ok: true, edit: { tool: name, connectionId: data.connectionId } };
+    }
+    case "set_variables": {
+      const data = parsed(toolInputs.set_variables, input);
+      if (typeof data === "string") return refuse(data);
+      return {
+        ok: true,
+        edit: { tool: name, settings: { ...flow.settings, variables: data.variables } },
+      };
     }
   }
 }

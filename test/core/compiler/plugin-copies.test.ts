@@ -27,7 +27,6 @@ const laidDown = async () => {
       branchCreated: true,
       runLogScript: "flowdeck-run-log",
       workspaceRunScript: "flowdeck-workspace-run",
-      values: {},
     },
   });
   if (!result.ok) throw new Error(JSON.stringify(result.errors));

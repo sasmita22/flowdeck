@@ -31,6 +31,7 @@ const toolNames = [
   "tidy_layout",
   "add_connection",
   "delete_connection",
+  "set_variables",
 ];
 
 const editToolNames = [
@@ -41,6 +42,7 @@ const editToolNames = [
   "tidy_layout",
   "add_connection",
   "delete_connection",
+  "set_variables",
 ];
 
 const definition = (name: string) => {
@@ -69,11 +71,11 @@ describe("blueprintToolDefinitions", () => {
     expect(parent?.description).not.toMatch(/for each/i);
   });
 
-  it("offers exactly the twelve blueprint tools and nothing that builds, runs or deletes a build", () => {
+  it("offers exactly the thirteen blueprint tools and nothing that builds, runs or deletes a build", () => {
     const names = blueprintToolDefinitions().map((tool) => tool.name);
 
     expect([...names].sort()).toEqual([...toolNames].sort());
-    expect(names).toHaveLength(12);
+    expect(names).toHaveLength(13);
     expect(names).not.toContain("set_variable");
   });
 
@@ -124,9 +126,12 @@ describe("blueprintToolDefinitions", () => {
     );
   });
 
-  it.each(["add_connection", "delete_connection"])("lets the canvas take %s", (name) => {
-    expect(canvasToolNames.has(name)).toBe(true);
-  });
+  it.each(["add_connection", "delete_connection", "set_variables"])(
+    "lets the canvas take %s",
+    (name) => {
+      expect(canvasToolNames.has(name)).toBe(true);
+    },
+  );
 
   it.each(editToolNames)("gives %s no blueprint argument and refuses extra keys", (name) => {
     for (const branch of inputBranches(name)) {
@@ -256,6 +261,44 @@ describe("blueprintToolDefinitions", () => {
       required: ["kind", "from", "to"],
       additionalProperties: false,
     });
+  });
+
+  it("requires set_variables' whole variables list as an array", () => {
+    const [branch] = inputBranches("set_variables");
+
+    expect(branch?.required).toEqual(["variables"]);
+    expect(branch?.properties?.["variables"]?.type).toBe("array");
+  });
+
+  it("says set_variables replaces the blueprint's whole variables list", () => {
+    const { description } = definition("set_variables");
+
+    expect(description).toMatch(/variables/i);
+    expect(description).toMatch(/replac/i);
+    expect(description).toMatch(/whole|every|all/i);
+  });
+
+  it("lets set_variables take a list of declared variables", () => {
+    const input = {
+      variables: [
+        { name: "ticket", type: "text", options: [], mode: "mandatory" },
+        { name: "approved", type: "true/false", options: [], mode: "optional", default: "false" },
+        { name: "size", type: "enum", options: ["s", "m"], mode: "optional", default: "s" },
+      ],
+    };
+
+    expect(toolInputs.set_variables.safeParse(input)).toEqual({ success: true, data: input });
+  });
+
+  it.each([
+    [
+      "a variable of an unknown type",
+      [{ name: "n", type: "number", options: [], mode: "mandatory" }],
+    ],
+    ["a variable with no mode", [{ name: "ticket", type: "text", options: [] }]],
+    ["a list that is not an array", "ticket"],
+  ])("refuses set_variables with %s", (_, variables) => {
+    expect(toolInputs.set_variables.safeParse({ variables }).success).toBe(false);
   });
 
   it("lets read_blueprint name a blueprint, optionally", () => {

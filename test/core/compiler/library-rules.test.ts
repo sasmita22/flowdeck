@@ -3,9 +3,16 @@ import { flowProblems } from "../../../src/core/compiler/flow-problems.js";
 import { rule as variableClash } from "../../../src/core/compiler/rules/variable-clash.js";
 import { validate } from "../../../src/core/compiler/validate.js";
 import { newProblems } from "../../../src/core/flow/blueprint-edits.js";
-import type { BlueprintKind, LibraryLookup } from "../../../src/core/flow/libraries.js";
-import { parseFlow, type Flow } from "../../../src/core/flow/schema.js";
 import {
+  libraryLookup,
+  type BlueprintKind,
+  type LibraryLookup,
+  type LibraryResolver,
+} from "../../../src/core/flow/libraries.js";
+import { parseFlow, type Flow } from "../../../src/core/flow/schema.js";
+import type { Variable } from "../../../src/core/flow/variables.js";
+import {
+  agent,
   branch,
   flowSettings,
   output,
@@ -311,11 +318,8 @@ describe("variable-clash", () => {
     expect(problem?.message).toContain("Ready?");
   });
 
-  it.each([
-    ["typed", {}],
-    ["picked to share", { shared: true }],
-  ])("reports the blueprint's own Branch %s after a library sends the name up", (_, settings) => {
-    expect(clashes(host(libraryNode("use", "asks"), decide("own", settings)))).toEqual([
+  it("reports the blueprint's own Branch after a library sends the name up", () => {
+    expect(clashes(host(libraryNode("use", "asks"), decide("own")))).toEqual([
       { node: "own", field: "variable" },
     ]);
   });
@@ -339,7 +343,65 @@ describe("variable-clash", () => {
     expect(clashes(host(decide("own"), libraryNode("use", "keeps")))).toEqual([]);
   });
 
-  it("leaves two of the blueprint's own Branches to variable-unique", () => {
+  it("accepts two of the blueprint's own Branches on one variable", () => {
     expect(clashes(host(decide("one"), decide("two")))).toEqual([]);
+  });
+
+  describe("against the blueprint's declarations", () => {
+    const declared = (name: string, type: Variable["type"]): Variable => ({
+      name,
+      type,
+      options: [],
+      mode: "mandatory",
+    });
+
+    const resolve: LibraryResolver = (flowId) =>
+      flowId === "asks"
+        ? {
+            name: "Review",
+            flow: parseFlow({
+              nodes: [trigger("canvas-start"), branch("decide", "approved"), output("canvas-stop")],
+              wires: [
+                thenWire("canvas-start", "decide"),
+                wire("decide", "true", "canvas-stop", "in"),
+                wire("decide", "false", "canvas-stop", "in"),
+              ],
+              containers: [],
+              settings: { ...flowSettings, variables: [declared("approved", "true/false")] },
+            }),
+          }
+        : undefined;
+
+    const declaring = (type: Variable["type"]): Flow => {
+      const flow = host(
+        agent("own", { settings: { instructions: "Check {{approved}}" } }),
+        libraryNode("use", "asks", "Review"),
+      );
+      return parseFlow({
+        ...flow,
+        settings: { ...flow.settings, variables: [declared("approved", type)] },
+      });
+    };
+
+    const declaredClashes = (flow: Flow) =>
+      variableClash.check(flow, { libraries: libraryLookup(resolve) });
+
+    it("reports a library sending up a name the blueprint declares with another type, on the Library node", () => {
+      expect(
+        declaredClashes(declaring("text")).map(({ node, field }) => ({ node, field })),
+      ).toEqual([{ node: "use", field: undefined }]);
+    });
+
+    it("names the variable and both types", () => {
+      const [problem] = declaredClashes(declaring("text"));
+
+      expect(problem?.message).toContain('"approved"');
+      expect(problem?.message).toContain("text");
+      expect(problem?.message).toContain("true/false");
+    });
+
+    it("accepts a library sending up a name the blueprint declares with the same type", () => {
+      expect(declaredClashes(declaring("true/false"))).toEqual([]);
+    });
   });
 });

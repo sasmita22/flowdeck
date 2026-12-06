@@ -81,7 +81,6 @@ export type EngineCalls = {
     repo?: string;
     base?: string;
     branch?: { mode: "new"; name: string; base: string } | { mode: "existing"; name: string };
-    values: Record<string, string | boolean>;
     buildModel?: string;
   }): Promise<unknown>;
   listBuilds(): Promise<unknown>;

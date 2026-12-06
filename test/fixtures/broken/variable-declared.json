@@ -11,27 +11,16 @@
       "settings": {}
     },
     {
-      "id": "first",
-      "label": "Approved?",
-      "type": "branch",
+      "id": "plan",
+      "label": "Plan",
+      "type": "agent",
       "position": {
         "x": 240,
         "y": 0
       },
       "settings": {
-        "variable": "approved"
-      }
-    },
-    {
-      "id": "second",
-      "label": "Still approved?",
-      "type": "branch",
-      "position": {
-        "x": 480,
-        "y": 0
-      },
-      "settings": {
-        "variable": "approved"
+        "instructions": "Plan the change if {{isSimple}}. Read the files the change touches, keep to this one job and change nothing outside it. When you finish, reply with a short summary of what you did, each file you changed and anything you could not do.",
+        "model": "sonnet"
       }
     },
     {
@@ -102,37 +91,15 @@
         "port": "out"
       },
       "to": {
-        "node": "first",
+        "node": "plan",
         "port": "in"
       }
     },
     {
       "kind": "then",
       "from": {
-        "node": "first",
-        "port": "yes"
-      },
-      "to": {
-        "node": "second",
-        "port": "in"
-      }
-    },
-    {
-      "kind": "then",
-      "from": {
-        "node": "first",
-        "port": "no"
-      },
-      "to": {
-        "node": "second",
-        "port": "in"
-      }
-    },
-    {
-      "kind": "then",
-      "from": {
-        "node": "second",
-        "port": "yes"
+        "node": "plan",
+        "port": "out"
       },
       "to": {
         "node": "done",
@@ -187,11 +154,12 @@
       "repo": "/work/repo",
       "branch": "main",
       "model": "sonnet",
-      "nodes": ["start", "first", "second", "done"]
+      "nodes": ["start", "plan", "done"]
     }
   ],
   "settings": {
     "buildModel": "sonnet",
-    "permissionMode": "default"
+    "permissionMode": "default",
+    "variables": []
   }
 }

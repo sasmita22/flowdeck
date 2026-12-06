@@ -1,17 +1,18 @@
 import type { z } from "zod";
 import { agentPlaceholder } from "../../../core/compiler/rules/required-settings.js";
 import { agentModelChoices } from "../../../core/flow/choices.js";
-import { unknownLibraries, type LibraryLookup } from "../../../core/flow/libraries.js";
 import type { Flow, Node, NodeType } from "../../../core/flow/schema.js";
-import { blueprintVariables } from "../../../core/flow/variables.js";
+import type { Variable, VariableType } from "../../../core/flow/variables.js";
+import { producedRows } from "../../../core/nodes/agent/execute.js";
 import { registry } from "../../../core/nodes/registry.js";
+import { agentProduceRowTestIds } from "../test-ids.js";
 import {
   asChoices,
   assignField,
   describeFields,
   withChoices,
-  withComboOptions,
   type FieldDescription,
+  type FieldRow,
   type FieldValue,
   type Form,
 } from "./schema-form.js";
@@ -27,7 +28,6 @@ const typeForm = (
     choices = {},
     placeholders = {},
     fallbacks = {},
-    combos = {},
     addLabels = {},
   }: {
     multiline?: string[];
@@ -36,7 +36,6 @@ const typeForm = (
     choices?: NonNullable<Form["choices"]>;
     placeholders?: NonNullable<Form["placeholders"]>;
     fallbacks?: NonNullable<Form["fallbacks"]>;
-    combos?: NonNullable<Form["combos"]>;
     addLabels?: NonNullable<Form["addLabels"]>;
   } = {},
 ): Form => ({
@@ -48,7 +47,6 @@ const typeForm = (
   choices,
   placeholders,
   fallbacks,
-  combos,
   addLabels,
 });
 
@@ -59,8 +57,9 @@ const forms: Record<NodeType, Form> = {
       model: "Model",
       produces: "Variables it produces",
       "produces.variable": "Variable name",
-      "produces.yesIf": "Yes if",
-      "produces.noIf": "No if",
+      "produces.trueIf": "True if",
+      "produces.falseIf": "False if",
+      "produces.write": "What to write",
     },
     {
       multiline: ["instructions"],
@@ -99,10 +98,7 @@ const forms: Record<NodeType, Form> = {
       },
     },
   ),
-  branch: typeForm(
-    { variable: "Variable name" },
-    { hidden: ["shared"], combos: { variable: "shared" } },
-  ),
+  branch: typeForm({ variable: "Variable name" }),
   library: typeForm({}, { hidden: ["libraryId", "label", "overrides"] }),
 };
 
@@ -112,20 +108,59 @@ type SettingsSchema = z.ZodObject<z.ZodRawShape>;
 
 const schemaOf = (type: NodeType) => registry[type].settings as SettingsSchema;
 
-export type FieldScope = { nodeId?: string; libraries?: LibraryLookup };
+const declaredVariables = (flow: Flow | undefined): readonly Variable[] =>
+  flow?.settings.variables ?? [];
 
-const otherBranchVariables = (flow: Flow | undefined, nodeId: string | undefined): string[] => [
-  ...new Set(
-    (flow?.nodes ?? []).flatMap((node) =>
-      node.type === "branch" && node.id !== nodeId && node.settings.variable !== ""
-        ? [node.settings.variable]
-        : [],
-    ),
-  ),
-];
+const branchableVariables = (flow: Flow | undefined): string[] =>
+  declaredVariables(flow).flatMap(({ name, type }) => (type === "text" ? [] : [name]));
 
-const ownedVariables = (flow: Flow | undefined, libraries: LibraryLookup): string[] =>
-  flow === undefined ? [] : blueprintVariables(flow, libraries).owned.map(({ name }) => name);
+const guidanceKeys: Readonly<Record<VariableType, readonly string[]>> = {
+  "true/false": ["trueIf", "falseIf"],
+  enum: [],
+  text: ["write"],
+};
+
+const optionIfs = (index: number, options: readonly string[]): FieldDescription[] =>
+  options.map((option) => ({
+    control: "text",
+    path: ["produces", String(index), "ifs", option],
+    testId: agentProduceRowTestIds.if(index, option),
+    label: `${JSON.stringify(option)} if`,
+  }));
+
+const typedProduceRow = (row: FieldRow, index: number, declared?: Variable): FieldRow => {
+  const shown = new Set([
+    "variable",
+    ...(declared === undefined ? [] : guidanceKeys[declared.type]),
+  ]);
+  const kept = row.fields.filter(({ path }) => shown.has(path[2] ?? ""));
+  return {
+    ...row,
+    fields: declared?.type === "enum" ? [...kept, ...optionIfs(index, declared.options)] : kept,
+  };
+};
+
+const withTypedProduceRows = (
+  fields: FieldDescription[],
+  variables: readonly Variable[],
+  settings: Readonly<Record<string, unknown>>,
+): FieldDescription[] => {
+  const rows = producedRows(settings);
+  return fields.map((field) =>
+    field.control === "rows" && field.path[0] === "produces"
+      ? {
+          ...field,
+          rows: field.rows.map((row, index) =>
+            typedProduceRow(
+              row,
+              index,
+              variables.find(({ name }) => name === rows[index]?.variable),
+            ),
+          ),
+        }
+      : field,
+  );
+};
 
 const gateFields = (
   fields: FieldDescription[],
@@ -139,42 +174,29 @@ export const describeNodeFields = (
   type: NodeType,
   flow?: Flow,
   settings: Readonly<Record<string, unknown>> = {},
-  { nodeId, libraries = unknownLibraries }: FieldScope = {},
 ): FieldDescription[] => {
   const fields = describeFields(schemaOf(type), forms[type], settings);
   if (type === "branch") {
-    return withComboOptions(fields, "variable", otherBranchVariables(flow, nodeId));
+    return withChoices(fields, "variable", asChoices(branchableVariables(flow)));
   }
   if (type === "agent") {
-    return withChoices(fields, "produces.variable", asChoices(ownedVariables(flow, libraries)));
+    const variables = declaredVariables(flow);
+    return withChoices(
+      withTypedProduceRows(fields, variables, settings),
+      "produces.variable",
+      asChoices(variables.map(({ name }) => name)),
+    );
   }
   return type === "gate" ? gateFields(fields, settings) : fields;
 };
 
 type SettingResult = { node: Node } | { error: string };
 
-const withCombo = (
-  form: Form,
-  settings: Readonly<Record<string, unknown>>,
-  path: Path,
-  value: FieldValue,
-): Record<string, unknown> | undefined => {
-  const [key] = path;
-  const flag = form.combos?.[path.join(".")];
-  if (key === undefined || flag === undefined) return undefined;
-  const rest = Object.fromEntries(Object.entries(settings).filter(([name]) => name !== flag));
-  if (typeof value === "object" && "pick" in value) {
-    return { ...rest, [key]: value.pick, [flag]: true };
-  }
-  return { ...rest, [key]: value };
-};
-
 export const applyNodeSetting = (node: Node, path: Path, value: FieldValue): SettingResult => {
   const form = forms[node.type];
   if (form.hidden?.has(path.join("."))) return { error: lockedMessage };
   const schema = schemaOf(node.type);
-  const next =
-    withCombo(form, node.settings, path, value) ?? assignField(schema, node.settings, path, value);
+  const next = assignField(schema, node.settings, path, value);
   const parsed = schema.safeParse(next);
   if (!parsed.success) return { error: parsed.error.issues.map((i) => i.message).join("; ") };
   return { node: { ...node, settings: parsed.data } as Node };
