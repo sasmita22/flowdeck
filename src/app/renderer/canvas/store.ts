@@ -40,6 +40,7 @@ import { nodeLook } from "../nodes/look.js";
 import { noteLook } from "../nodes/note-look.js";
 import {
   bodyOf,
+  branchHeights,
   centerOf,
   containerAt,
   containerMoves,
@@ -47,9 +48,11 @@ import {
   flowContainerBounds,
   FRAME_PADDING,
   followed,
+  heightOf,
   isContainer,
   widthOf,
   withPositions,
+  type NodeHeights,
 } from "./frames.js";
 import {
   addConnection,
@@ -359,37 +362,54 @@ const neighbours = (flow: Flow, parent: string | undefined) =>
     ? topLevel(flow)
     : flow.nodes.filter((node) => node.id === parent || node.parent === parent);
 
-const overlapping = (flow: Flow, type: NodeType, { x, y }: Position, parent?: string) => {
+const overlapping = (
+  flow: Flow,
+  type: NodeType,
+  { x, y }: Position,
+  heights: NodeHeights,
+  parent?: string,
+) => {
   const { width, height } = nodeLook(type).box;
   return neighbours(flow, parent).find((node) => {
     return (
       x < rightEdge(node) &&
       node.position.x < x + width &&
-      y < node.position.y + nodeLook(node.type).box.height &&
+      y < node.position.y + heightOf(node, heights) &&
       node.position.y < y + height
     );
   });
 };
 
-export const placeNode = (flow: Flow, type: NodeType, at: Position, parent?: string): Position => {
+export const placeNode = (
+  flow: Flow,
+  type: NodeType,
+  at: Position,
+  heights: NodeHeights,
+  parent?: string,
+): Position => {
   let position = { ...at };
   for (
-    let hit = overlapping(flow, type, position, parent);
+    let hit = overlapping(flow, type, position, heights, parent);
     hit;
-    hit = overlapping(flow, type, position, parent)
+    hit = overlapping(flow, type, position, heights, parent)
   ) {
     position = { x: rightEdge(hit) + gap, y: position.y };
   }
   return position;
 };
 
-export const placeInContainer = (flow: Flow, type: NodeType, containerId: string): Position => {
+export const placeInContainer = (
+  flow: Flow,
+  type: NodeType,
+  containerId: string,
+  heights: NodeHeights,
+): Position => {
   const members = new Set(flow.containers.find(({ id }) => id === containerId)?.nodes ?? []);
   const inside = topLevel(flow).filter((node) => members.has(node.id));
   const start = inside.find((node) => node.type === "trigger") ?? inside[0];
-  if (start === undefined) return placeNode(flow, type, firstPosition);
-  const right = flowContainerBounds(flow, containerId).right - FRAME_PADDING;
-  return placeNode(flow, type, { x: right + gap, y: start.position.y });
+  if (start === undefined) return placeNode(flow, type, firstPosition, heights);
+  const right = flowContainerBounds(flow, containerId, heights).right - FRAME_PADDING;
+  return placeNode(flow, type, { x: right + gap, y: start.position.y }, heights);
 };
 
 const nextTo = (flow: Flow, selection: readonly string[]): Position => {
@@ -594,6 +614,8 @@ export function createCanvasStore(
   return createStore<CanvasState>()((set, get) => {
     const ready = () => get().ready;
 
+    const heightsIn = (flow: Flow): NodeHeights => branchHeights(flow, get().libraries);
+
     let agentGroup: Command | null = null;
 
     const record = (
@@ -781,11 +803,16 @@ export function createCanvasStore(
         withNotes = { ...withNotes, notes: [...(withNotes.notes ?? []), moved] };
         return moved;
       });
+      const heights = heightsIn({
+        ...flow,
+        nodes: [...flow.nodes, ...nodes],
+        wires: [...flow.wires, ...wires],
+      });
       const sourceOf = new Map([...renamed].map(([source, id]) => [id, source]));
       const containerOf = (node: Node): string | undefined => {
         const recorded = items.members?.[sourceOf.get(node.id) ?? ""];
         return (
-          flowContainerAt(flow, centerOf(node)) ??
+          flowContainerAt(flow, centerOf(node, heights), heights) ??
           flow.containers.find((container) => container.id === recorded)?.id
         );
       };
@@ -840,7 +867,9 @@ export function createCanvasStore(
     const dropFlowContainer = (kind: FlowContainerKind, position: Position) => {
       const { flow } = get();
       const label = kind === "workspace" ? "Workspace" : "Session";
-      const inside = flowContainerAt(flow, position) ?? containerAt(flow, position);
+      const heights = heightsIn(flow);
+      const inside =
+        flowContainerAt(flow, position, heights) ?? containerAt(flow, position, heights);
       if (inside !== undefined) {
         const host = flow.containers.find((container) => container.id === inside);
         const where = host === undefined ? labelIn(flow, inside) : flowContainerName(host);
@@ -866,9 +895,10 @@ export function createCanvasStore(
       const name = libraries(flowId)?.name ?? "library";
       const label = libraryLabelFor(flow, name);
       const id = nextId("library", flow);
-      const parent = containerAt(flow, position);
-      const at = placeNode(flow, "library", position, parent);
-      const member = parent === undefined ? flowContainerAt(flow, position) : undefined;
+      const heights = heightsIn(flow);
+      const parent = containerAt(flow, position, heights);
+      const at = placeNode(flow, "library", position, heights, parent);
+      const member = parent === undefined ? flowContainerAt(flow, position, heights) : undefined;
       const unnamed: LibraryNode = {
         id,
         type: "library",
@@ -939,9 +969,10 @@ export function createCanvasStore(
           return;
         }
         const id = nextId(type, flow);
-        const parent = isContainer({ type }) ? undefined : containerAt(flow, position);
-        const at = placeNode(flow, type, position, parent);
-        const member = parent === undefined ? flowContainerAt(flow, position) : undefined;
+        const heights = heightsIn(flow);
+        const parent = isContainer({ type }) ? undefined : containerAt(flow, position, heights);
+        const at = placeNode(flow, type, position, heights, parent);
+        const member = parent === undefined ? flowContainerAt(flow, position, heights) : undefined;
         const command = addNode(newNode(type, id, at, parent), member);
         const [misplaced] = newProblems(flow, command.do(flow), get().libraries).filter(
           (error) => error.rule === "body-nodes",
@@ -1108,14 +1139,15 @@ export function createCanvasStore(
             }),
           );
         const dragged = draggedOf(false);
-        const carried = frameDragMoves(flow, draggedOf(true));
+        const heights = heightsIn(flow);
+        const carried = frameDragMoves(flow, draggedOf(true), heights);
         const targets = { ...carried, ...followed(flow, dragged) };
         const framing = withPositions(flow, { ...carried, ...containerMoves(flow, dragged) });
         const moved = withPositions(flow, targets);
         const parentOf = (node: Node): Move["parent"] => {
           if (isContainer(node) || !(node.id in dragged)) return undefined;
           if (node.parent !== undefined && node.parent in dragged) return undefined;
-          const to = containerAt(framing, centerOf(node));
+          const to = containerAt(framing, centerOf(node, heights), heights);
           return to === node.parent ? undefined : { from: node.parent, to };
         };
         const carriedWhole = (container: FlowContainer) =>
@@ -1124,7 +1156,10 @@ export function createCanvasStore(
           if (!(node.id in dragged)) return undefined;
           const home = flow.containers.find((container) => container.nodes.includes(node.id));
           const nested = parent === undefined ? node.parent : parent.to;
-          const to = nested === undefined ? flowContainerAt(flow, centerOf(node)) : undefined;
+          const to =
+            nested === undefined
+              ? flowContainerAt(flow, centerOf(node, heights), heights)
+              : undefined;
           const frameFollows = home !== undefined && nested === undefined && carriedWhole(home);
           if (to === home?.id || (frameFollows && to === undefined)) return undefined;
           return { from: home?.id, to };
@@ -1200,10 +1235,10 @@ export function createCanvasStore(
 
       tidy: async () => {
         if (!ready()) return;
-        const { flow, canvasSize } = get();
+        const { flow, canvasSize, libraries } = get();
         let moves: Move[];
         try {
-          moves = await tidyMoves(flow, canvasSize ?? defaultCanvasSize);
+          moves = await tidyMoves(flow, canvasSize ?? defaultCanvasSize, libraries);
         } catch (error) {
           get().tidyFailed(error);
           return;

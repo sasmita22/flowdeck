@@ -3,19 +3,22 @@ import { padded, type Bounds } from "../../../src/app/renderer/canvas/frames.js"
 import type { Wire } from "../../../src/core/flow/schema.js";
 import {
   bezierCrosses,
+  branchHeight,
+  branchHeightOf,
   branchStub,
   containerWireEnds,
   routeContainerWire,
   routePath,
   leavesBottom,
   rightExitOffset,
+  rightExits,
   routeWire,
   staleExits,
   wireEnds,
   type ExitSide,
 } from "../../../src/core/flow/wire-router.js";
 import { hostVariables } from "../../../src/core/flow/libraries.js";
-import { bareFlow, branch, flow, flowSettings } from "../../fixtures/flow-builders.js";
+import { agent, bareFlow, branch, flow, flowSettings } from "../../fixtures/flow-builders.js";
 import { libraryGiving, reviewUse } from "../../fixtures/known-library.js";
 import {
   pathCrossings,
@@ -452,17 +455,51 @@ describe("wire-router", () => {
 
     it("leaves a frame at its right middle and enters a frame at its left middle", () => {
       expect(
-        containerWireEnds({ bounds: workspace, frame: true }, { bounds: session, frame: true }),
+        containerWireEnds(
+          { bounds: workspace, frame: true, node: undefined },
+          { bounds: session, frame: true, node: undefined },
+        ),
       ).toEqual({ source: { x: 800, y: 60 }, side: "right", target: { x: 0, y: 325 } });
     });
 
     it("ends a node end where a node wire ends, and a frame end on the frame", () => {
       expect(
-        containerWireEnds({ bounds: start, frame: false }, { bounds: workspace, frame: true }),
+        containerWireEnds(
+          { bounds: start, frame: false, node: undefined },
+          { bounds: workspace, frame: true, node: undefined },
+        ),
       ).toEqual({ source: { x: -152, y: 60 }, side: "right", target: { x: 500, y: 60 } });
       expect(
-        containerWireEnds({ bounds: session, frame: true }, { bounds: stop, frame: false }),
+        containerWireEnds(
+          { bounds: session, frame: true, node: undefined },
+          { bounds: stop, frame: false, node: undefined },
+        ),
       ).toEqual({ source: { x: 700, y: 325 }, side: "right", target: { x: 900, y: 324 } });
+    });
+
+    it("ends a Branch end at its middle and any other node end at its handle", () => {
+      const [grownBranch, plain] = bareFlow([branch("b", "kind"), agent("x")]).nodes;
+      if (grownBranch === undefined || plain === undefined) throw new Error("no nodes");
+      const tall = at(-200, 36, 116, 76);
+
+      expect(
+        containerWireEnds(
+          { bounds: tall, frame: false, node: grownBranch },
+          { bounds: workspace, frame: true, node: undefined },
+        ).source,
+      ).toEqual({ x: -84, y: 74 });
+      expect(
+        containerWireEnds(
+          { bounds: session, frame: true, node: undefined },
+          { bounds: tall, frame: false, node: grownBranch },
+        ).target,
+      ).toEqual({ x: -200, y: 74 });
+      expect(
+        containerWireEnds(
+          { bounds: tall, frame: false, node: plain },
+          { bounds: workspace, frame: true, node: undefined },
+        ).source,
+      ).toEqual({ x: -84, y: 60 });
     });
 
     const ends = { source: { x: 800, y: 60 }, target: { x: 0, y: 325 } };
@@ -508,8 +545,8 @@ describe("wire-router", () => {
   });
 
   describe("wireEnds", () => {
-    const sender = bareFlow([branch("b", "kind")]).nodes[0];
-    if (sender === undefined) throw new Error("no Branch");
+    const [sender, receiver] = bareFlow([branch("b", "kind"), agent("x")]).nodes;
+    if (sender === undefined || receiver === undefined) throw new Error("no nodes");
     const from = at(0, 0);
     const to = at(500, 200);
 
@@ -524,14 +561,14 @@ describe("wire-router", () => {
     ];
 
     it("leaves a true/false Branch's false exit from the bottom", () => {
-      expect(wireEnds(sender, "false", from, to, [])).toMatchObject({
+      expect(wireEnds(sender, receiver, "false", from, to, [])).toMatchObject({
         source: bottomOf(from),
         side: "bottom",
       });
     });
 
     it("leaves an enum Branch's else exit from the bottom", () => {
-      expect(wireEnds(sender, "else", from, to, kind)).toMatchObject({
+      expect(wireEnds(sender, receiver, "else", from, to, kind)).toMatchObject({
         source: bottomOf(from),
         side: "bottom",
       });
@@ -540,16 +577,18 @@ describe("wire-router", () => {
     it("leaves an enum option named false from the right and only else from the bottom", () => {
       const withFalse = [{ ...kind[0], options: ["bug", "false"] }] as typeof kind;
 
-      expect(wireEnds(sender, "false", from, to, withFalse)).toMatchObject({
+      expect(wireEnds(sender, receiver, "false", from, to, withFalse)).toMatchObject({
         source: { x: from.right, y: (from.top + from.bottom) / 2 + 7 },
         side: "right",
       });
-      expect(wireEnds(sender, "else", from, to, withFalse)).toMatchObject({ side: "bottom" });
+      expect(wireEnds(sender, receiver, "else", from, to, withFalse)).toMatchObject({
+        side: "bottom",
+      });
       expect(leavesBottom(["bug", "false", "else"], "false")).toBe(false);
     });
 
     it("leaves a true/false Branch's true exit from the middle of the right side", () => {
-      expect(wireEnds(sender, "true", from, to, [])).toMatchObject({
+      expect(wireEnds(sender, receiver, "true", from, to, [])).toMatchObject({
         source: { x: from.right, y: (from.top + from.bottom) / 2 },
         side: "right",
       });
@@ -560,7 +599,7 @@ describe("wire-router", () => {
       ["feature", 0],
       ["chore", 14],
     ])("leaves an enum Branch's %s exit from its own point on the right", (port, offset) => {
-      expect(wireEnds(sender, port, from, to, kind)).toMatchObject({
+      expect(wireEnds(sender, receiver, port, from, to, kind)).toMatchObject({
         source: { x: from.right, y: (from.top + from.bottom) / 2 + offset },
         side: "right",
       });
@@ -571,6 +610,36 @@ describe("wire-router", () => {
       kind: "then",
       from: { node: "b", port },
       to: { node: "x", port: "in" },
+    });
+
+    describe("the end of a wire into a receiver", () => {
+      const [, , trueFalse, grown] = bareFlow([
+        branch("b", "kind"),
+        agent("x"),
+        branch("tf", "approved"),
+        branch("g", "kind"),
+      ]).nodes;
+      if (trueFalse === undefined || grown === undefined) throw new Error("no Branches");
+      const tall = { left: 500, top: 100, right: 616, bottom: 176 };
+
+      it("is the middle of a grown Branch receiver", () => {
+        expect(wireEnds(sender, grown, "bug", from, tall, kind).target).toEqual({ x: 500, y: 138 });
+      });
+
+      it("is the handle of any other receiver, whatever its height", () => {
+        expect(wireEnds(sender, receiver, "bug", from, tall, kind).target).toEqual({
+          x: 500,
+          y: 124,
+        });
+      });
+
+      it("is unchanged for a true/false Branch receiver", () => {
+        const short = at(500, 100, 116, 48);
+        expect(wireEnds(sender, trueFalse, "bug", from, short, kind).target).toEqual({
+          x: 500,
+          y: 124,
+        });
+      });
     });
 
     describe("a wire from a port the Branch no longer has", () => {
@@ -586,7 +655,7 @@ describe("wire-router", () => {
         ["bug", 0],
         ["feature", 14],
       ])("leaves %s from its own point on the right, after the current exits", (port, offset) => {
-        expect(wireEnds(sender, port, from, to, [], wires)).toMatchObject({
+        expect(wireEnds(sender, receiver, port, from, to, [], wires)).toMatchObject({
           source: { x: from.right, y: (from.top + from.bottom) / 2 + offset },
           side: "right",
         });
@@ -595,8 +664,12 @@ describe("wire-router", () => {
 
       it("keeps false at the bottom when a stale else is still wired", () => {
         const fromElse = [...wires, fromB("else")];
-        expect(wireEnds(sender, "false", from, to, [], fromElse)).toMatchObject({ side: "bottom" });
-        expect(wireEnds(sender, "else", from, to, [], fromElse)).toMatchObject({ side: "right" });
+        expect(wireEnds(sender, receiver, "false", from, to, [], fromElse)).toMatchObject({
+          side: "bottom",
+        });
+        expect(wireEnds(sender, receiver, "else", from, to, [], fromElse)).toMatchObject({
+          side: "right",
+        });
       });
     });
 
@@ -627,18 +700,98 @@ describe("wire-router", () => {
         ["feature", 0],
         ["chore", 14],
       ])("leaves its %s exit from its own point on the right", (port, offset) => {
-        expect(wireEnds(reader, port, from, to, variables)).toMatchObject({
+        expect(wireEnds(reader, receiver, port, from, to, variables)).toMatchObject({
           source: { x: from.right, y: (from.top + from.bottom) / 2 + offset },
           side: "right",
         });
       });
 
       it("leaves its else exit from the bottom", () => {
-        expect(wireEnds(reader, "else", from, to, variables)).toMatchObject({
+        expect(wireEnds(reader, receiver, "else", from, to, variables)).toMatchObject({
           source: bottomOf(from),
           side: "bottom",
         });
       });
+    });
+  });
+
+  describe("Branch height", () => {
+    it.each([
+      [0, 48],
+      [1, 48],
+      [2, 62],
+      [3, 76],
+      [8, 146],
+      [20, 314],
+    ])("is %i right exits tall as %i px", (count, height) => {
+      expect(branchHeight(count)).toBe(height);
+    });
+
+    it("counts only the true exit of a true/false Branch on the right", () => {
+      expect(rightExits(["true", "false"], [])).toEqual(["true"]);
+    });
+
+    it("counts every enum option on the right and leaves else out", () => {
+      expect(rightExits(["bug", "feature", "chore", "else"], [])).toEqual([
+        "bug",
+        "feature",
+        "chore",
+      ]);
+    });
+
+    it("counts a stale port on the right after the options", () => {
+      expect(rightExits(["bug", "feature", "else"], ["chore"])).toEqual([
+        "bug",
+        "feature",
+        "chore",
+      ]);
+    });
+
+    const eightOptions = [
+      {
+        name: "kind",
+        type: "enum" as const,
+        options: ["a", "b", "c", "d", "e", "f", "g", "h"],
+        mode: "optional" as const,
+        role: "internal" as const,
+      },
+    ];
+
+    const branchNode = (variable: string) => {
+      const node = bareFlow([branch("b", variable)]).nodes[0];
+      if (node?.type !== "branch") throw new Error("no Branch");
+      return node;
+    };
+
+    it("is 48 for a true/false Branch", () => {
+      expect(branchHeightOf(branchNode("approved"), [], [])).toBe(48);
+    });
+
+    it("is 146 for a Branch on an 8-option enum", () => {
+      expect(branchHeightOf(branchNode("kind"), eightOptions, [])).toBe(146);
+    });
+
+    it("grows with a library's enum Output and a stale wire", () => {
+      const host = flow(
+        [branch("b", "review-kind"), reviewUse("review", { kind: "review-kind" })],
+        [],
+        { ...flowSettings, variables: [] },
+        { containers: [] },
+      );
+      const reader = host.nodes[0];
+      if (reader?.type !== "branch") throw new Error("no Branch");
+      const options = ["bug", "feature", "chore"];
+      const variables = hostVariables(
+        host,
+        libraryGiving([{ name: "kind", type: "enum", options, mode: "optional", role: "output" }]),
+      );
+      const stale: Wire = {
+        kind: "then",
+        from: { node: "b", port: "gone" },
+        to: { node: "x", port: "in" },
+      };
+
+      expect(branchHeightOf(reader, variables, [stale])).toBe(branchHeight(options.length + 1));
     });
   });
 

@@ -41,9 +41,8 @@ const human = nodeLook("gate").group;
 const work = nodeLook("agent").group;
 const ctrl = nodeLook("branch").group;
 
-const branch = nodeLook("branch").box;
-const hexagon = (width: number) =>
-  `12,0 ${width - 12},0 ${width},${branch.height / 2} ${width - 12},${branch.height} 12,${branch.height} 0,${branch.height / 2}`;
+const hexagon = (width: number, height: number) =>
+  `12,0 ${width - 12},0 ${width},${height / 2} ${width - 12},${height} 12,${height} 0,${height / 2}`;
 
 const circle = (inset = 0): string => {
   const radius = r - inset;
@@ -52,7 +51,7 @@ const circle = (inset = 0): string => {
 
 const io = nodeLook("trigger").group;
 
-const outlines: Record<OutlinedType, (w: number) => NodeOutline> = {
+const outlines: Record<OutlinedType, (w: number, height: number) => NodeOutline> = {
   trigger: () => outline(circle(), 8),
   output: () =>
     outline(circle(), 8, {
@@ -92,16 +91,22 @@ const outlines: Record<OutlinedType, (w: number) => NodeOutline> = {
     }),
   library: (w) => outline(roundedRect(w, h, 6), 10, { strokeWidth: 1.6 }),
   loop: container,
-  branch: (w) =>
-    outline(`M${hexagon(w).replaceAll(" ", " L")} Z`, 14, {
+  branch: (w, height) =>
+    outline(`M${hexagon(w, height).replaceAll(" ", " L")} Z`, 14, {
       extras: [
-        { element: "polygon", attributes: { points: hexagon(w), fill: ctrl, fillOpacity: 0.08 } },
+        {
+          element: "polygon",
+          attributes: { points: hexagon(w, height), fill: ctrl, fillOpacity: 0.08 },
+        },
       ],
     }),
 };
 
-export const nodeOutline = (type: OutlinedType, width = nodeLook(type).box.width): NodeOutline =>
-  outlines[type](width);
+export const nodeOutline = (
+  type: OutlinedType,
+  width = nodeLook(type).box.width,
+  height = nodeLook(type).box.height,
+): NodeOutline => outlines[type](width, height);
 
 export const barLook = { rx: 8, fillOpacity: 0.16, strokeWidth: 1.4 } as const;
 

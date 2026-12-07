@@ -32,25 +32,52 @@ export const staleExits = (
   ),
 ];
 
+export const rightExits = (exits: readonly string[], stale: readonly string[]): string[] => [
+  ...exits.filter((exit) => !leavesBottom(exits, exit)),
+  ...stale,
+];
+
 export const rightExitOffset = (
   exits: readonly string[],
   port: string,
   stale: readonly string[] = [],
 ): number => {
-  const right = [...exits.filter((exit) => !leavesBottom(exits, exit)), ...stale];
+  const right = rightExits(exits, stale);
   const index = right.indexOf(port);
   return index < 0 ? 0 : (index - (right.length - 1) / 2) * RIGHT_EXIT_STEP;
 };
 
+const BRANCH_HEIGHT = 48;
+
+export const branchHeight = (rightExitCount: number): number =>
+  BRANCH_HEIGHT + RIGHT_EXIT_STEP * Math.max(0, rightExitCount - 1);
+
+type BranchNode = Extract<Node, { type: "branch" }>;
+
+export const branchHeightOf = (
+  node: BranchNode,
+  variables: readonly Variable[],
+  wires: readonly FlowWire[],
+): number => {
+  const exits = branchExits(node.settings, variables);
+  return branchHeight(rightExits(exits, staleExits(exits, wires, node.id)).length);
+};
+
+const middleOf = ({ top, bottom }: Bounds) => (top + bottom) / 2;
+
+const inPortY = (node: Pick<Node, "type"> | undefined, bounds: Bounds) =>
+  node?.type === "branch" ? middleOf(bounds) : bounds.top + HANDLE_TOP;
+
 export const wireEnds = (
   sender: Node,
+  receiver: Node,
   port: string,
   from: Bounds,
   to: Bounds,
   variables: readonly Variable[],
   wires: readonly FlowWire[] = [],
 ): { source: Point; side: ExitSide; target: Point } => {
-  const target = { x: to.left, y: to.top + HANDLE_TOP };
+  const target = { x: to.left, y: inPortY(receiver, to) };
   if (sender.type === "branch") {
     const exits = branchExits(sender.settings, variables);
     if (leavesBottom(exits, port))
@@ -349,20 +376,18 @@ export const routeWire = (
 export const routePath = (points: readonly Point[]): string =>
   points.map(({ x, y }, index) => `${index === 0 ? "M" : "L"} ${x} ${y}`).join(" ");
 
-type WireEnd = { bounds: Bounds; frame: boolean };
+type WireEnd = { bounds: Bounds; frame: boolean; node: Pick<Node, "type"> | undefined };
 
-const middleOf = ({ top, bottom }: Bounds) => (top + bottom) / 2;
+const endY = ({ bounds, frame, node }: WireEnd) =>
+  frame ? middleOf(bounds) : inPortY(node, bounds);
 
 export const containerWireEnds = (
   from: WireEnd,
   to: WireEnd,
 ): { source: Point; side: ExitSide; target: Point } => ({
-  source: {
-    x: from.bounds.right,
-    y: from.frame ? middleOf(from.bounds) : from.bounds.top + HANDLE_TOP,
-  },
+  source: { x: from.bounds.right, y: endY(from) },
   side: "right",
-  target: { x: to.bounds.left, y: to.frame ? middleOf(to.bounds) : to.bounds.top + HANDLE_TOP },
+  target: { x: to.bounds.left, y: endY(to) },
 });
 
 export const routeContainerWire = ({
@@ -389,6 +414,7 @@ export const ROUTE_MARGIN = 32;
 export const routeAroundRows = ({
   from,
   to,
+  nodes,
   boxes,
   bodies,
   frames,
@@ -397,6 +423,7 @@ export const routeAroundRows = ({
 }: {
   from: string;
   to: string;
+  nodes: ReadonlyMap<string, Pick<Node, "type">>;
   boxes: ReadonlyMap<string, Bounds>;
   bodies: readonly Bounds[];
   frames: ReadonlyMap<string, Bounds>;
@@ -410,8 +437,8 @@ export const routeAroundRows = ({
   const toBounds = targetFrame ?? boxes.get(to);
   if (fromBounds === undefined || toBounds === undefined) return null;
   const { source, target } = containerWireEnds(
-    { bounds: fromBounds, frame: sourceFrame !== undefined },
-    { bounds: toBounds, frame: targetFrame !== undefined },
+    { bounds: fromBounds, frame: sourceFrame !== undefined, node: nodes.get(from) },
+    { bounds: toBounds, frame: targetFrame !== undefined, node: nodes.get(to) },
   );
   const others = <T>(entries: Iterable<[string, T]>) =>
     [...entries].filter(([id]) => id !== from && id !== to).map(([, value]) => value);

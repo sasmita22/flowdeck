@@ -7,8 +7,10 @@ import { parseFlow, type Flow } from "../../../src/core/flow/schema.js";
 import type { Point } from "../../../src/core/flow/wire-router.js";
 import { canvas, tidied } from "../../app/renderer/canvas/canvas-geometry.js";
 import { featureLibrary } from "../../fixtures/feature-library.js";
+import { libraryGiving, reviewUse } from "../../fixtures/known-library.js";
 import {
   agent,
+  branch,
   flow,
   flowSettings,
   fork,
@@ -299,6 +301,78 @@ describe("flowSvg", () => {
       }),
     );
     expect(drawn(svg, "wire")).toHaveLength(0);
+  });
+
+  describe("a Branch", () => {
+    const kind = {
+      name: "kind",
+      type: "enum",
+      options: ["bug", "feature", "chore"],
+      mode: "optional",
+      role: "internal",
+    };
+
+    const branchFlow = (nodes: unknown[], wires: unknown[] = [], variables: unknown[] = []) =>
+      flow(
+        nodes,
+        wires,
+        { ...flowSettings, variables },
+        {
+          containers: [sessionContainer(["b", "tf", "a", "review"])],
+        },
+      );
+
+    const heightOf = (svg: string, id: string) => {
+      const box = boxOf(byId(drawn(svg, "node"), id));
+      return box.bottom - box.top;
+    };
+
+    it("draws a true/false Branch 48 high", () => {
+      const svg = flowSvg(branchFlow([at(branch("tf", "approved"), 0, 0)]));
+      expect(heightOf(svg, "tf")).toBe(48);
+    });
+
+    it("draws a Branch on a 3-option enum 76 high, its title at the box middle", () => {
+      const svg = flowSvg(branchFlow([at(branch("b", "kind"), 0, 100)], [], [kind]));
+      expect(heightOf(svg, "b")).toBe(76);
+      const title = byId(drawn(svg, "node"), "b").getElementsByTagName("text").item(0);
+      expect(Number(title?.getAttribute("y"))).toBe(100 + 38 + 4);
+    });
+
+    it("grows a Branch reading a library's enum Output the same way", () => {
+      const svg = flowSvg(
+        branchFlow([
+          at(branch("b", "review-kind"), 0, 0),
+          at(reviewUse("review", { kind: "review-kind" }), 0, 200),
+        ]),
+        libraryGiving([{ ...kind, role: "output" } as Parameters<typeof libraryGiving>[0][0]]),
+      );
+      expect(heightOf(svg, "b")).toBe(76);
+    });
+
+    it("ends a wire into a grown Branch at the Branch's middle", () => {
+      const svg = flowSvg(
+        branchFlow(
+          [at(agent("a"), 0, 0), at(branch("b", "kind"), 300, 0)],
+          [thenWire("a", "b")],
+          [kind],
+        ),
+      );
+      const d = single(drawn(svg, "wire")).getAttribute("d") ?? "";
+      expect(d).toMatch(/V38 H300$/);
+    });
+
+    it("ends a wire routed back into a grown Branch at the Branch's middle", () => {
+      const svg = flowSvg(
+        branchFlow(
+          [at(branch("b", "kind"), 0, 0), at(agent("a"), 400, 0)],
+          [thenWire("a", "b")],
+          [kind],
+        ),
+      );
+      const d = single(drawn(svg, "wire")).getAttribute("d") ?? "";
+      expect(d).toMatch(/ 0 38$/);
+    });
   });
 
   describe("a Fork and a Join", () => {

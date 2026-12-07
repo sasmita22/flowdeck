@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   BAR_LABEL_RESERVE,
+  barBounds,
   bodyFrameBounds,
   boundsOf,
+  branchHeights,
   centerOf,
   containerLabelWidth,
   containerText,
@@ -19,8 +21,11 @@ import {
 import { nodeLook } from "../../../../src/app/renderer/nodes/look.js";
 import { nodeOutline } from "../../../../src/app/renderer/nodes/outlines.js";
 import type { Flow } from "../../../../src/core/flow/schema.js";
+import { branchHeight } from "../../../../src/core/flow/wire-router.js";
+import { libraryGiving, reviewUse } from "../../../fixtures/known-library.js";
 import {
   agent,
+  branch,
   flow,
   flowSettings,
   fork,
@@ -30,8 +35,11 @@ import {
   sessionContainer,
   thenWire,
   trigger,
+  wire,
   workspaceContainer,
 } from "../../../fixtures/flow-builders.js";
+
+const noHeights = new Map<string, number>();
 
 const long = "Review every changed file against the plan and list each gap";
 
@@ -91,18 +99,18 @@ describe("frame geometry of a wide node", () => {
   const width = () => nodeWidth({ type: "agent", label: long });
 
   it("bounds a wide node by its width", () => {
-    expect(boundsOf(wideAgent).right).toBe(40 + width());
+    expect(boundsOf(wideAgent, noHeights).right).toBe(40 + width());
   });
 
   it("centres a wide node on its width", () => {
-    expect(centerOf(wideAgent)).toEqual({
+    expect(centerOf(wideAgent, noHeights)).toEqual({
       x: 40 + width() / 2,
       y: 130 + nodeLook("agent").box.height / 2,
     });
   });
 
   it("reaches a Loop's frame past its wide body node by the frame padding", () => {
-    expect(bodyFrameBounds(wide, theLoop).right).toBe(40 + width() + FRAME_PADDING);
+    expect(bodyFrameBounds(wide, theLoop, noHeights).right).toBe(40 + width() + FRAME_PADDING);
   });
 });
 
@@ -140,14 +148,14 @@ describe("flow container frames", () => {
   };
 
   const labelled = (source: Flow, id: string): Bounds => {
-    const bounds = boundsOf(node(source, id));
+    const bounds = boundsOf(node(source, id), noHeights);
     return { ...bounds, right: bounds.right + sideLabelSpan(node(source, id).label) };
   };
 
   it("fits a container round its members with the Loop frame's padding", () => {
     const source = framed();
 
-    expect(flowContainerBounds(source, "workspace-1")).toEqual(
+    expect(flowContainerBounds(source, "workspace-1", noHeights)).toEqual(
       padded([labelled(source, "w-start"), labelled(source, "w-stop")]),
     );
   });
@@ -155,11 +163,11 @@ describe("flow container frames", () => {
   it("fits a container round a member Loop's whole frame, body included", () => {
     const source = framed();
 
-    expect(flowContainerBounds(source, "session-1")).toEqual(
+    expect(flowContainerBounds(source, "session-1", noHeights)).toEqual(
       padded([
         labelled(source, "s"),
-        boundsOf(node(source, "A")),
-        bodyFrameBounds(source, node(source, "L")),
+        boundsOf(node(source, "A"), noHeights),
+        bodyFrameBounds(source, node(source, "L"), noHeights),
         labelled(source, "t"),
       ]),
     );
@@ -174,7 +182,7 @@ describe("flow container frames", () => {
       ),
     };
 
-    expect(flowContainerBounds(moved, "workspace-1").right).toBe(
+    expect(flowContainerBounds(moved, "workspace-1", noHeights).right).toBe(
       labelled(moved, "w-stop").right + FRAME_PADDING,
     );
   });
@@ -183,8 +191,8 @@ describe("flow container frames", () => {
     const source = framed();
     const stop = node(source, "w-stop");
 
-    expect(flowContainerBounds(source, "workspace-1").right).toBe(
-      boundsOf(stop).right + sideLabelSpan(stop.label) + FRAME_PADDING,
+    expect(flowContainerBounds(source, "workspace-1", noHeights).right).toBe(
+      boundsOf(stop, noHeights).right + sideLabelSpan(stop.label) + FRAME_PADDING,
     );
   });
 
@@ -211,7 +219,7 @@ describe("flow container frames", () => {
     (bar) => {
       const source = barOnTop(bar);
 
-      expect(flowContainerBounds(source, "session-1").top).toBe(
+      expect(flowContainerBounds(source, "session-1", noHeights).top).toBe(
         100 - BAR_LABEL_RESERVE - FRAME_PADDING,
       );
     },
@@ -221,9 +229,11 @@ describe("flow container frames", () => {
     "keeps the frame's left and right when a %s's label sets its top",
     (bar) => {
       const source = barOnTop(bar);
-      const members = padded(["B", "b1", "b2", "A"].map((id) => boundsOf(node(source, id))));
+      const members = padded(
+        ["B", "b1", "b2", "A"].map((id) => boundsOf(node(source, id), noHeights)),
+      );
 
-      const { left, right } = flowContainerBounds(source, "session-1");
+      const { left, right } = flowContainerBounds(source, "session-1", noHeights);
 
       expect({ left, right }).toEqual({ left: members.left, right: members.right });
     },
@@ -232,7 +242,7 @@ describe("flow container frames", () => {
   const longLabel = "Gather every finding from the review";
 
   const longLabelSpan = (source: Flow) => {
-    const bar = boundsOf(node(source, "B"));
+    const bar = boundsOf(node(source, "B"), noHeights);
     const centre = (bar.left + bar.right) / 2;
     const half = labelTextWidth(longLabel, "body") / 2;
     return { left: centre - half, right: centre + half };
@@ -241,7 +251,7 @@ describe("flow container frames", () => {
   it("reaches past a leftmost fork's long label on the left", () => {
     const source = barOnTop("fork", 300, longLabel);
 
-    expect(flowContainerBounds(source, "session-1").left).toBeLessThanOrEqual(
+    expect(flowContainerBounds(source, "session-1", noHeights).left).toBeLessThanOrEqual(
       longLabelSpan(source).left,
     );
   });
@@ -249,7 +259,7 @@ describe("flow container frames", () => {
   it("reaches past a rightmost join's long label on the right", () => {
     const source = barOnTop("join", 300, longLabel);
 
-    expect(flowContainerBounds(source, "session-1").right).toBeGreaterThanOrEqual(
+    expect(flowContainerBounds(source, "session-1", noHeights).right).toBeGreaterThanOrEqual(
       longLabelSpan(source).right,
     );
   });
@@ -258,15 +268,94 @@ describe("flow container frames", () => {
     const agentTop = 100 - BAR_LABEL_RESERVE - 1;
     const source = barOnTop("fork", agentTop);
 
-    expect(flowContainerBounds(source, "session-1").top).toBe(agentTop - FRAME_PADDING);
+    expect(flowContainerBounds(source, "session-1", noHeights).top).toBe(agentTop - FRAME_PADDING);
   });
 
   it("finds the container under a point, and none outside every frame", () => {
     const source = framed();
 
-    expect(flowContainerAt(source, { x: 150, y: 10 })).toBe("workspace-1");
-    expect(flowContainerAt(source, { x: 250, y: 430 })).toBe("session-1");
-    expect(flowContainerAt(source, { x: 650, y: 510 })).toBe("session-1");
-    expect(flowContainerAt(source, { x: 3000, y: 3000 })).toBeUndefined();
+    expect(flowContainerAt(source, { x: 150, y: 10 }, noHeights)).toBe("workspace-1");
+    expect(flowContainerAt(source, { x: 250, y: 430 }, noHeights)).toBe("session-1");
+    expect(flowContainerAt(source, { x: 650, y: 510 }, noHeights)).toBe("session-1");
+    expect(flowContainerAt(source, { x: 3000, y: 3000 }, noHeights)).toBeUndefined();
+  });
+});
+
+describe("a Branch's drawn height", () => {
+  const eight = ["a", "b", "c", "d", "e", "f", "g", "h"];
+  const reviewOptions = ["bug", "feature", "chore"];
+  const libraries = libraryGiving([
+    { name: "kind", type: "enum", options: reviewOptions, mode: "optional", role: "output" },
+  ]);
+  const placed = <N extends object>(node: N, x: number, y: number) => ({
+    ...node,
+    position: { x, y },
+  });
+
+  const source = (): Flow =>
+    flow(
+      [
+        placed(branch("tall", "eight"), 0, 100),
+        placed(branch("lib", "review-kind"), 400, 100),
+        placed(reviewUse("review", { kind: "review-kind" }), 400, 0),
+        placed(branch("tf", "approved"), 800, 100),
+        placed(agent("a"), 1000, 100),
+        placed(join("J"), 1200, 100),
+      ],
+      [wire("tall", "h", "J", "in"), wire("lib", "gone", "a", "in")],
+      {
+        ...flowSettings,
+        variables: [
+          { name: "eight", type: "enum", options: eight, mode: "optional", role: "internal" },
+        ],
+      },
+      { containers: [sessionContainer(["tall", "lib", "review", "tf", "a", "J"])] },
+    );
+
+  const node = (flow: Flow, id: string) => {
+    const found = flow.nodes.find((candidate) => candidate.id === id);
+    if (found === undefined) throw new Error(`no node ${id}`);
+    return found;
+  };
+
+  it("maps every Branch to its height and leaves other nodes out", () => {
+    expect(Object.fromEntries(branchHeights(source(), libraries))).toEqual({
+      tall: 146,
+      lib: branchHeight(reviewOptions.length + 1),
+      tf: 48,
+    });
+  });
+
+  const grown = new Map([
+    ["tall", 146],
+    ["lib", 76],
+    ["tf", 48],
+  ]);
+
+  it("bounds a Branch by its grown height and other nodes by their type's", () => {
+    const flow = source();
+    const height = (id: string) => {
+      const { top, bottom } = boundsOf(node(flow, id), grown);
+      return bottom - top;
+    };
+
+    expect(height("tall")).toBe(146);
+    expect(height("tf")).toBe(48);
+    expect(height("a")).toBe(nodeLook("agent").box.height);
+  });
+
+  it("centres a grown Branch on its grown height", () => {
+    const flow = source();
+    expect(centerOf(node(flow, "tall"), grown).y).toBe(100 + 73);
+  });
+
+  it("stretches a Join over a grown Branch to the Branch's bottom", () => {
+    const flow = source();
+    expect(barBounds(flow, node(flow, "J"), grown)?.bottom).toBe(100 + 146);
+  });
+
+  it("frames a session container round a grown Branch's bottom", () => {
+    const flow = source();
+    expect(flowContainerBounds(flow, "session-1", grown).bottom).toBe(100 + 146 + FRAME_PADDING);
   });
 });

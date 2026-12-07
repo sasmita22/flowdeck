@@ -11,6 +11,7 @@ import { nodeLook } from "../nodes/look.js";
 import {
   barBounds,
   bodyFrameBounds,
+  branchHeights,
   containerMoves,
   flowContainerBounds,
   flowContainerMoves,
@@ -20,6 +21,7 @@ import {
   nodeSub,
   withPositions,
   type Bounds,
+  type NodeHeights,
 } from "./frames.js";
 import {
   bezierCrosses,
@@ -123,14 +125,19 @@ const ignoredIn = (flow: Flow, libraries?: LibraryLookup): Ignoring => {
   return { node: (id) => !found.reached.has(id), container: (id) => !found.containers.has(id) };
 };
 
-const toLoopFrameViewNodes = (flow: Flow, isIgnored: IsIgnored): ViewNode[] =>
+const toLoopFrameViewNodes = (flow: Flow, isIgnored: IsIgnored, heights: NodeHeights): ViewNode[] =>
   flow.nodes
     .filter((node) => node.type === "loop")
     .map((loop) =>
-      frameView(`${loopFramePrefix}${loop.id}`, "loop-frame", bodyFrameBounds(flow, loop), {
-        loopId: loop.id,
-        ignored: isIgnored(loop.id),
-      }),
+      frameView(
+        `${loopFramePrefix}${loop.id}`,
+        "loop-frame",
+        bodyFrameBounds(flow, loop, heights),
+        {
+          loopId: loop.id,
+          ignored: isIgnored(loop.id),
+        },
+      ),
     );
 
 const behindSelectedNodes = -1000;
@@ -152,12 +159,13 @@ export const frameOwnerId = (viewId: string): string | undefined => {
 export const frameDragMoves = (
   flow: Flow,
   dragPositions: Readonly<Record<string, Position>>,
+  heights: NodeHeights,
 ): Record<string, Position> =>
   Object.assign(
     {},
     ...Object.entries(dragPositions).map(([id, to]) => {
       const container = containerOfFrameId(id);
-      return container === undefined ? {} : flowContainerMoves(flow, container, to);
+      return container === undefined ? {} : flowContainerMoves(flow, container, to, heights);
     }),
   ) as Record<string, Position>;
 
@@ -200,12 +208,13 @@ const toFlowContainerFrameViewNodes = (
   flow: Flow,
   selection: readonly string[],
   isIgnored: IsIgnored,
+  heights: NodeHeights,
 ): ViewNode[] =>
   flow.containers.filter(hasFrame).map((container) => ({
     ...frameView(
       containerFrameId(container.id),
       "container-frame",
-      flowContainerBounds(flow, container.id),
+      flowContainerBounds(flow, container.id, heights),
       {
         containerId: container.id,
         label: container.kind === "workspace" ? "Workspace" : container.name,
@@ -217,9 +226,9 @@ const toFlowContainerFrameViewNodes = (
     zIndex: behindSelectedNodes,
   }));
 
-const placed = (flow: Flow, node: Node, position: Position) => {
+const placed = (flow: Flow, node: Node, position: Position, heights: NodeHeights) => {
   if (!isBar(node)) return { position };
-  const bar = barBounds(flow, node, position.x);
+  const bar = barBounds(flow, node, heights, position.x);
   if (bar === null) return { position, ...nodeLook(node.type).box };
   return {
     position: { x: bar.left, y: bar.top },
@@ -253,15 +262,16 @@ export const toViewNodes = (
   noteBoxes: Readonly<Record<string, Box>> = {},
   libraries?: LibraryLookup,
 ): ViewNode[] => {
-  const carried = frameDragMoves(flow, dragPositions);
+  const heights = branchHeights(flow, libraries ?? unknownLibraries);
+  const carried = frameDragMoves(flow, dragPositions, heights);
   const positions = { ...carried, ...dragPositions };
   const live = withPositions(flow, followed(flow, positions));
   const framing = withPositions(flow, { ...carried, ...containerMoves(flow, positions) });
   const ignoring = ignoredIn(flow, libraries);
   const isIgnored = ignoring.node;
   return [
-    ...toFlowContainerFrameViewNodes(framing, selection, ignoring.container),
-    ...toLoopFrameViewNodes(framing, isIgnored),
+    ...toFlowContainerFrameViewNodes(framing, selection, ignoring.container, heights),
+    ...toLoopFrameViewNodes(framing, isIgnored, heights),
     ...(flow.notes ?? []).map((note) =>
       toNoteViewNode(note, selection, dragPositions[note.id], noteBoxes[note.id]),
     ),
@@ -270,7 +280,7 @@ export const toViewNodes = (
       return {
         id: node.id,
         type: node.type,
-        ...placed(framing, node, node.position),
+        ...placed(framing, node, node.position, heights),
         selected: selection.includes(node.id),
         data: {
           label: labelFor(node),
@@ -322,8 +332,8 @@ const toConnectionEdges = (flow: Flow, selected: readonly string[]): ViewEdge[] 
     });
 };
 
-const drawnBounds = (flow: Flow, node: Node): Bounds =>
-  (isBar(node) ? barBounds(flow, node) : null) ?? labelledBounds(node);
+const drawnBounds = (flow: Flow, node: Node, heights: NodeHeights): Bounds =>
+  (isBar(node) ? barBounds(flow, node, heights) : null) ?? labelledBounds(node, heights);
 
 type WireGeometry = {
   boxes: ReadonlyMap<string, Bounds>;
@@ -331,17 +341,18 @@ type WireGeometry = {
   frameOf: (containerId: string) => Bounds;
 };
 
-const wireGeometry = (flow: Flow): WireGeometry => {
+const wireGeometry = (flow: Flow, libraries: LibraryLookup): WireGeometry => {
+  const heights = branchHeights(flow, libraries);
   const frames = new Map<string, Bounds>();
   return {
-    boxes: new Map(flow.nodes.map((node) => [node.id, drawnBounds(flow, node)])),
+    boxes: new Map(flow.nodes.map((node) => [node.id, drawnBounds(flow, node, heights)])),
     bodies: flow.nodes
       .filter(isContainer)
-      .map((scope) => ({ id: scope.id, bounds: bodyFrameBounds(flow, scope) })),
+      .map((scope) => ({ id: scope.id, bounds: bodyFrameBounds(flow, scope, heights) })),
     frameOf: (containerId) => {
       const known = frames.get(containerId);
       if (known !== undefined) return known;
-      const bounds = flowContainerBounds(flow, containerId);
+      const bounds = flowContainerBounds(flow, containerId, heights);
       frames.set(containerId, bounds);
       return bounds;
     },
@@ -361,9 +372,16 @@ const wireRouter = (
   };
   return (wire: Wire): Point[] | null => {
     const sender = nodes.get(wire.from.node);
+    const receiver = nodes.get(wire.to.node);
     const from = boxes.get(wire.from.node);
     const to = boxes.get(wire.to.node);
-    if (wire.kind !== "then" || sender === undefined || from === undefined || to === undefined)
+    if (
+      wire.kind !== "then" ||
+      sender === undefined ||
+      receiver === undefined ||
+      from === undefined ||
+      to === undefined
+    )
       return null;
     const container = flowContainerOf(flow, wire.from.node);
     if (container === undefined || container.id !== flowContainerOf(flow, wire.to.node)?.id)
@@ -373,7 +391,7 @@ const wireRouter = (
       .filter(([id]) => id !== wire.from.node && id !== wire.to.node)
       .map(([, bounds]) => bounds)
       .filter(clearOfEnds(from, to));
-    const ends = wireEnds(sender, wire.from.port, from, to, variables, flow.wires);
+    const ends = wireEnds(sender, receiver, wire.from.port, from, to, variables, flow.wires);
     if (!goesBack(from, to) && !bezierCrosses(ends.source, ends.side, ends.target, obstacles))
       return null;
     const foreignBodies = bodies
@@ -392,6 +410,7 @@ const wireRouter = (
 };
 
 const containerRouter = (flow: Flow, { boxes, bodies, frameOf }: WireGeometry) => {
+  const nodes = new Map(flow.nodes.map((node) => [node.id, node]));
   const framed = flow.containers.filter(hasFrame).map(({ id }) => id);
   const framedIds = new Set(framed);
   const bodyBounds = bodies.map(({ bounds }) => bounds);
@@ -418,6 +437,7 @@ const containerRouter = (flow: Flow, { boxes, bodies, frameOf }: WireGeometry) =
     return routeAroundRows({
       from: wire.from.node,
       to: wire.to.node,
+      nodes,
       boxes,
       bodies: bodyBounds,
       frames,
@@ -435,7 +455,7 @@ const toWireEdges = (
   const types = new Map(flow.nodes.map((node) => [node.id, node.type]));
   const containerIds = new Set(flow.containers.map(({ id }) => id));
   const viewId = (id: string) => (containerIds.has(id) ? containerFrameId(id) : id);
-  const geometry = wireGeometry(flow);
+  const geometry = wireGeometry(flow, libraries);
   const route = wireRouter(flow, geometry, libraries);
   const routeAround = containerRouter(flow, geometry);
   return flow.wires.map((wire): ViewEdge => {
@@ -473,7 +493,10 @@ export const toViewEdges = (
   dragPositions: Readonly<Record<string, Position>> = {},
   libraries: LibraryLookup = unknownLibraries,
 ): ViewEdge[] => {
-  const positions = { ...frameDragMoves(flow, dragPositions), ...dragPositions };
+  const positions = {
+    ...frameDragMoves(flow, dragPositions, branchHeights(flow, libraries)),
+    ...dragPositions,
+  };
   const live = withPositions(flow, followed(flow, positions));
   return [...toWireEdges(live, selected, libraries), ...toConnectionEdges(live, selected)];
 };

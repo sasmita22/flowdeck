@@ -3,6 +3,7 @@ import {
   BAR_LABEL_GAP,
   BAR_LABEL_LINE_HEIGHT,
   boundsOf,
+  branchHeights,
   FRAME_PADDING,
   FRAME_TITLE_LINE_HEIGHT,
   FRAME_TITLE_TOP,
@@ -12,23 +13,33 @@ import {
 import { tidyMoves } from "../../../../src/app/renderer/canvas/layout.js";
 import { selectNodeIssues } from "../../../../src/app/renderer/canvas/store.js";
 import { toViewNodes } from "../../../../src/app/renderer/canvas/view.js";
+import { unknownLibraries, type LibraryLookup } from "../../../../src/core/flow/libraries.js";
 import type { Flow } from "../../../../src/core/flow/schema.js";
 
 export type Point = { x: number; y: number };
 
 export const canvas = { width: 1600, height: 1000 };
 
-export const tidied = async (source: Flow, size = canvas): Promise<Flow> =>
-  moveNodes(await tidyMoves(source, size)).do(source);
+export const tidied = async (
+  source: Flow,
+  size = canvas,
+  libraries: LibraryLookup = unknownLibraries,
+): Promise<Flow> => moveNodes(await tidyMoves(source, size, libraries)).do(source);
 
-export const drawnBoxes = (current: Flow): Map<string, Bounds> => {
-  const view = new Map(toViewNodes(current, [], {}, null).map((node) => [node.id, node]));
+export const drawnBoxes = (
+  current: Flow,
+  libraries: LibraryLookup = unknownLibraries,
+): Map<string, Bounds> => {
+  const heights = branchHeights(current, libraries);
+  const view = new Map(
+    toViewNodes(current, [], {}, null, {}, libraries).map((node) => [node.id, node]),
+  );
   return new Map(
     current.nodes.map((node) => {
       const drawn = view.get(node.id);
       const isBar = node.type === "fork" || node.type === "join";
       if (!isBar || drawn?.width === undefined || drawn.height === undefined)
-        return [node.id, boundsOf(node)];
+        return [node.id, boundsOf(node, heights)];
       const { x, y } = drawn.position;
       return [node.id, { left: x, top: y, right: x + drawn.width, bottom: y + drawn.height }];
     }),
@@ -62,18 +73,19 @@ export const frameTitleBox = ({ left, top, right }: Bounds): Bounds => ({
 
 type Clearance = { owner: string; name: string; bounds: Bounds };
 
-const clearanceBoxes = (current: Flow, scope: string): Clearance[] => {
+const clearanceBoxes = (current: Flow, scope: string, libraries: LibraryLookup): Clearance[] => {
   const members = new Set(current.containers.find(({ id }) => id === scope)?.nodes ?? []);
-  const drawn = drawnBoxes(current);
+  const heights = branchHeights(current, libraries);
+  const drawn = drawnBoxes(current, libraries);
   const issues = selectNodeIssues(current);
   return current.nodes
     .filter((node) => members.has(node.id))
     .flatMap((node) => {
       const isBar = node.type === "fork" || node.type === "join";
-      const own = isBar ? box(drawn, node.id) : labelledBounds(node);
+      const own = isBar ? box(drawn, node.id) : labelledBounds(node, heights);
       const found = issues[node.id];
       if (found === undefined) return [{ owner: node.id, name: node.id, bounds: own }];
-      const { left, right } = boundsOf(node);
+      const { left, right } = boundsOf(node, heights);
       const width = isBar ? barCaptionWidth : right - left;
       const caption = {
         left: own.left,
@@ -88,8 +100,12 @@ const clearanceBoxes = (current: Flow, scope: string): Clearance[] => {
     });
 };
 
-export const clearancePairs = (current: Flow, scope: string): string[] => {
-  const all = clearanceBoxes(current, scope);
+export const clearancePairs = (
+  current: Flow,
+  scope: string,
+  libraries: LibraryLookup = unknownLibraries,
+): string[] => {
+  const all = clearanceBoxes(current, scope, libraries);
   return all.flatMap((one, index) =>
     all
       .slice(index + 1)
