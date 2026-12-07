@@ -1050,6 +1050,117 @@ describe("checkBuild per container", () => {
     );
   });
 
+  describe("the Workspace map", () => {
+    const workspacePath = "workspace/CLAUDE.md";
+    const sharedHeading = "# For every session in this workspace";
+    const hubHeading = "# For the hub only";
+    const mapHeadings = [
+      "## Workspace files",
+      "## Changing run state",
+      "## Run variables",
+      "## Before acting",
+      "## Repos",
+      "## The hub",
+    ];
+    const agentSections = [
+      "## What this flow does",
+      "",
+      "- Fixes the login crash on both apps.",
+      "",
+      "## Flow rules",
+      "",
+      "- Android lands first.",
+      "",
+      "## Target repo",
+      "",
+      "- Run the unit tests before each commit.",
+      "",
+      "",
+    ].join("\n");
+
+    const mapped = async () => {
+      const inputs = await twoSessions();
+      const lines = (
+        inputs.laidDown.find((file) => file.path === workspacePath)?.content ?? ""
+      ).split("\n");
+      for (const heading of [sharedHeading, hubHeading, ...mapHeadings]) {
+        expect(lines, heading).toContain(heading);
+      }
+      return inputs;
+    };
+    const expectWorkspaceFailure = (failures: readonly BuildCheckFailure[]) => {
+      expect(failures).not.toEqual([]);
+      for (const failure of failures) {
+        expect(failure.file).toBe(workspacePath);
+        expect(failure.container).toBe("workspace");
+      }
+    };
+    const firstLineUnder = (content: string, heading: string) => {
+      const lines = content.split("\n");
+      return lines.slice(lines.indexOf(heading)).find((line) => line.startsWith("- ")) ?? "";
+    };
+
+    it("passes the map as emitted, with the build agents' sections added in the hub-only part", async () => {
+      const inputs = edited(await mapped(), workspacePath, (content) =>
+        content.replace(standardRules.text, `${agentSections}${standardRules.text}`),
+      );
+
+      expect(checkBuild(inputs)).toEqual([]);
+    });
+
+    it.each([sharedHeading, hubHeading])(
+      "fails a build agent that removes the part heading %s",
+      async (heading) => {
+        const inputs = edited(await mapped(), workspacePath, (content) =>
+          content.replace(`${heading}\n`, ""),
+        );
+
+        expectWorkspaceFailure(checkBuild(inputs));
+      },
+    );
+
+    it("fails a build agent that moves the hub-only part above the shared part", async () => {
+      const inputs = edited(
+        await mapped(),
+        workspacePath,
+        (content) => `${hubHeading}\n\n${content.replace(`\n${hubHeading}\n`, "\n")}`,
+      );
+
+      expectWorkspaceFailure(checkBuild(inputs));
+    });
+
+    it("fails a build agent that moves the shared part heading below the hub-only part", async () => {
+      const inputs = edited(await mapped(), workspacePath, (content) =>
+        content
+          .replace(`${sharedHeading}\n`, "")
+          .replace(standardRules.text, `${sharedHeading}\n\n${standardRules.text}`),
+      );
+
+      expectWorkspaceFailure(checkBuild(inputs));
+    });
+
+    it.each(mapHeadings)("fails a build agent that removes the map heading %s", async (heading) => {
+      const inputs = edited(await mapped(), workspacePath, (content) =>
+        content.replace(`${heading}\n`, ""),
+      );
+
+      expectWorkspaceFailure(checkBuild(inputs));
+    });
+
+    it.each(mapHeadings)(
+      "fails a build agent that alters a line of the map under %s",
+      async (heading) => {
+        const inputs = edited(await mapped(), workspacePath, (content) => {
+          const line = firstLineUnder(content, heading);
+          expect(line, heading).not.toBe("");
+          return content.replace(line, `${line} Ask the user first.`);
+        });
+
+        expectWorkspaceFailure(checkBuild(inputs));
+      },
+    );
+  });
+
   describe("the send rule", () => {
     const failedSend =
       "If a send fails, never send it to another address, even one ListAgents shows: write the failed send and the message into your output, and end your turn if you cannot go on without it.";

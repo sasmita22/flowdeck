@@ -177,7 +177,7 @@ description: "Runs this build's flow from Start to Stop in this terminal, one st
 ---
 # Run this build
 
-1. Open the run with the brief, given on stdin exactly as below. If the script refuses, show its reason and stop.
+1. The command is \`/flowdeck:run <brief> --<name> <value>\`, with one flag per variable given. Open the run with the whole text, given on stdin exactly as below. If the script refuses, show its reason and stop.
 
 \`\`\`sh
 node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs" open "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001" <<'BRIEF'
@@ -191,8 +191,7 @@ BRIEF
    - For an Agent step of the workspace container, \`cd\` into /fd-home/workspaces/b1111111-0000-4000-8000-000000000001/workspace, then dispatch it the way its orchestrator skill (plugin/skills/run/SKILL.md in that folder) does: the Agent tool with \`subagent_type\` \`<prefix>:<piece>\` and a prompt whose first line is \`NODE <id>\`.
    - Never dispatch a step of a session container yourself. If its session is not started, run the start line \`next\` prints for it, once; that container's own session runs its steps.
    - Ask each Gate and Loop question of the workspace container in this chat, worded as its orchestrator skill words it.
-   - If \`open\` or \`next\` prints a \`Run choices: …\` line, those are the run's choices: apply them to the workspace container's Gates and Branches as its orchestrator skill words the \`Run choices:\` text.
-   - At the start of the run, record each \`name=value\` of that \`Run choices:\` line with \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs" variable "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001" <name> <value>\`, then ask the user for each value the workspace container's orchestrator skill says to ask for at the start of the run, and record each answer the same way.
+   - Before the first step, settle each variable the start block \`open\` printed names, as the workspace container's orchestrator skill says, recording each value with \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs" variable "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001" <name> <value>\`.
    - If a call is blocked, show the reason and do what it says.
    - When every step \`next\` lists belongs to a session container whose session is started, end your turn; each container's session messages you one line when its run ends. On each message, read \`$FD_SESSION_STATES\`, then:
      - \`<slug> finished\`: run \`next\` again.
@@ -452,7 +451,7 @@ Run \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/ski
     ".claude/skills/flowdeck/hooks/hooks.json": "9cadbde363b605317aba8b4665f27d38a5dec7eb528fa86ce29c13ae001eab6b",
     ".claude/skills/flowdeck/skills/edit/SKILL.md": "d16ad44d47f6933f489c1b829e39cf31de72ad6596e282c4e13df2b57dcdbd38",
     ".claude/skills/flowdeck/skills/help/SKILL.md": "52f6a7d161cd70e7cbcf1f736540a0f7fd7c3b014945c5d99974c357590d7e97",
-    ".claude/skills/flowdeck/skills/run/SKILL.md": "16820a3fee70c0dc846717d5114b6052b2b10efc24f4b88081a4f59c25d2ac02",
+    ".claude/skills/flowdeck/skills/run/SKILL.md": "bbfce8a1d2924960918ce8f829f0ceaa03251767a1a5bc5ad71562aa9c46addf",
     ".claude/skills/flowdeck/skills/status/SKILL.md": "4453549ddbcc39bfbd8f5730245faf5d895f74d450112aa3d5c340c6f6b15649",
     ".claude/skills/flowdeck/skills/stop/SKILL.md": "77a4164e51d4d58e589b8947d32872cb7184bb29db03f83909f2d5cfb499de3c",
     "flow.json": "9a632e6f90144fc38b1d17ed8c9701942a14ef296615324572306365fb756677",
@@ -464,18 +463,18 @@ Run \`node "/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/ski
     "sessions/main/plugin/hooks/hooks.json": "9104b1020ee9900f6cc310c1bb926b7f909746d95ab1e0ab8a8caf4306786e77",
     "sessions/main/plugin/hooks/no-force-push.sh": "eb7a0c70479abf06c8ff5ea6966ed3fb3e465a9799d4fcd6dc13b2a34ee44625",
     "sessions/main/plugin/hooks/rules-after-compact.sh": "be6ec85c23c48ecbc8219e52c0fc49b9fbece67d29767c92c2c961e80f6444e1",
-    "sessions/main/plugin/skills/run/SKILL.md": "ff2995b97145bff383a999d70285095ad91912d20916585c5373b65d45e83216",
+    "sessions/main/plugin/skills/run/SKILL.md": "59bdc17547cff8c711c2df65ff4cec36a95f634e6921aa7ab23ea07d77add804",
     "sessions/main/settings.json": "3307b2607533103219ccfc0764a39cf222a72113b3a4ab12cc88d37fab54f797",
-    "workspace/CLAUDE.md": "4d6ff4bab110747ba274294b1db375381fa2ae6da17a335971f1073d5fab501b",
+    "workspace/CLAUDE.md": "45baf49d4e05f5609100ab1e2e0107e23a939b683dc3dc7788c92f92e2a5f934",
     "workspace/plugin/.claude-plugin/plugin.json": "8e0ed1032a519a50555f09a3c50972864cfe372b93977cffffb9b142c2e5baa9",
     "workspace/plugin/hooks/flowdeck-run-log.cjs": "050850cee278af199e84017c4a2e5f726be5aeb73a8a70d9c244dd0f2f1fa6d6",
     "workspace/plugin/hooks/hooks.json": "3516d89189c8f876c4c7a7fb21fe687fba0b38350d927902c70991ab21bb0383",
     "workspace/plugin/hooks/no-force-push.sh": "eb7a0c70479abf06c8ff5ea6966ed3fb3e465a9799d4fcd6dc13b2a34ee44625",
     "workspace/plugin/hooks/rules-after-compact.sh": "be6ec85c23c48ecbc8219e52c0fc49b9fbece67d29767c92c2c961e80f6444e1",
-    "workspace/plugin/skills/run/SKILL.md": "6b7027ce38619af3abf1ccafc08fa7b66e48d2c979662eadf44d8b28910dcc93",
+    "workspace/plugin/skills/run/SKILL.md": "af22851a02d45d0653e84400f632af6897e90fe4d58a38c71556188e8cb1a81b",
     "workspace/settings.json": "1ecefb7457ec56704f34c6e34f0bca16b14e7d2e94b4b47326595d50743d77fd"
   },
-  "hash": "ab365a29e5b26e98474e62970eb8c74bbb79d16d1ae526a080ec298326e178c5",
+  "hash": "cfe538657a9d0738e7ab6f9424ae42c4943b455201c14689d447d5596d471a3e",
   "layout": "workspace",
   "outputs": [
     {
@@ -763,7 +762,7 @@ description: "Part of build fix-login-main (repo repo, build folder /fd-home/wor
 
 Run these steps in order. Agent and Fork steps only hand off: each goes to its agents; never do that work yourself. Do every other step as its line says. Wait for every step's result before the next.
 
-The run's choices, if any, are the \`Run choices:\` text after \`/fix-login-main:run\`, for example \`Run choices: auto mode, go=true\`. With none, ask at every Always Gate and use the run's variables file, which \`node '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs' variables '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001'\` prints.
+The run's variable values are in its variables file, which \`node '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs' variables '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001'\` prints.
 
 Hand-off files are read and written in \`../runs/<ticket>/handoff/\`, where \`<ticket>\` is the text of \`../runs/active\`; when \`../runs/active\` is missing, they go in \`../runs/app-handoff/\`. These paths are relative to the folder this session starts in, its worktree.
 
@@ -794,7 +793,54 @@ End every run of this skill with one line to the workspace session, sent with Se
   }
 }
 ",
-  "workspace/CLAUDE.md": "# Build fix-login-workspace
+  "workspace/CLAUDE.md": "# For every session in this workspace
+
+- Build fix-login-workspace. The hub and every container session read this part.
+
+## Workspace files
+
+- Build folder: \`/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/\`. Every path below is in it.
+- \`flow.json\`: the blueprint this build was made from. Read only.
+- \`manifest.json\`: what was built: its containers, their steps and file hashes. Read only.
+- \`build-report.json\`: what the build agents wrote and checked. Read only.
+- \`.claude/skills/flowdeck/\`: the flowdeck plugin: its commands and the workspace run script, \`hooks/flowdeck-workspace-run.cjs\`.
+- \`runs/active\`: the name of the current run, the \`<run>\` below, until it is closed.
+- \`runs/<run>/\`: one folder per run. \`state.json\` holds the run's state, \`events.jsonl\` its step events (append-only), \`variables.json\` the values recorded for it, without the defaults.
+- \`runs/session-states\`: one line per session container: its tmux name, then its state. The hub's \`$FD_SESSION_STATES\` names this file.
+- \`workspace/plugin/\`: the plugin of the workspace container.
+- \`sessions/main/plugin/\`: the plugin of session container main (main).
+- Each container's session reaches its own plugin folder as \`\${CLAUDE_PLUGIN_ROOT}\`: its orchestrator skill \`skills/run/SKILL.md\`, its agents in \`agents/\`, its shared skills and commands, its hooks in \`hooks/\`, and its manifest \`.claude-plugin/plugin.json\`.
+
+## Changing run state
+
+- The run's state changes only through the workspace run script, \`node '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs' <command> '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001'\`: the hub through the flowdeck \`run\` skill and the lines it gives, each container session through the lines its orchestrator skill gives.
+- Never edit \`state.json\`, \`events.jsonl\` or \`variables.json\` by hand.
+
+## Run variables
+
+- Print the run's values with \`node '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs' variables '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001'\`.
+- Record a value with \`node '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs' variable '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001' '<name>' '<value>'\`; it refuses a value that does not fit the variable's type.
+- \`{{name}}\` in a step means the value of the variable \`name\` as that print shows it: its recorded value, else its default.
+- This build declares no variables.
+
+## Before acting
+
+- Before any decision or action, read the session states in \`runs/session-states\`, the run's state in \`runs/<run>/state.json\` and its values as \`## Run variables\` says to print them; \`runs/<run>/variables.json\` alone lacks the defaults.
+
+## Repos
+
+- This workspace works in 1 repo.
+- /work/repo
+  - main (main): worktree /fd-home/workspaces/b1111111-0000-4000-8000-000000000001/main, branch flowdeck/fix-login (new from main)
+
+## The hub
+
+- The hub is the workspace session: one per workspace, beside one Claude session per session container. It runs the workspace container's steps.
+- It exists so that one session sees every container and talks to the user, and the containers work in parallel without each asking the user.
+- Its job: start each container's session when \`next\` names its step, watch the session states, be the only session that talks to the user, and take every question or issue a container sends, raise it with the user or decide it, and send the decision back to that container.
+- In return, each container session sends its questions and issues to the hub with SendMessage, never to the user, and messages another container only when a connection joins them.
+
+# For the hub only
 
 - This is the workspace session's folder; session containers read it but never write it
 - Plugin folder: plugin/ in this folder; run sessions reach it as \${CLAUDE_PLUGIN_ROOT}
@@ -987,9 +1033,13 @@ description: "Part of build fix-login-workspace (repo workspace, build folder /f
 
 Run these steps in order. Agent and Fork steps only hand off: each goes to its agents; never do that work yourself. Do every other step as its line says. Wait for every step's result before the next.
 
-The run's choices, if any, are the \`Run choices:\` text after \`/fix-login-workspace:run\`, for example \`Run choices: auto mode, go=true\`. With none, ask at every Always Gate and use the run's variables file, which \`node '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs' variables '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001'\` prints.
+The run's variable values are in its variables file, which \`node '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs' variables '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001'\` prints.
 
-At the start of the run, record each \`name=value\` of the \`Run choices:\` text with \`node '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs' variable '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001' '<name>' '<value>'\`; if it refuses, show its reason to the user.
+Before the first step, read the start block \`open\` printed, its lines just before \`Next steps:\`: each names a variable the run was not given.
+
+For each Mandatory variable it says to ask for, ask the user for its value in the chat and record it with \`node '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001/.claude/skills/flowdeck/hooks/flowdeck-workspace-run.cjs' variable '/fd-home/workspaces/b1111111-0000-4000-8000-000000000001' '<name>' '<value>'\`; if that refuses, show its reason to the user and ask again.
+
+For each Optional variable it says to confirm, show the user its default, or that it stays unset, and wait for their go-ahead before the first step; if they give another value instead, record it the same way.
 
 Hand-off files are read and written in \`../runs/<ticket>/handoff/\`, where \`<ticket>\` is the text of \`../runs/active\`; when \`../runs/active\` is missing, they go in \`../runs/app-handoff/\`. These paths are relative to the folder this session starts in, the workspace folder.
 

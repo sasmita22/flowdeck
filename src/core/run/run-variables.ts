@@ -1,5 +1,6 @@
 import type { Variable, VariableValues } from "../flow/variables.js";
 import type { ProduceRow } from "../nodes/agent/settings.js";
+import { namesAskedAtStart } from "../compiler/orchestrator.js";
 
 export type CheckedValue = { ok: true; value: string | boolean } | { ok: false; reason: string };
 
@@ -51,4 +52,24 @@ export function producedValues(
     return checked.ok ? [[name, checked.value] as const] : [];
   });
   return Object.fromEntries(kept);
+}
+
+export function missingAtStartLines(
+  declarations: readonly Declaration[],
+  values: Readonly<Record<string, string | boolean>>,
+  produced: readonly string[],
+): string[] {
+  const unset = declarations.filter(({ name }) => !Object.hasOwn(values, name));
+  const asked = namesAskedAtStart(unset, produced);
+  return unset.flatMap((variable) => {
+    if (asked.includes(variable.name)) {
+      return [`${variable.name} (${variable.type}) was not given: ask the user for its value.`];
+    }
+    if (variable.mode !== "optional") return [];
+    const kept =
+      variable.default === undefined
+        ? "that it stays unset"
+        : `its default, ${String(variable.default)},`;
+    return [`${variable.name} (${variable.type}) was not given: confirm ${kept} with the user.`];
+  });
 }

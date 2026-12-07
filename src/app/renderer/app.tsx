@@ -23,6 +23,7 @@ import { DoctorPage } from "./pages/doctor-page.js";
 import { EditorPage } from "./pages/editor-page.js";
 import { RunPage } from "./pages/run-page.js";
 import { RunsPage } from "./pages/runs-page.js";
+import type { RunDialogState } from "./run-dialog-store.js";
 import { RunQuitPrompt } from "./run-quit-prompt.js";
 import { selectLiveRun, type RunState } from "./run-store.js";
 import { SavePrompt } from "./save-prompt.js";
@@ -42,6 +43,7 @@ type AppStores = {
   run: StoreApi<RunState>;
   terminal: StoreApi<TerminalState>;
   buildFullText: FullTextStore;
+  runDialog: StoreApi<RunDialogState>;
   shell: StoreApi<ShellState>;
   workspace: StoreApi<WorkspaceState>;
   nav: StoreApi<NavState>;
@@ -196,7 +198,8 @@ function StatusBar({ store, run, workspace, nav }: AppStores) {
 }
 
 function ListPage({ page, stores }: { page: Page; stores: AppStores }) {
-  const { nav, library, run, save, buildProgress, terminal, buildFullText, actions } = stores;
+  const { nav, library, run, save, buildProgress, terminal, buildFullText, runDialog, actions } =
+    stores;
   switch (page.name) {
     case "blueprints":
       return (
@@ -228,6 +231,7 @@ function ListPage({ page, stores }: { page: Page; stores: AppStores }) {
           buildProgress={buildProgress}
           terminal={terminal}
           buildFullText={buildFullText}
+          runDialog={runDialog}
         />
       );
     case "runs":

@@ -21,6 +21,7 @@ const bridge = (
   buildPicture: vi.fn(),
   buildTree: vi.fn(),
   buildProject: vi.fn(),
+  buildVariables: vi.fn(),
   buildEntries: vi.fn(),
   pendingBuildTree: vi.fn(),
   listRuns: vi.fn(),

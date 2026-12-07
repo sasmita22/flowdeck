@@ -3,9 +3,11 @@ import { stopMarker } from "../run/stop-marker.js";
 import type { BuildReport } from "./build-report.js";
 import {
   connectedSessionsHeading,
+  hubPartHeading,
   namedSendLine,
   replyFallbackLine,
   sessionEntryHeading,
+  sharedPartHeading,
   sessionNamedSendLine,
   sessionStatesHeading,
 } from "./emit.js";
@@ -307,6 +309,21 @@ const checkSessionStates = ({ back, laid, fail }: Check) => {
     );
 };
 
+const sharedPart = (claudeMd: string): string | undefined => {
+  const end = claudeMd.indexOf(`\n${hubPartHeading}\n`);
+  return end === -1 ? undefined : claudeMd.slice(0, end + hubPartHeading.length + 2);
+};
+
+const checkWorkspaceMap = ({ back, laid, fail }: Check) => {
+  const shared = sharedPart(laid.get(workspaceClaudeMdPath) ?? "");
+  if (shared !== undefined && !(back.get(workspaceClaudeMdPath) ?? "").startsWith(shared))
+    fail(
+      workspaceClaudeMdPath,
+      "workspace-map",
+      `the part from ${sharedPartHeading} through ${hubPartHeading} is missing, moved or altered`,
+    );
+};
+
 const checkLine = (
   container: ManifestContainer,
   { back, laid, fail }: Check,
@@ -351,7 +368,10 @@ export function checkBuild(inputs: BuildCheckInputs): BuildCheckFailure[] {
     if (container.kind === "session") {
       checkSessionList(container, { back, laid, fail });
       checkReplyFallback(container, { back, laid, fail });
-    } else checkSessionStates({ back, laid, fail });
+    } else {
+      checkSessionStates({ back, laid, fail });
+      checkWorkspaceMap({ back, laid, fail });
+    }
     checkConnected(container, { back, laid, fail });
     checkNamedSend(container, { back, laid, fail });
   }

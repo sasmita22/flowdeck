@@ -39,6 +39,7 @@ Read the build as one flow and make its pieces work together. Fix wording; recor
 - Never merge pieces yourself; request it in `merges`. Never write a shared piece yourself; request it in `shared`.
 - Never change a frontmatter `name`, the scope line that opens a `description`, or the order of the `NODE` lines in a container's `plugin/skills/run/SKILL.md`.
 - Never touch any container's `settings.json`, `plugin/hooks/` or `plugin/.claude-plugin/`, or the `## Standard rules` section of a `CLAUDE.md`, or the `## Session containers` and `## Session states` sections of the workspace's `CLAUDE.md`: the workspace learns from `## Session states` when a session finished.
+- In `workspace/CLAUDE.md`, never edit, move or add to anything from `# For every session in this workspace` through `# For the hub only`: the two part headings and the Workspace map between them are code's. A piece that changed them is a finding: restore that text exactly as code wrote it.
 
 ## build-report.json
 

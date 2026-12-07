@@ -24,6 +24,7 @@ export const engineCalls = {
   buildPicture: { channel: "flowdeck:build-picture", request: "build-picture" },
   buildTree: { channel: "flowdeck:build-tree", request: "build-tree" },
   buildProject: { channel: "flowdeck:build-project", request: "build-project" },
+  buildVariables: { channel: "flowdeck:build-variables", request: "build-variables" },
   buildEntries: { channel: "flowdeck:build-entries", request: "build-entries" },
   pendingBuildTree: { channel: "flowdeck:pending-build-tree", request: "pending-build-tree" },
   listRuns: { channel: "flowdeck:list-runs", request: "list-runs" },
@@ -88,6 +89,7 @@ export type EngineCalls = {
   buildPicture(payload: { pendingId: string } | { buildId: string }): Promise<unknown>;
   buildTree(payload: { buildId: string }): Promise<unknown>;
   buildProject(payload: { buildId: string }): Promise<unknown>;
+  buildVariables(payload: { buildId: string }): Promise<unknown>;
   buildEntries(payload: { buildId: string; path: string }): Promise<unknown>;
   pendingBuildTree(payload: { pendingId: string }): Promise<unknown>;
   listRuns(): Promise<unknown>;

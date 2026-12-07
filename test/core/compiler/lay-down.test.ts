@@ -8,7 +8,13 @@ import { pieceNames } from "../../../src/core/compiler/pieces.js";
 import { scopeLine } from "../../../src/core/compiler/scope-line.js";
 import type { Flow } from "../../../src/core/flow/schema.js";
 import { frontmatter } from "../../fixtures/frontmatter.js";
-import { agent, onMainFlow, thenWire, withSession } from "../../fixtures/flow-builders.js";
+import {
+  agent,
+  onMainFlow,
+  sessionsWorkflow,
+  thenWire,
+  withSession,
+} from "../../fixtures/flow-builders.js";
 
 const labelled = <T extends { label: string }>(node: T, label: string): T => ({ ...node, label });
 
@@ -210,6 +216,61 @@ describe("layDown", () => {
       expect(written?.content).toBe(canonicalJson(flowData(source, manifest)));
       expect(() => flowDataSchema.parse(JSON.parse(written?.content ?? ""))).not.toThrow();
     });
+  });
+
+  describe("the base each container's cut used", () => {
+    const oneRepo = () =>
+      sessionsWorkflow([
+        { name: "android", repo: "/repos/app", branch: "main" },
+        { name: "ios", repo: "/repos/app", branch: "main" },
+      ]);
+
+    const cutFromDevelop = () =>
+      layDown(oneRepo(), {
+        home,
+        workspace: {
+          id: alpha.id,
+          name: alpha.name,
+          repo: null,
+          base: null,
+          branch: null,
+          branchCreated: null,
+          branches: {
+            android: { branch: "flowdeck/alpha-android", branchCreated: true, base: "develop" },
+            ios: { branch: "flowdeck/alpha-ios", branchCreated: true, base: "develop" },
+          },
+          runLogScript: "flowdeck-run-log",
+          workspaceRunScript: "flowdeck-workspace-run",
+        },
+      });
+
+    it("records the base the cut used, not the blueprint's branch, in manifest.json", async () => {
+      const result = await cutFromDevelop();
+      const files = result.ok ? result.files : [];
+      const manifest = JSON.parse(
+        files.find((file) => file.path === "manifest.json")?.content ?? "{}",
+      ) as { containers?: { slug: string; base?: string }[] };
+
+      expect(manifest.containers?.map(({ slug, base }) => ({ slug, base }))).toEqual([
+        { slug: "workspace", base: undefined },
+        { slug: "android", base: "develop" },
+        { slug: "ios", base: "develop" },
+      ]);
+    });
+
+    it.each(["android", "ios"])(
+      "names the base the cut used, not the blueprint's branch, in %s's branch line",
+      async (slug) => {
+        const result = await cutFromDevelop();
+        const files = result.ok ? result.files : [];
+        const claudeMd = files.find((file) => file.path === `sessions/${slug}/CLAUDE.md`);
+
+        expect(result.ok ? [] : result.errors).toEqual([]);
+        expect(claudeMd?.content.split("\n")).toContain(
+          `- Branch: flowdeck/alpha-${slug} (new from develop)`,
+        );
+      },
+    );
   });
 
   describe("connectors", () => {

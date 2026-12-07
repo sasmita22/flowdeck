@@ -148,7 +148,7 @@ test("Clicking a Gate shows what it is and its settings, and edits are saved", a
   await expect(window.getByTestId("node-type-tag")).toHaveText("GATE");
   await expect(window.getByTestId("node-type-name")).toHaveText("Gate");
   await expect(window.getByTestId("node-type-description")).toHaveText(
-    "Pauses the run to show you its Instruction: Always in every manual run, Conditional only when an agent finds its condition met.",
+    "Pauses the run to show you its Instruction: Always in every run, Conditional only when an agent finds its condition met.",
   );
   await expect(window.getByTestId("node-label")).toHaveValue("Gate");
   await expect(window.getByLabel("Condition to stop")).toHaveAttribute(
@@ -161,8 +161,8 @@ test("Clicking a Gate shows what it is and its settings, and edits are saved", a
     "node-setting-instruction",
   );
   await expect(window.getByTestId("node-setting-condition")).toHaveCount(0);
-  await expect(window.getByTestId("node-settings-warning")).toBeVisible();
-  await expect(window.getByTestId("node-gate-1").getByTestId("node-warning")).toBeVisible();
+  await expect(window.getByTestId("node-settings-warning")).toHaveCount(0);
+  await expect(window.getByTestId("node-gate-1").getByTestId("node-warning")).toHaveCount(0);
   expect(await top(window.getByTestId("node-type-name"))).toBeLessThan(
     await top(window.getByTestId("node-label")),
   );

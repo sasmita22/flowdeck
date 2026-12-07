@@ -576,7 +576,7 @@ export async function runBuild(
     const branches: Record<string, ContainerBranch> = Object.fromEntries(
       cuts.map(({ slug, worktree }) => [
         slug,
-        { branch: worktree.branch, branchCreated: worktree.create },
+        { branch: worktree.branch, branchCreated: worktree.create, base: worktree.base },
       ]),
     );
     if (resume === undefined) {

@@ -168,21 +168,11 @@ describe("openRun", () => {
     });
   });
 
-  it("writes the run's choices to state.json when it has some", async () => {
+  it("writes no choices to state.json even when the input still carries some", async () => {
     const fs = new FakeFileSystem();
+    const withChoices = { ...opening, choices: "auto mode" };
 
-    await openRun(fs, ws, { ...opening, choices: "auto mode" });
-
-    expect(JSON.parse(await fs.readFile(`${runsDir}/FD-12/state.json`))).toHaveProperty(
-      "choices",
-      "auto mode",
-    );
-  });
-
-  it("writes no choices to state.json when the run has none", async () => {
-    const fs = new FakeFileSystem();
-
-    await openRun(fs, ws, opening);
+    await openRun(fs, ws, withChoices);
 
     expect(JSON.parse(await fs.readFile(`${runsDir}/FD-12/state.json`))).not.toHaveProperty(
       "choices",
@@ -331,11 +321,10 @@ describe("runStateSchema and clearedSessionId", () => {
 });
 
 describe("runStateSchema and choices", () => {
-  it("parses a state with choices and one from before runs had choices", () => {
-    const withChoices: RunState = { ...state, choices: "auto mode" };
+  it("parses an older run's state that still has choices, dropping them", () => {
+    const older = { ...state, choices: "auto mode" };
 
-    expect(runStateSchema.parse(JSON.parse(canonicalJson(withChoices)))).toEqual(withChoices);
-    expect(runStateSchema.parse(JSON.parse(canonicalJson(state))).choices).toBeUndefined();
+    expect(runStateSchema.parse(JSON.parse(canonicalJson(older)))).toEqual(state);
   });
 });
 

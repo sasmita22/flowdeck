@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { Variable } from "../../../src/core/flow/variables.js";
 import type { ProduceRow } from "../../../src/core/nodes/agent/settings.js";
-import { checkedValue, producedValues, runValues } from "../../../src/core/run/run-variables.js";
+import {
+  checkedValue,
+  missingAtStartLines,
+  producedValues,
+  runValues,
+} from "../../../src/core/run/run-variables.js";
 
 const text = (name: string, extra: Partial<Variable> = {}): Variable => ({
   name,
@@ -135,5 +140,59 @@ describe("producedValues", () => {
     expect(
       producedValues({ fix: true }, [{ variable: "fix", write: "x" }], [text("summary")]),
     ).toEqual({});
+  });
+});
+
+describe("missingAtStartLines", () => {
+  it("lists an unset Mandatory variable no Agent produces as one to ask for", () => {
+    const lines = missingAtStartLines([text("desc")], {}, []);
+
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("desc");
+    expect(lines[0]).toMatch(/ask/i);
+  });
+
+  it("leaves out an unset Mandatory variable an Agent produces", () => {
+    expect(missingAtStartLines([text("ticket")], {}, ["ticket"])).toEqual([]);
+  });
+
+  it("lists an unset Optional variable with its default as one to confirm", () => {
+    const lines = missingAtStartLines(
+      [flag("use-e2e", { mode: "optional", default: "false" })],
+      {},
+      [],
+    );
+
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("use-e2e");
+    expect(lines[0]).toContain("false");
+    expect(lines[0]).toMatch(/confirm/i);
+  });
+
+  it("lists only the unset ones when some values are given", () => {
+    const lines = missingAtStartLines(
+      [text("desc"), flag("use-e2e", { mode: "optional", default: "false" }), text("ticket")],
+      { "use-e2e": true },
+      ["ticket"],
+    );
+
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("desc");
+    expect(lines.join("\n")).not.toContain("use-e2e");
+    expect(lines.join("\n")).not.toContain("ticket");
+  });
+
+  it("gives no lines when every value is given", () => {
+    expect(
+      missingAtStartLines(
+        [text("desc"), flag("use-e2e", { mode: "optional", default: "false" })],
+        { desc: "Fix login crash", "use-e2e": false },
+        [],
+      ),
+    ).toEqual([]);
+  });
+
+  it("gives no lines when no variable is declared", () => {
+    expect(missingAtStartLines([], {}, [])).toEqual([]);
   });
 });

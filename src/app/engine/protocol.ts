@@ -31,6 +31,7 @@ export type EngineRequest = {
     | "build-files"
     | "build-tree"
     | "build-project"
+    | "build-variables"
     | "build-entries"
     | "pending-build-tree"
     | "build-picture"

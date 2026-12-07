@@ -21,6 +21,8 @@ import type { FullTextStore } from "../inspector/full-text-store.js";
 import type { RunLabels } from "../inspector/inspector.js";
 import type { LibraryState } from "../library-store.js";
 import type { NavState } from "../nav-store.js";
+import { RunDialog } from "../run-dialog.js";
+import type { RunDialogState } from "../run-dialog-store.js";
 import type { TerminalState } from "../terminal/store.js";
 import { TerminalView } from "../terminal/terminal-pane.js";
 import { controlTestIds, pageTestIds } from "../test-ids.js";
@@ -442,6 +444,7 @@ export function BuildPipelinePage({
   buildProgress,
   terminal,
   buildFullText,
+  runDialog,
 }: {
   pendingId: string;
   nav: StoreApi<NavState>;
@@ -449,6 +452,7 @@ export function BuildPipelinePage({
   buildProgress: StoreApi<BuildProgressState>;
   terminal: StoreApi<TerminalState>;
   buildFullText: FullTextStore;
+  runDialog: StoreApi<RunDialogState>;
 }) {
   const entries = useStore(buildProgress, (state) => state.entries);
   const activity = useStore(buildProgress, (state) => state.activity);
@@ -502,15 +506,26 @@ export function BuildPipelinePage({
         buildProgress={buildProgress}
       />
       {pipeline.header.status === "built" && builtId !== undefined && (
-        <p className="fd-page-note">
+        <div className="fd-page-bar">
+          <p className="fd-page-note">
+            <button
+              className="fd-link"
+              data-testid={pageTestIds.buildBuiltLink(pendingId)}
+              onClick={() => nav.getState().go({ name: "builds", buildId: builtId })}
+            >
+              See the built build {pipeline.header.name}
+            </button>
+          </p>
           <button
-            className="fd-link"
-            data-testid={pageTestIds.buildBuiltLink(pendingId)}
-            onClick={() => nav.getState().go({ name: "builds", buildId: builtId })}
+            className="fd-btn fd-btn-primary"
+            data-testid={pageTestIds.buildRunButton}
+            title="Fill in the run's values and copy its command"
+            onClick={() => void runDialog.getState().open(builtId)}
           >
-            See the built build {pipeline.header.name}
+            Run
           </button>
-        </p>
+          <RunDialog runDialog={runDialog} />
+        </div>
       )}
       <BlueprintPicture library={library} pictureKey={{ pendingId }} testId={pendingId} />
       <div className="fd-pipeline">
