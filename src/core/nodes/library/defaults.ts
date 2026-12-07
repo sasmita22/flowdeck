@@ -5,6 +5,7 @@ export const defaultSettings: z.infer<typeof settings> = {
   libraryId: "",
   label: "library",
   overrides: {},
+  outputs: {},
 };
 
 export const defaultLabel = "Library";

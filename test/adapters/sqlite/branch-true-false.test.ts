@@ -249,8 +249,8 @@ describe("rewriting a saved yes/no Branch to true/false in place", () => {
     const loaded = store.load({ flowId: "old", version: 1 });
     expect(loaded?.flow.settings.variables).toEqual(
       expect.arrayContaining([
-        { name: "go", type: "true/false", options: [], mode: "mandatory" },
-        { name: "ticket", type: "text", options: [], mode: "mandatory" },
+        { name: "go", type: "true/false", options: [], mode: "mandatory", role: "internal" },
+        { name: "ticket", type: "text", options: [], mode: "mandatory", role: "internal" },
       ]),
     );
     expect(loaded?.flow.settings.variables).toHaveLength(2);

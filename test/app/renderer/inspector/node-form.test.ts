@@ -15,7 +15,15 @@ import {
   agentProducesAddTestId,
   agentProduceRowTestIds,
 } from "../../../../src/app/renderer/test-ids.js";
-import { agent, branch, onMainFlow, thenWire } from "../../../fixtures/flow-builders.js";
+import {
+  agent,
+  branch,
+  flow,
+  flowSettings,
+  onMainFlow,
+  thenWire,
+} from "../../../fixtures/flow-builders.js";
+import { libraryGiving, reviewUse } from "../../../fixtures/known-library.js";
 import { z } from "zod";
 
 const summary = (field: FieldDescription) => [field.control, field.path.join("."), field.testId];
@@ -453,7 +461,7 @@ describe("applyNodeSetting", () => {
     expect(applied(nodeOf("loop"), ["cap"], "lots").settings).toEqual(nodeDefaults.loop.settings);
   });
 
-  it.each([["libraryId"], ["label"], ["overrides"]])(
+  it.each([["libraryId"], ["label"], ["overrides"], ["inputs"], ["outputs"]])(
     "refuses to change a library node's hidden %s",
     (key) => {
       const result = applyNodeSetting(nodeOf("library"), [key], "x");
@@ -466,5 +474,65 @@ describe("applyNodeSetting", () => {
 describe("the Branch no-variables hint", () => {
   it("is gone, since any typed name is a variable", () => {
     expect(Object.keys(nodeForm)).not.toContain("missingYesNoVariable");
+  });
+});
+
+describe("a host that uses a library's Outputs", () => {
+  const verdictOutput = {
+    name: "verdict",
+    type: "enum" as const,
+    options: ["pass", "fail"],
+    mode: "mandatory" as const,
+    role: "output" as const,
+  };
+  const notesOutput = { ...verdictOutput, name: "notes", type: "text" as const, options: [] };
+  const libraries = libraryGiving([verdictOutput, notesOutput]);
+  const host = flow(
+    [branch("b", ""), agent("check"), reviewUse("use", { verdict: "review-verdict" })],
+    [],
+    {
+      ...flowSettings,
+      variables: [
+        { name: "approved", type: "true/false", options: [], mode: "mandatory", role: "internal" },
+      ],
+    },
+    { containers: [] },
+  );
+
+  it("offers a Branch the library's true/false and enum Outputs under their names here", () => {
+    const [variable] = describeNodeFields("branch", host, { variable: "" }, libraries);
+
+    expect(variable).toMatchObject({ options: ["approved", "review-verdict"] });
+  });
+
+  it("offers an Agent's produce rows every Output under its name here", () => {
+    const field = describeNodeFields(
+      "agent",
+      host,
+      { produces: [{ variable: "" }] },
+      libraries,
+    ).find(({ path }) => path[0] === "produces");
+    if (field?.control !== "rows") throw new Error("expected produce rows");
+
+    expect(field.rows[0]?.fields[0]).toMatchObject({
+      options: ["approved", "review-verdict", "notes"],
+    });
+  });
+
+  it("shows no inputs or outputs field on a Library node that assigns them", () => {
+    const fields = describeNodeFields(
+      "library",
+      host,
+      {
+        libraryId: "review",
+        label: "use",
+        overrides: {},
+        inputs: { strict: { kind: "value", value: "true" } },
+        outputs: { verdict: "review-verdict" },
+      },
+      libraries,
+    );
+
+    expect(fields).toEqual([]);
   });
 });

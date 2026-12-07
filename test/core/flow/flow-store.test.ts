@@ -55,8 +55,8 @@ describe("blueprintFacts", () => {
     );
 
     expect(blueprintFacts(flow, () => undefined).variables).toEqual([
-      { name: "approved", type: "true/false", options: [], mode: "mandatory" },
-      { name: "docs", type: "true/false", options: [], mode: "mandatory" },
+      { name: "approved", type: "true/false", options: [], mode: "mandatory", role: "internal" },
+      { name: "docs", type: "true/false", options: [], mode: "mandatory", role: "internal" },
     ]);
   });
 
@@ -87,13 +87,85 @@ describe("blueprintFacts", () => {
       blueprintFacts(host, (id) => (id === "e2e" ? { name: "E2E", flow: library } : undefined))
         .variables,
     ).toEqual([
-      { name: "ticket", type: "text", options: [], mode: "mandatory" },
-      { name: "isFullScan", type: "true/false", options: [], mode: "optional", default: "false" },
+      { name: "ticket", type: "text", options: [], mode: "mandatory", role: "internal" },
+      {
+        name: "use.isFullScan",
+        type: "true/false",
+        options: [],
+        mode: "optional",
+        default: "false",
+        role: "internal",
+      },
     ]);
+  });
+
+  it("lists a library's inputs and outputs, and nothing sent up", () => {
+    const strict = { name: "strict", type: "true/false", options: [], mode: "mandatory" };
+    const verdict = { name: "verdict", type: "enum", options: ["pass", "fail"], mode: "optional" };
+    const library = parseFlow({
+      nodes: [
+        trigger("canvas-start"),
+        branch("check", "strict"),
+        branch("stray", "unsent"),
+        output("canvas-stop"),
+      ],
+      wires: [thenWire("canvas-start", "check"), thenWire("check", "canvas-stop")],
+      containers: [],
+      settings: {
+        ...flowSettings,
+        variables: [
+          { ...strict, role: "input" },
+          { ...verdict, role: "output" },
+          { name: "notes", type: "text", options: [], mode: "mandatory", role: "internal" },
+          { name: "unsent", type: "true/false", options: [], mode: "mandatory", role: "internal" },
+        ],
+      },
+    });
+
+    const facts = blueprintFacts(library, () => undefined);
+
+    expect(facts.inputs).toEqual([{ ...strict, role: "input" }]);
+    expect(facts.outputs).toEqual([{ ...verdict, role: "output" }]);
+    expect(facts).not.toHaveProperty("sends");
+  });
+
+  it("lists none of a used library's inputs or outputs as the blueprint's own", () => {
+    const inner = parseFlow({
+      nodes: [trigger("canvas-start"), branch("check", "strict"), output("canvas-stop")],
+      wires: [thenWire("canvas-start", "check"), thenWire("check", "canvas-stop")],
+      containers: [],
+      settings: {
+        ...flowSettings,
+        variables: [
+          { name: "strict", type: "true/false", options: [], mode: "optional", role: "input" },
+          { name: "verdict", type: "text", options: [], mode: "optional", role: "output" },
+        ],
+      },
+    });
+    const outer = parseFlow({
+      nodes: [trigger("canvas-start"), libraryNode("use", "inner"), output("canvas-stop")],
+      wires: [thenWire("canvas-start", "use"), thenWire("use", "canvas-stop")],
+      containers: [],
+      settings: { ...flowSettings, variables: [] },
+    });
+
+    const facts = blueprintFacts(outer, (id) =>
+      id === "inner" ? { name: "Inner", flow: inner } : undefined,
+    );
+
+    expect(facts.variables.map((v) => v.name)).toEqual(["use.strict", "verdict"]);
+    expect(facts.inputs).toEqual([]);
+    expect(facts.outputs).toEqual([]);
   });
 
   it("uses no libraries when there is no saved blueprint", () => {
     expect(noBlueprintFacts.uses).toEqual([]);
+  });
+
+  it("has no inputs, outputs or sends when there is no saved blueprint", () => {
+    expect(noBlueprintFacts.inputs).toEqual([]);
+    expect(noBlueprintFacts.outputs).toEqual([]);
+    expect(noBlueprintFacts).not.toHaveProperty("sends");
   });
 });
 
@@ -130,14 +202,22 @@ describe("flowSummarySchema", () => {
     kind: "workflow",
     sessions: [],
     uses: ["lib-a"],
-    sends: [],
+    inputs: [],
+    outputs: [],
   };
 
   it("keeps the latest version's Build configuration and its declared variables", () => {
     const buildConfig = { repo: "/r/shop", base: "dev" };
     const variables = [
-      { name: "ticket", type: "text", options: [], mode: "mandatory" },
-      { name: "kind", type: "enum", options: ["bug", "feature"], mode: "optional", default: "bug" },
+      { name: "ticket", type: "text", options: [], mode: "mandatory", role: "internal" },
+      {
+        name: "kind",
+        type: "enum",
+        options: ["bug", "feature"],
+        mode: "optional",
+        default: "bug",
+        role: "internal",
+      },
     ];
 
     expect(flowSummarySchema.parse({ ...summary, buildConfig, variables })).toEqual({
@@ -185,11 +265,37 @@ describe("flowSummarySchema", () => {
       buildConfig: null,
       sessions: [{ id: "s1", name: "android", repo: "/r/a", branch: "main", model: "haiku" }],
       variables: [
-        { name: "android-app.isFullScan", type: "true/false", options: [], mode: "mandatory" },
+        {
+          name: "android-app.isFullScan",
+          type: "true/false",
+          options: [],
+          mode: "mandatory",
+          role: "internal",
+        },
       ],
     };
 
     expect(flowSummarySchema.parse(library)).toEqual(library);
+  });
+
+  it("keeps a library's inputs and outputs", () => {
+    const library = {
+      ...summary,
+      kind: "node-library",
+      buildConfig: null,
+      inputs: [
+        { name: "strict", type: "true/false", options: [], mode: "mandatory", role: "input" },
+      ],
+      outputs: [{ name: "verdict", type: "text", options: [], mode: "optional", role: "output" }],
+    };
+
+    expect(flowSummarySchema.parse(library)).toEqual(library);
+  });
+
+  it("drops the old list of variables sent up", () => {
+    expect(
+      flowSummarySchema.parse({ ...summary, buildConfig: null, sends: ["strict"] }),
+    ).not.toHaveProperty("sends");
   });
 
   it("rejects a variable listed the old way, found from use", () => {

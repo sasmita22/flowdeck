@@ -8,12 +8,14 @@ import {
   agent,
   branch,
   flow,
+  flowSettings,
   loop,
   output,
   thenWire,
   trigger,
   wire,
 } from "../../../fixtures/flow-builders.js";
+import { libraryGiving, reviewUse } from "../../../fixtures/known-library.js";
 
 const check = (nodes: unknown[], wires: unknown[] = []) => rule.check(flow(nodes, wires));
 
@@ -58,6 +60,26 @@ describe("branch-variable", () => {
 
   it.each<VariableType>(["true/false", "enum"])("accepts a branch on a %s variable", (type) => {
     expect(checkDeclaring([declared(type)], [trigger("start"), branch("ife2e", "go")])).toEqual([]);
+  });
+
+  it.each<[VariableType, string[]]>([
+    ["true/false", []],
+    ["text", ["ife2e"]],
+  ])("treats a library's %s output as a variable of that type", (type, reported) => {
+    const output: Variable = { ...declared(type), name: "verdict", role: "output" };
+    const host = flow(
+      [
+        trigger("start"),
+        reviewUse("use", { verdict: "review-verdict" }),
+        branch("ife2e", "review-verdict"),
+      ],
+      [],
+      { ...flowSettings, variables: [] },
+    );
+
+    expect(
+      rule.check(host, { libraries: libraryGiving([output]) }).map(({ node }) => node),
+    ).toEqual(reported);
   });
 
   it("leaves a branch on an undeclared variable to variable-declared", () => {

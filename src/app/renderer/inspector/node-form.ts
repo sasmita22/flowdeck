@@ -1,6 +1,11 @@
 import type { z } from "zod";
 import { agentPlaceholder } from "../../../core/compiler/rules/required-settings.js";
 import { agentModelChoices } from "../../../core/flow/choices.js";
+import {
+  hostVariables,
+  unknownLibraries,
+  type LibraryLookup,
+} from "../../../core/flow/libraries.js";
 import type { Flow, Node, NodeType } from "../../../core/flow/schema.js";
 import type { Variable, VariableType } from "../../../core/flow/variables.js";
 import { producedRows } from "../../../core/nodes/agent/execute.js";
@@ -99,7 +104,7 @@ const forms: Record<NodeType, Form> = {
     },
   ),
   branch: typeForm({ variable: "Variable name" }),
-  library: typeForm({}, { hidden: ["libraryId", "label", "overrides"] }),
+  library: typeForm({}, { hidden: ["libraryId", "label", "overrides", "inputs", "outputs"] }),
 };
 
 const lockedMessage = "This setting is locked";
@@ -108,11 +113,11 @@ type SettingsSchema = z.ZodObject<z.ZodRawShape>;
 
 const schemaOf = (type: NodeType) => registry[type].settings as SettingsSchema;
 
-const declaredVariables = (flow: Flow | undefined): readonly Variable[] =>
-  flow?.settings.variables ?? [];
+const declaredVariables = (flow: Flow | undefined, lookup: LibraryLookup): readonly Variable[] =>
+  flow === undefined ? [] : hostVariables(flow, lookup);
 
-const branchableVariables = (flow: Flow | undefined): string[] =>
-  declaredVariables(flow).flatMap(({ name, type }) => (type === "text" ? [] : [name]));
+const branchableVariables = (flow: Flow | undefined, lookup: LibraryLookup): string[] =>
+  declaredVariables(flow, lookup).flatMap(({ name, type }) => (type === "text" ? [] : [name]));
 
 const guidanceKeys: Readonly<Record<VariableType, readonly string[]>> = {
   "true/false": ["trueIf", "falseIf"],
@@ -174,13 +179,14 @@ export const describeNodeFields = (
   type: NodeType,
   flow?: Flow,
   settings: Readonly<Record<string, unknown>> = {},
+  lookup: LibraryLookup = unknownLibraries,
 ): FieldDescription[] => {
   const fields = describeFields(schemaOf(type), forms[type], settings);
   if (type === "branch") {
-    return withChoices(fields, "variable", asChoices(branchableVariables(flow)));
+    return withChoices(fields, "variable", asChoices(branchableVariables(flow, lookup)));
   }
   if (type === "agent") {
-    const variables = declaredVariables(flow);
+    const variables = declaredVariables(flow, lookup);
     return withChoices(
       withTypedProduceRows(fields, variables, settings),
       "produces.variable",

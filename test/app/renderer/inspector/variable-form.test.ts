@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyVariableSetting,
   describeVariableFields,
+  variableSections,
 } from "../../../../src/app/renderer/inspector/variable-form.js";
 import type {
   FieldDescription,
@@ -11,7 +12,13 @@ import { blueprintVariableTestIds } from "../../../../src/app/renderer/test-ids.
 import { flowProblems } from "../../../../src/core/compiler/flow-problems.js";
 import { FlowSettings, parseFlow } from "../../../../src/core/flow/schema.js";
 import type { Variable } from "../../../../src/core/flow/variables.js";
-import { agent, flowSettings, inOneSession } from "../../../fixtures/flow-builders.js";
+import {
+  agent,
+  flow,
+  flowSettings,
+  inOneSession,
+  workspaceFlow,
+} from "../../../fixtures/flow-builders.js";
 
 const deepFreeze = <T>(value: T): T => {
   if (typeof value === "object" && value !== null) {
@@ -21,20 +28,35 @@ const deepFreeze = <T>(value: T): T => {
   return value;
 };
 
-const ticket: Variable = { name: "ticket", type: "text", options: [], mode: "mandatory" };
+const ticket: Variable = {
+  name: "ticket",
+  type: "text",
+  options: [],
+  mode: "mandatory",
+  role: "internal",
+};
 const kind: Variable = {
   name: "kind",
   type: "enum",
   options: ["bug", "feature"],
   mode: "mandatory",
+  role: "internal",
 };
-const env: Variable = { name: "env", type: "text", options: [], mode: "optional", default: "dev" };
+const env: Variable = {
+  name: "env",
+  type: "text",
+  options: [],
+  mode: "optional",
+  default: "dev",
+  role: "internal",
+};
 const fast: Variable = {
   name: "fast",
   type: "true/false",
   options: [],
   mode: "optional",
   default: "true",
+  role: "internal",
 };
 const area: Variable = {
   name: "area",
@@ -42,6 +64,7 @@ const area: Variable = {
   options: ["web", "app"],
   mode: "optional",
   default: "web",
+  role: "internal",
 };
 
 const settingsWith = (variables: Variable[]): FlowSettings => ({ ...flowSettings, variables });
@@ -72,11 +95,17 @@ const summary = (field: FieldDescription) => ({
   ...(field.control === "select" ? { options: field.options } : {}),
 });
 
-const applied = (variables: Variable[] | undefined, path: string[], value: FieldValue) =>
+const applied = (
+  variables: Variable[] | undefined,
+  path: string[],
+  value: FieldValue,
+  role?: Variable["role"],
+) =>
   applyVariableSetting(
     deepFreeze(variables === undefined ? { ...flowSettings } : settingsWith(variables)),
     path,
     value,
+    role,
   );
 
 describe("describeVariableFields", () => {
@@ -206,7 +235,7 @@ describe("describeVariableFields", () => {
 
 describe("applyVariableSetting", () => {
   it("adds a Mandatory text variable with no name, starting the list when there is none", () => {
-    const added = { name: "", type: "text", options: [], mode: "mandatory" };
+    const added = { name: "", type: "text", options: [], mode: "mandatory", role: "internal" };
 
     expect(applied(undefined, ["variables"], { row: "add" }).variables).toEqual([added]);
     expect(applied([ticket], ["variables"], { row: "add" }).variables).toEqual([ticket, added]);
@@ -256,7 +285,7 @@ describe("applyVariableSetting", () => {
 
   it("drops the default when a variable becomes Mandatory", () => {
     expect(applied([env], ["variables", "0", "mode"], "mandatory").variables).toEqual([
-      { name: "env", type: "text", options: [], mode: "mandatory" },
+      { name: "env", type: "text", options: [], mode: "mandatory", role: "internal" },
     ]);
   });
 
@@ -265,5 +294,121 @@ describe("applyVariableSetting", () => {
 
     expect(next).toEqual({ ...flowSettings, variables: [ticket, { ...env, default: "prod" }] });
     expect(FlowSettings.parse(next)).toEqual(next);
+  });
+});
+
+const strict: Variable = {
+  name: "strict",
+  type: "true/false",
+  options: [],
+  mode: "mandatory",
+  role: "input",
+};
+const tone: Variable = {
+  name: "tone",
+  type: "text",
+  options: [],
+  mode: "optional",
+  default: "short",
+  role: "input",
+};
+const verdict: Variable = {
+  name: "verdict",
+  type: "enum",
+  options: ["pass", "fail"],
+  mode: "mandatory",
+  role: "output",
+};
+const declared = [verdict, strict, ticket, tone];
+
+const libraryDeclaring = (variables: Variable[]) =>
+  flow([], [], settingsWith(variables), { containers: [] });
+
+const sectionIndices = (sections: ReturnType<typeof variableSections>) =>
+  sections.map(({ role, label, rows }) => ({ role, label, rows: rows.map(({ index }) => index) }));
+
+describe("variableSections", () => {
+  it("gives a library Inputs, Outputs and Variables, each row at its index in the one list", () => {
+    expect(sectionIndices(variableSections(libraryDeclaring(declared)))).toEqual([
+      { role: "input", label: "Inputs", rows: [1, 3] },
+      { role: "output", label: "Outputs", rows: [0] },
+      { role: "internal", label: "Variables", rows: [2] },
+    ]);
+  });
+
+  it("gives a library all three sections when it declares nothing", () => {
+    expect(sectionIndices(variableSections(libraryDeclaring([])))).toEqual([
+      { role: "input", label: "Inputs", rows: [] },
+      { role: "output", label: "Outputs", rows: [] },
+      { role: "internal", label: "Variables", rows: [] },
+    ]);
+  });
+
+  it("gives a workflow one Variables section with every declaration", () => {
+    expect(sectionIndices(variableSections(workspaceFlow([], [], settingsWith(declared))))).toEqual(
+      [{ role: "internal", label: "Variables", rows: [0, 1, 2, 3] }],
+    );
+  });
+
+  it("describes each row as the Variables row of the same index, addressed by that index", () => {
+    const [inputs] = variableSections(libraryDeclaring(declared));
+    const toneRow = inputs?.rows.find(({ index }) => index === 3);
+
+    expect(toneRow?.removeTestId).toBe(blueprintVariableTestIds.remove(3));
+    expect(toneRow?.fields.map(summary)).toEqual([
+      {
+        control: "text",
+        path: "variables.3.name",
+        testId: blueprintVariableTestIds.field(3, "name"),
+      },
+      {
+        control: "select",
+        path: "variables.3.type",
+        testId: blueprintVariableTestIds.field(3, "type"),
+        options: ["text", "true/false", "enum"],
+      },
+      {
+        control: "select",
+        path: "variables.3.mode",
+        testId: blueprintVariableTestIds.field(3, "mode"),
+        options: ["mandatory", "optional"],
+      },
+      {
+        control: "text",
+        path: "variables.3.default",
+        testId: blueprintVariableTestIds.field(3, "default"),
+      },
+    ]);
+  });
+});
+
+describe("applyVariableSetting in a section", () => {
+  const added = { name: "", type: "text", options: [], mode: "mandatory" };
+
+  it.each<Variable["role"]>(["input", "output", "internal"])(
+    "adds a declaration with role %s from that section's add button",
+    (role) => {
+      expect(applied([ticket], ["variables"], { row: "add" }, role).variables).toEqual([
+        ticket,
+        { ...added, role },
+      ]);
+    },
+  );
+
+  it("edits the declaration at the row's index only, keeping every role", () => {
+    expect(applied(declared, ["variables", "1", "name"], "strictly").variables).toEqual([
+      verdict,
+      { ...strict, name: "strictly" },
+      ticket,
+      tone,
+    ]);
+  });
+
+  it("removes the row at its index and keeps the others in their sections", () => {
+    expect(applied(declared, ["variables", "1"], { row: "remove" }).variables).toEqual([
+      verdict,
+      ticket,
+      tone,
+    ]);
   });
 });

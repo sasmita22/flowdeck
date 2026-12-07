@@ -5,6 +5,7 @@ import { validate } from "../../../../src/core/compiler/validate.js";
 import { parseFlow, type Flow } from "../../../../src/core/flow/schema.js";
 import type { Variable } from "../../../../src/core/flow/variables.js";
 import { agent, onMainFlow } from "../../../fixtures/flow-builders.js";
+import { libraryGiving, reviewUse } from "../../../fixtures/known-library.js";
 
 const variables: Variable[] = [
   { name: "approved", type: "true/false", options: [], mode: "mandatory" },
@@ -104,6 +105,31 @@ describe("produce-rows", () => {
         { variable: "" },
       ),
     ).toHaveLength(4);
+  });
+
+  it("takes a library output's type and options from the library's declaration", () => {
+    const kind: Variable = {
+      name: "kind",
+      type: "enum",
+      options: ["bug", "feature"],
+      mode: "mandatory",
+      role: "output",
+    };
+    const blueprint = onMainFlow(
+      [
+        reviewUse("use", { kind: "review-kind" }),
+        agent("review", {
+          settings: { produces: [{ variable: "review-kind", ifs: { bug: "it crashes" } }] },
+        }),
+      ],
+      [],
+    );
+    const host = { ...blueprint, settings: { ...blueprint.settings, variables: [] } } as Flow;
+    const errors = rule.check(host, { libraries: libraryGiving([kind]) });
+
+    expect(onTheAgent(errors)).toEqual(reported);
+    expect(errors[0]?.message).toContain('"review-kind"');
+    expect(errors[0]?.message).toContain("feature");
   });
 
   it("accepts an Agent with no produce rows", () => {

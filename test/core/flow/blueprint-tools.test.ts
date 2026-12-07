@@ -287,7 +287,10 @@ describe("blueprintToolDefinitions", () => {
       ],
     };
 
-    expect(toolInputs.set_variables.safeParse(input)).toEqual({ success: true, data: input });
+    expect(toolInputs.set_variables.safeParse(input)).toEqual({
+      success: true,
+      data: { variables: input.variables.map((variable) => ({ ...variable, role: "internal" })) },
+    });
   });
 
   it.each([

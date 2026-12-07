@@ -110,7 +110,7 @@ const expandAnswerSchema = z.union([
 
 const unexpandable = "The libraries could not be expanded";
 
-const usedLibraries = (flow: Flow, uses: readonly LibraryUse[]): LibraryLookup => {
+export const usedLibraries = (flow: Flow, uses: readonly LibraryUse[]): LibraryLookup => {
   const byId = new Map(
     flow.nodes.flatMap((node) => {
       if (node.type !== "library") return [];
@@ -120,7 +120,9 @@ const usedLibraries = (flow: Flow, uses: readonly LibraryUse[]): LibraryLookup =
   );
   return (libraryId) => {
     const use = byId.get(libraryId);
-    return use && { name: use.name, kind: use.kind, sessions: [], uses: [], sends: [] };
+    return (
+      use && { name: use.name, kind: use.kind, sessions: [], uses: [], inputs: [], outputs: [] }
+    );
   };
 };
 

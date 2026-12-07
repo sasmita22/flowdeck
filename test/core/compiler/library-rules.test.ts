@@ -1,19 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { flowProblems } from "../../../src/core/compiler/flow-problems.js";
-import { rule as variableClash } from "../../../src/core/compiler/rules/variable-clash.js";
 import { validate } from "../../../src/core/compiler/validate.js";
 import { newProblems } from "../../../src/core/flow/blueprint-edits.js";
-import {
-  libraryLookup,
-  type BlueprintKind,
-  type LibraryLookup,
-  type LibraryResolver,
-} from "../../../src/core/flow/libraries.js";
+import { libraryRefusal } from "../../../src/core/flow/library-checks.js";
+import { type BlueprintKind, type LibraryLookup } from "../../../src/core/flow/libraries.js";
 import { parseFlow, type Flow } from "../../../src/core/flow/schema.js";
 import type { Variable } from "../../../src/core/flow/variables.js";
 import {
-  agent,
-  branch,
   flowSettings,
   output,
   sessionContainer,
@@ -23,12 +16,17 @@ import {
   workspaceContainer,
 } from "../../fixtures/flow-builders.js";
 
-const libraryNode = (id: string, libraryId: string, label = id) => ({
+type Bindings = {
+  inputs?: Record<string, { kind: "value"; value: string } | { kind: "variable"; name: string }>;
+  outputs?: Record<string, string>;
+};
+
+const libraryNode = (id: string, libraryId: string, label = id, bindings: Bindings = {}) => ({
   id,
   label: "Library",
   position: { x: 0, y: 0 },
   type: "library",
-  settings: { libraryId, label, overrides: {} },
+  settings: { libraryId, label, overrides: {}, ...bindings },
 });
 
 const kinds: Record<string, BlueprintKind> = {
@@ -42,7 +40,7 @@ const lookup: LibraryLookup = (flowId) => {
   const kind = kinds[flowId];
   return kind === undefined
     ? undefined
-    : { name: `${flowId} blueprint`, kind, sessions: [], uses: [], sends: [] };
+    : { name: `${flowId} blueprint`, kind, sessions: [], uses: [], inputs: [], outputs: [] };
 };
 
 const chain = (ids: string[]) =>
@@ -204,7 +202,14 @@ describe("library-loops", () => {
     const library = usesOf[flowId];
     return library === undefined
       ? undefined
-      : { name: library.name, kind: "node-library", sessions: [], uses: library.uses, sends: [] };
+      : {
+          name: library.name,
+          kind: "node-library",
+          sessions: [],
+          uses: library.uses,
+          inputs: [],
+          outputs: [],
+        };
   };
 
   const offPath = (use: ReturnType<typeof libraryNode>): Flow =>
@@ -270,138 +275,217 @@ describe("the lookup through flow checks", () => {
   });
 });
 
-describe("variable-clash", () => {
-  const sending: LibraryLookup = (flowId) => {
-    const sends = { asks: ["approved"], "asks-too": ["approved"], keeps: [] }[flowId];
-    return sends === undefined
+describe("library-inputs", () => {
+  const declared = (
+    name: string,
+    type: Variable["type"],
+    more: Partial<Variable> = {},
+  ): Variable => ({ name, type, options: [], mode: "mandatory", role: "internal", ...more });
+
+  const libraries: Record<string, { inputs?: Variable[]; outputs?: Variable[] }> = {
+    "needs-text": { inputs: [declared("ticket", "text", { role: "input" })] },
+    "needs-kind": {
+      inputs: [declared("kind", "enum", { role: "input", options: ["bug", "feature"] })],
+    },
+    "needs-flag": { inputs: [declared("urgent", "true/false", { role: "input" })] },
+    maybe: { inputs: [declared("note", "text", { role: "input", mode: "optional", default: "" })] },
+    gives: { outputs: [declared("verdict", "text", { role: "output" })] },
+  };
+
+  const io: LibraryLookup = (flowId) => {
+    const library = libraries[flowId];
+    return library === undefined
       ? undefined
-      : { name: `${flowId} blueprint`, kind: "node-library", sessions: [], uses: [], sends };
+      : {
+          name: `${flowId} blueprint`,
+          kind: "node-library",
+          sessions: [],
+          uses: [],
+          inputs: library.inputs ?? [],
+          outputs: library.outputs ?? [],
+        };
   };
 
-  const host = (...members: { id: string; type: string; label?: string }[]): Flow => {
-    const path = ["canvas-start", ...members.map(({ id }) => id), "canvas-stop"];
-    const portsOf = (id: string) =>
-      members.find((member) => member.id === id)?.type === "branch" ? ["yes", "no"] : ["out"];
-    return parseFlow({
-      nodes: [trigger("canvas-start"), ...members, output("canvas-stop")],
-      wires: path
-        .slice(1)
-        .flatMap((to, index) =>
-          portsOf(path[index] as string).map((port) => wire(path[index] as string, port, to, "in")),
-        ),
-      containers: [],
-      settings: flowSettings,
-    });
+  const host = (variables: Variable[], ...uses: ReturnType<typeof libraryNode>[]): Flow => {
+    const flow = loose(...uses);
+    return parseFlow({ ...flow, settings: { ...flow.settings, variables } });
   };
 
-  const decide = (id: string, settings: Record<string, unknown> = {}) => ({
-    ...branch(id, "approved"),
-    settings: { variable: "approved", ...settings },
-  });
+  const inputProblems = (flow: Flow) => ruleProblems(flow, "library-inputs", io);
 
-  const clashes = (flow: Flow) =>
-    variableClash.check(flow, { libraries: sending }).map(({ node, field }) => ({ node, field }));
+  describe("an unassigned input", () => {
+    it("reports a Mandatory input with no value on the Library node and its input", () => {
+      const flow = host([], libraryNode("use", "needs-text", "use", { inputs: {} }));
 
-  it("reports a library sending up a name the blueprint's own Branch already has, on the Library node", () => {
-    expect(clashes(host(decide("own"), libraryNode("use", "asks")))).toEqual([
-      { node: "use", field: undefined },
-    ]);
-  });
-
-  it("names the variable and the Branch that has it first", () => {
-    const [problem] = variableClash.check(
-      host({ ...decide("own"), label: "Ready?" }, libraryNode("use", "asks", "Review")),
-      { libraries: sending },
-    );
-
-    expect(problem?.message).toContain('"approved"');
-    expect(problem?.message).toContain("Ready?");
-  });
-
-  it("reports the blueprint's own Branch after a library sends the name up", () => {
-    expect(clashes(host(libraryNode("use", "asks"), decide("own")))).toEqual([
-      { node: "own", field: "variable" },
-    ]);
-  });
-
-  it.each([
-    ["asks", "asks-too"],
-    ["asks-too", "asks"],
-  ])("reports the later of two libraries sending up one name, %s first", (first, second) => {
-    expect(clashes(host(libraryNode("one", first), libraryNode("two", second)))).toEqual([
-      { node: "two", field: undefined },
-    ]);
-  });
-
-  it("reports the later copy of one library placed twice", () => {
-    expect(
-      clashes(host(libraryNode("one", "asks", "one"), libraryNode("two", "asks", "two"))),
-    ).toEqual([{ node: "two", field: undefined }]);
-  });
-
-  it("accepts a library that keeps the name inside beside the blueprint's own Branch", () => {
-    expect(clashes(host(decide("own"), libraryNode("use", "keeps")))).toEqual([]);
-  });
-
-  it("accepts two of the blueprint's own Branches on one variable", () => {
-    expect(clashes(host(decide("one"), decide("two")))).toEqual([]);
-  });
-
-  describe("against the blueprint's declarations", () => {
-    const declared = (name: string, type: Variable["type"]): Variable => ({
-      name,
-      type,
-      options: [],
-      mode: "mandatory",
+      expect(inputProblems(flow)).toEqual([{ node: "use", field: "inputs.ticket" }]);
     });
 
-    const resolve: LibraryResolver = (flowId) =>
-      flowId === "asks"
-        ? {
-            name: "Review",
-            flow: parseFlow({
-              nodes: [trigger("canvas-start"), branch("decide", "approved"), output("canvas-stop")],
-              wires: [
-                thenWire("canvas-start", "decide"),
-                wire("decide", "true", "canvas-stop", "in"),
-                wire("decide", "false", "canvas-stop", "in"),
-              ],
-              containers: [],
-              settings: { ...flowSettings, variables: [declared("approved", "true/false")] },
-            }),
-          }
-        : undefined;
-
-    const declaring = (type: Variable["type"]): Flow => {
-      const flow = host(
-        agent("own", { settings: { instructions: "Check {{approved}}" } }),
-        libraryNode("use", "asks", "Review"),
+    it("accepts an Optional input with no value", () => {
+      expect(inputProblems(host([], libraryNode("use", "maybe", "use", { inputs: {} })))).toEqual(
+        [],
       );
-      return parseFlow({
-        ...flow,
-        settings: { ...flow.settings, variables: [declared("approved", type)] },
-      });
-    };
+    });
 
-    const declaredClashes = (flow: Flow) =>
-      variableClash.check(flow, { libraries: libraryLookup(resolve) });
+    it("accepts a node saved before inputs whose blueprint has a variable of the input's name", () => {
+      const flow = host([declared("ticket", "text")], libraryNode("use", "needs-text"));
 
-    it("reports a library sending up a name the blueprint declares with another type, on the Library node", () => {
+      expect(inputProblems(flow)).toEqual([]);
+    });
+
+    it("reports a node saved before inputs whose blueprint has no variable of the input's name", () => {
+      expect(inputProblems(host([], libraryNode("use", "needs-text")))).toEqual([
+        { node: "use", field: "inputs.ticket" },
+      ]);
+    });
+  });
+
+  describe("an input given a variable of this blueprint", () => {
+    const given = (variables: Variable[], libraryId: string, input: string, name: string) =>
+      host(
+        variables,
+        libraryNode("use", libraryId, "use", { inputs: { [input]: { kind: "variable", name } } }),
+      );
+
+    it("accepts a variable this blueprint declares with the input's type", () => {
       expect(
-        declaredClashes(declaring("text")).map(({ node, field }) => ({ node, field })),
-      ).toEqual([{ node: "use", field: undefined }]);
+        inputProblems(given([declared("issue", "text")], "needs-text", "ticket", "issue")),
+      ).toEqual([]);
     });
 
-    it("names the variable and both types", () => {
-      const [problem] = declaredClashes(declaring("text"));
+    it("accepts another Library node's output under its name here", () => {
+      const flow = host(
+        [],
+        libraryNode("first", "gives", "first", { outputs: { verdict: "review-verdict" } }),
+        libraryNode("use", "needs-text", "use", {
+          inputs: { ticket: { kind: "variable", name: "review-verdict" } },
+        }),
+      );
 
-      expect(problem?.message).toContain('"approved"');
-      expect(problem?.message).toContain("text");
-      expect(problem?.message).toContain("true/false");
+      expect(inputProblems(flow)).toEqual([]);
     });
 
-    it("accepts a library sending up a name the blueprint declares with the same type", () => {
-      expect(declaredClashes(declaring("true/false"))).toEqual([]);
+    it("reports a variable this blueprint does not have", () => {
+      expect(inputProblems(given([], "needs-text", "ticket", "missing"))).toEqual([
+        { node: "use", field: "inputs.ticket" },
+      ]);
     });
+
+    it("reports a variable of another type", () => {
+      expect(
+        inputProblems(given([declared("issue", "true/false")], "needs-text", "ticket", "issue")),
+      ).toEqual([{ node: "use", field: "inputs.ticket" }]);
+    });
+
+    it("reports an enum variable with an option the input does not accept", () => {
+      const sort = declared("sort", "enum", { options: ["bug", "chore"] });
+
+      expect(inputProblems(given([sort], "needs-kind", "kind", "sort"))).toEqual([
+        { node: "use", field: "inputs.kind" },
+      ]);
+    });
+
+    it("accepts an enum variable whose options are all the input's", () => {
+      const sort = declared("sort", "enum", { options: ["bug"] });
+
+      expect(inputProblems(given([sort], "needs-kind", "kind", "sort"))).toEqual([]);
+    });
+  });
+
+  describe("an input given a fixed value", () => {
+    const fixed = (value: string) =>
+      host(
+        [],
+        libraryNode("use", "needs-kind", "use", { inputs: { kind: { kind: "value", value } } }),
+      );
+
+    it("reports an enum value that is not one of the input's options", () => {
+      expect(inputProblems(fixed("chore"))).toEqual([{ node: "use", field: "inputs.kind" }]);
+    });
+
+    it("accepts an enum value that is one of the input's options", () => {
+      expect(inputProblems(fixed("bug"))).toEqual([]);
+    });
+
+    const fixedOn = (libraryId: string, input: string, value: string) =>
+      host(
+        [],
+        libraryNode("use", libraryId, "use", { inputs: { [input]: { kind: "value", value } } }),
+      );
+
+    it("reports an empty value", () => {
+      expect(inputProblems(fixedOn("needs-text", "ticket", ""))).toEqual([
+        { node: "use", field: "inputs.ticket" },
+      ]);
+    });
+
+    it("reports a true/false value that is neither true nor false", () => {
+      expect(inputProblems(fixedOn("needs-flag", "urgent", "yes"))).toEqual([
+        { node: "use", field: "inputs.urgent" },
+      ]);
+    });
+
+    it.each(["true", "false"])("accepts the true/false value %s", (value) => {
+      expect(inputProblems(fixedOn("needs-flag", "urgent", value))).toEqual([]);
+    });
+  });
+
+  describe("an output's name here", () => {
+    const named = (variables: Variable[], nameHere: string) =>
+      host(variables, libraryNode("use", "gives", "use", { outputs: { verdict: nameHere } }));
+
+    it.each([
+      ["is empty", ""],
+      ["is not a valid variable name", "two words"],
+      ["has an empty part", "a..b"],
+    ])("reports a name here that %s", (_, nameHere) => {
+      expect(inputProblems(named([], nameHere))).toEqual([
+        { node: "use", field: "outputs.verdict" },
+      ]);
+    });
+
+    it("reports a name here this blueprint already declares", () => {
+      expect(inputProblems(named([declared("verdict", "text")], "verdict"))).toEqual([
+        { node: "use", field: "outputs.verdict" },
+      ]);
+    });
+
+    it("reports a name here another Library node also uses, on both nodes", () => {
+      const flow = host(
+        [],
+        libraryNode("one", "gives", "one", { outputs: { verdict: "outcome" } }),
+        libraryNode("two", "gives", "two", { outputs: { verdict: "outcome" } }),
+      );
+
+      expect(inputProblems(flow)).toEqual([
+        { node: "one", field: "outputs.verdict" },
+        { node: "two", field: "outputs.verdict" },
+      ]);
+    });
+
+    it("accepts a name here no one else uses", () => {
+      expect(inputProblems(named([declared("verdict", "text")], "review-verdict"))).toEqual([]);
+    });
+
+    it("accepts an output with no name here stored, beside a declaration of its own name", () => {
+      const flow = host([declared("verdict", "text")], libraryNode("use", "gives"));
+
+      expect(inputProblems(flow)).toEqual([]);
+    });
+  });
+
+  it("still lets a Library node be placed when its only problem is an unassigned input", () => {
+    const after = host([], libraryNode("use", "needs-text", "use", { inputs: {} }));
+
+    expect(inputProblems(after)).toEqual([{ node: "use", field: "inputs.ticket" }]);
+    expect(
+      libraryRefusal({
+        before: host([]),
+        after,
+        nodeId: "use",
+        libraryId: "needs-text",
+        libraries: io,
+        openFlowId: null,
+      }),
+    ).toBeUndefined();
   });
 });

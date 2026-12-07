@@ -110,7 +110,7 @@ export function Field({
             <button
               type="button"
               data-testid={row.removeTestId}
-              onClick={() => send({ row: "remove" }, [...field.path, String(index)])}
+              onClick={() => send({ row: "remove" }, [...field.path, String(row.index ?? index)])}
             >
               Remove
             </button>

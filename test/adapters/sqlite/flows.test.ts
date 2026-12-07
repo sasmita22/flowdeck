@@ -40,7 +40,7 @@ const relabelled = (label: string): Flow => {
   return { ...flow, nodes: flow.nodes.map((node, i) => (i === 0 ? { ...node, label } : node)) };
 };
 
-const sendsUse = (id: string, libraryId: string) => ({
+const libraryUse = (id: string, libraryId: string) => ({
   id,
   label: id,
   position: { x: 0, y: 0 },
@@ -48,7 +48,7 @@ const sendsUse = (id: string, libraryId: string) => ({
   settings: { libraryId, label: id, overrides: {} },
 });
 
-const sendsLibrary = (members: { id: string; type: string }[]): Flow => {
+const libraryOf = (members: { id: string; type: string }[], variables?: unknown[]): Flow => {
   const path = ["canvas-start", ...members.map(({ id }) => id), "canvas-stop"];
   const portOf = (id: string) =>
     members.find((member) => member.id === id)?.type === "branch" ? ["true", "false"] : ["out"];
@@ -60,7 +60,7 @@ const sendsLibrary = (members: { id: string; type: string }[]): Flow => {
         portOf(path[index] as string).map((port) => wire(path[index] as string, port, to, "in")),
       ),
     containers: [],
-    settings: flowSettings,
+    settings: variables === undefined ? flowSettings : { ...flowSettings, variables },
   });
 };
 
@@ -370,6 +370,52 @@ describe("SqliteFlowStore", () => {
     expect(open().loadLatest()?.flow).toEqual(original);
   });
 
+  it("writes a Branch's ports from the options of a used library's enum output", () => {
+    const queue = ["pick", "host"];
+    const store = open(() => queue.shift() ?? "spare");
+    store.save(
+      libraryOf(
+        [
+          agent("decide", {
+            settings: { produces: [{ variable: "kind", ifs: { bug: "broken", feature: "new" } }] },
+          }),
+        ],
+        [
+          {
+            name: "kind",
+            type: "enum",
+            options: ["bug", "feature"],
+            mode: "mandatory",
+            role: "output",
+          },
+        ],
+      ),
+      { name: "Pick" },
+    );
+    store.save(
+      parseFlow({
+        nodes: [libraryUse("use", "pick"), branch("b", "kind")],
+        wires: [],
+        containers: [],
+        settings: { ...flowSettings, variables: [] },
+      }),
+      { name: "Host" },
+    );
+
+    const rows = raw()
+      .prepare(
+        "SELECT name, direction FROM ports WHERE flow_id = 'host' AND node_id = 'b' ORDER BY ordinal",
+      )
+      .all();
+
+    expect(rows).toEqual([
+      { name: "in", direction: "in" },
+      { name: "bug", direction: "out" },
+      { name: "feature", direction: "out" },
+      { name: "else", direction: "out" },
+    ]);
+  });
+
   describe("versions", () => {
     it("saves versions 1, 2 and 3 of one flow named Untitled with the injected id", () => {
       const store = open();
@@ -596,7 +642,8 @@ describe("SqliteFlowStore", () => {
           variables: [],
           sessions: [],
           uses: [],
-          sends: [],
+          inputs: [],
+          outputs: [],
           pinned: false,
         },
         {
@@ -610,7 +657,8 @@ describe("SqliteFlowStore", () => {
           variables: [],
           sessions: [],
           uses: [],
-          sends: [],
+          inputs: [],
+          outputs: [],
           pinned: false,
         },
       ]);
@@ -636,11 +684,11 @@ describe("SqliteFlowStore", () => {
       expect(store.loadLatest()?.flowId).toBe("flow-a");
     });
 
-    it("lists what each blueprint sends up: a Branch variable nobody defines, through a nested library too", () => {
+    it("lists each blueprint's own inputs and outputs, and nothing sent up: an older library's unproduced Branch variable, none from a nested library", () => {
       const store = open(ids("flow-a", "flow-b", "flow-c"));
-      store.save(sendsLibrary([branch("decide", "approved")]), { name: "Asks" });
+      store.save(libraryOf([branch("decide", "approved")]), { name: "Asks" });
       store.save(
-        sendsLibrary([
+        libraryOf([
           agent("review", {
             settings: { produces: [{ variable: "approved", trueIf: "ok", falseIf: "not ok" }] },
           }),
@@ -648,13 +696,19 @@ describe("SqliteFlowStore", () => {
         ]),
         { name: "Defines" },
       );
-      store.save(sendsLibrary([sendsUse("use-asks", "flow-a")]), { name: "Wraps" });
+      store.save(libraryOf([libraryUse("use-asks", "flow-a")]), { name: "Wraps" });
 
-      expect(Object.fromEntries(store.list().map(({ name, sends }) => [name, sends]))).toEqual({
-        Asks: ["approved"],
-        Defines: [],
-        Wraps: ["approved"],
-      });
+      const summaries = store.list();
+
+      expect(
+        Object.fromEntries(
+          summaries.map(({ name, inputs, outputs }) => [
+            name,
+            [...inputs, ...outputs].map((declared) => declared.name),
+          ]),
+        ),
+      ).toEqual({ Asks: ["approved"], Defines: [], Wraps: [] });
+      for (const summary of summaries) expect(summary).not.toHaveProperty("sends");
     });
 
     it("lists the version count, last save, Build configuration and declared variables of each, last saved first", () => {
@@ -699,12 +753,13 @@ describe("SqliteFlowStore", () => {
           kind: "workflow",
           buildConfig: { repo: "/repo", base: "dev" },
           variables: [
-            { name: "ship", type: "true/false", options: [], mode: "mandatory" },
-            { name: "ticket", type: "text", options: [], mode: "mandatory" },
+            { name: "ship", type: "true/false", options: [], mode: "mandatory", role: "internal" },
+            { name: "ticket", type: "text", options: [], mode: "mandatory", role: "internal" },
           ],
           sessions: [],
           uses: [],
-          sends: ["ship"],
+          inputs: [],
+          outputs: [],
           pinned: false,
         },
         {
@@ -718,7 +773,8 @@ describe("SqliteFlowStore", () => {
           variables: [],
           sessions: [],
           uses: [],
-          sends: [],
+          inputs: [],
+          outputs: [],
           pinned: false,
         },
       ]);

@@ -14,7 +14,9 @@ import {
   wireEnds,
   type ExitSide,
 } from "../../../src/core/flow/wire-router.js";
-import { bareFlow, branch } from "../../fixtures/flow-builders.js";
+import { hostVariables } from "../../../src/core/flow/libraries.js";
+import { bareFlow, branch, flow, flowSettings } from "../../fixtures/flow-builders.js";
+import { libraryGiving, reviewUse } from "../../fixtures/known-library.js";
 import {
   pathCrossings,
   routeShapeProblems,
@@ -511,19 +513,18 @@ describe("wire-router", () => {
     const from = at(0, 0);
     const to = at(500, 200);
 
-    const kind = {
-      variables: [
-        {
-          name: "kind",
-          type: "enum" as const,
-          options: ["bug", "feature", "chore"],
-          mode: "optional" as const,
-        },
-      ],
-    };
+    const kind = [
+      {
+        name: "kind",
+        type: "enum" as const,
+        options: ["bug", "feature", "chore"],
+        mode: "optional" as const,
+        role: "internal" as const,
+      },
+    ];
 
     it("leaves a true/false Branch's false exit from the bottom", () => {
-      expect(wireEnds(sender, "false", from, to, {})).toMatchObject({
+      expect(wireEnds(sender, "false", from, to, [])).toMatchObject({
         source: bottomOf(from),
         side: "bottom",
       });
@@ -537,9 +538,7 @@ describe("wire-router", () => {
     });
 
     it("leaves an enum option named false from the right and only else from the bottom", () => {
-      const withFalse = {
-        variables: [{ ...kind.variables[0], options: ["bug", "false"] }] as typeof kind.variables,
-      };
+      const withFalse = [{ ...kind[0], options: ["bug", "false"] }] as typeof kind;
 
       expect(wireEnds(sender, "false", from, to, withFalse)).toMatchObject({
         source: { x: from.right, y: (from.top + from.bottom) / 2 + 7 },
@@ -550,7 +549,7 @@ describe("wire-router", () => {
     });
 
     it("leaves a true/false Branch's true exit from the middle of the right side", () => {
-      expect(wireEnds(sender, "true", from, to, {})).toMatchObject({
+      expect(wireEnds(sender, "true", from, to, [])).toMatchObject({
         source: { x: from.right, y: (from.top + from.bottom) / 2 },
         side: "right",
       });
@@ -587,7 +586,7 @@ describe("wire-router", () => {
         ["bug", 0],
         ["feature", 14],
       ])("leaves %s from its own point on the right, after the current exits", (port, offset) => {
-        expect(wireEnds(sender, port, from, to, {}, wires)).toMatchObject({
+        expect(wireEnds(sender, port, from, to, [], wires)).toMatchObject({
           source: { x: from.right, y: (from.top + from.bottom) / 2 + offset },
           side: "right",
         });
@@ -596,8 +595,49 @@ describe("wire-router", () => {
 
       it("keeps false at the bottom when a stale else is still wired", () => {
         const fromElse = [...wires, fromB("else")];
-        expect(wireEnds(sender, "false", from, to, {}, fromElse)).toMatchObject({ side: "bottom" });
-        expect(wireEnds(sender, "else", from, to, {}, fromElse)).toMatchObject({ side: "right" });
+        expect(wireEnds(sender, "false", from, to, [], fromElse)).toMatchObject({ side: "bottom" });
+        expect(wireEnds(sender, "else", from, to, [], fromElse)).toMatchObject({ side: "right" });
+      });
+    });
+
+    describe("a Branch reading a library's enum Output", () => {
+      const host = flow(
+        [branch("b", "review-kind"), reviewUse("review", { kind: "review-kind" })],
+        [],
+        { ...flowSettings, variables: [] },
+        { containers: [] },
+      );
+      const reader = host.nodes[0];
+      if (reader === undefined) throw new Error("no Branch");
+      const variables = hostVariables(
+        host,
+        libraryGiving([
+          {
+            name: "kind",
+            type: "enum",
+            options: ["bug", "feature", "chore"],
+            mode: "optional",
+            role: "output",
+          },
+        ]),
+      );
+
+      it.each([
+        ["bug", -14],
+        ["feature", 0],
+        ["chore", 14],
+      ])("leaves its %s exit from its own point on the right", (port, offset) => {
+        expect(wireEnds(reader, port, from, to, variables)).toMatchObject({
+          source: { x: from.right, y: (from.top + from.bottom) / 2 + offset },
+          side: "right",
+        });
+      });
+
+      it("leaves its else exit from the bottom", () => {
+        expect(wireEnds(reader, "else", from, to, variables)).toMatchObject({
+          source: bottomOf(from),
+          side: "bottom",
+        });
       });
     });
   });

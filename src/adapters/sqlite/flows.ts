@@ -1,7 +1,12 @@
 import type Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
 import { blueprintFacts, noBlueprintFacts } from "../../core/flow/flow-store.js";
-import { usedBy, type LibraryResolver } from "../../core/flow/libraries.js";
+import {
+  hostVariables,
+  libraryLookup,
+  usedBy,
+  type LibraryResolver,
+} from "../../core/flow/libraries.js";
 import { parseFlow, type BuildConfig, type Flow } from "../../core/flow/schema.js";
 import { sessionBuildConfig } from "../../core/flow/structure.js";
 import { portsOf } from "../../core/nodes/registry.js";
@@ -149,6 +154,7 @@ export class SqliteFlowStore implements FlowStore {
         `INSERT INTO ports (flow_id, version, node_id, ordinal, name, direction, kind)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
       );
+      const variables = hostVariables(flow, libraryLookup(this.resolveLibrary));
       for (const [ordinal, node] of flow.nodes.entries()) {
         insertNode.run(
           flowId,
@@ -162,7 +168,7 @@ export class SqliteFlowStore implements FlowStore {
           node.parent ?? null,
           JSON.stringify(node.settings),
         );
-        for (const [portOrdinal, port] of portsOf(node, flow.settings).entries()) {
+        for (const [portOrdinal, port] of portsOf(node, { variables }).entries()) {
           insertPort.run(
             flowId,
             version,

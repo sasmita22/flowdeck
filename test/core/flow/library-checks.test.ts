@@ -32,7 +32,8 @@ const lookupOf =
           kind: library.kind,
           sessions: [],
           uses: library.uses ?? [],
-          sends: [],
+          inputs: [],
+          outputs: [],
         };
   };
 

@@ -88,7 +88,15 @@ const blueprintSettings: Record<string, [unknown, Landing]> = {
     [{ name: "M-variable", type: "true/false", options: [], mode: "mandatory" }],
     {
       manifest: "settings",
-      value: [{ name: "M-variable", type: "true/false", options: [], mode: "mandatory" }],
+      value: [
+        {
+          name: "M-variable",
+          type: "true/false",
+          options: [],
+          mode: "mandatory",
+          role: "internal",
+        },
+      ],
     },
   ],
 };

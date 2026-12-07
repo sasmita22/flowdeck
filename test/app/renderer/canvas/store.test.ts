@@ -42,6 +42,7 @@ import { NodeType, parseFlow, type Flow, type Node } from "../../../../src/core/
 import type { Variable } from "../../../../src/core/flow/variables.js";
 import {
   agent,
+  branch,
   canvasPath,
   flow,
   flowSettings,
@@ -55,6 +56,7 @@ import {
   sessionContainer,
   thenWire,
   trigger,
+  wire,
   workspaceContainer,
 } from "../../../fixtures/flow-builders.js";
 
@@ -874,7 +876,13 @@ describe("updateSettings", () => {
   it("changes the variables as one undoable edit each", () => {
     const store = emptyCanvas();
     const start = store.getState().flow.settings;
-    const ticket: Variable = { name: "ticket", type: "text", options: [], mode: "mandatory" };
+    const ticket: Variable = {
+      name: "ticket",
+      type: "text",
+      options: [],
+      mode: "mandatory",
+      role: "internal",
+    };
     const added = { ...start, variables: [ticket] };
     const named = { ...start, variables: [{ ...ticket, name: "issue" }] };
 
@@ -2727,6 +2735,7 @@ describe("libraries", () => {
     kind: FlowSummary["kind"],
     sessions: FlowSummary["sessions"] = [],
     uses: string[] = [],
+    { inputs = [], outputs = [] }: Partial<Pick<FlowSummary, "inputs" | "outputs">> = {},
   ): FlowSummary => ({
     flowId,
     name,
@@ -2734,13 +2743,30 @@ describe("libraries", () => {
     versions: 1,
     lastSavedAt: "2026-01-01T00:00:00.000Z",
     buildConfig: null,
-    variables: [],
+    variables: [...inputs, ...outputs],
     pinned: false,
     kind,
     sessions,
     uses,
-    sends: [],
+    inputs,
+    outputs,
   });
+
+  const strict: Variable = {
+    name: "strict",
+    type: "true/false",
+    options: [],
+    mode: "mandatory",
+    role: "input",
+  };
+
+  const verdict: Variable = {
+    name: "verdict",
+    type: "enum",
+    options: ["pass", "fail"],
+    mode: "mandatory",
+    role: "output",
+  };
 
   const androidSession = {
     id: "android",
@@ -2755,6 +2781,8 @@ describe("libraries", () => {
     summary("f-android", "Android", "session-library", [androidSession]),
     summary("f-host", "Host", "workflow"),
     summary("f-empty", "Empty", "incomplete"),
+    summary("f-needs", "Needs", "node-library", [], [], { inputs: [strict] }),
+    summary("f-verdict", "Verdict", "node-library", [], [], { outputs: [verdict] }),
   ];
 
   const inSession = { x: 300, y: 420 };
@@ -2776,8 +2804,13 @@ describe("libraries", () => {
       kind: "session-library",
       sessions: [androidSession],
       uses: [],
-      sends: [],
-      sentVariables: [],
+      inputs: [],
+      outputs: [],
+    });
+    expect(store.getState().libraries("f-needs")).toMatchObject({ inputs: [strict], outputs: [] });
+    expect(store.getState().libraries("f-verdict")).toMatchObject({
+      inputs: [],
+      outputs: [verdict],
     });
     expect(store.getState().libraries("f-gone")).toBeUndefined();
     expect(store.getState().librarySummaries).toEqual(summaries);
@@ -2796,11 +2829,13 @@ describe("libraries", () => {
 
     const [use, ...more] = libraryNodes(store.getState().flow);
     expect(more).toEqual([]);
-    expect(use).toMatchObject({
-      id: "library-1",
-      type: "library",
+    expect(use).toMatchObject({ id: "library-1", type: "library", label: "android-app" });
+    expect(use?.settings).toEqual({
+      libraryId: "f-review",
       label: "android-app",
-      settings: { libraryId: "f-review", label: "android-app", overrides: {} },
+      overrides: {},
+      inputs: {},
+      outputs: {},
     });
     expect(flowContainerOf(store.getState().flow, "library-1")?.id).toBe("session-1");
     expect(store.getState().selection).toEqual(["library-1"]);
@@ -2816,9 +2851,54 @@ describe("libraries", () => {
     store.getState().dropLibrary("f-review", { x: 300, y: 820 });
 
     expect(libraryNodes(store.getState().flow).map((node) => node.settings)).toEqual([
-      { libraryId: "f-review", label: "android-app", overrides: {} },
-      { libraryId: "f-review", label: "android-app-2", overrides: {} },
+      { libraryId: "f-review", label: "android-app", overrides: {}, inputs: {}, outputs: {} },
+      { libraryId: "f-review", label: "android-app-2", overrides: {}, inputs: {}, outputs: {} },
     ]);
+  });
+
+  it("names each output of a placed library, the second use of the same library with the next free number", () => {
+    const store = withLibraries();
+
+    store.getState().dropLibrary("f-verdict", inSession);
+    store.getState().dropLibrary("f-verdict", { x: 300, y: 820 });
+
+    expect(libraryNodes(store.getState().flow).map((node) => node.settings)).toEqual([
+      {
+        libraryId: "f-verdict",
+        label: "verdict",
+        overrides: {},
+        inputs: {},
+        outputs: { verdict: "verdict" },
+      },
+      {
+        libraryId: "f-verdict",
+        label: "verdict-2",
+        overrides: {},
+        inputs: {},
+        outputs: { verdict: "verdict-2" },
+      },
+    ]);
+  });
+
+  it("undoes an edit to a Library node's inputs back to the settings it had", () => {
+    const store = withLibraries();
+    store.getState().dropLibrary("f-needs", inSession);
+    const [placed] = libraryNodes(store.getState().flow);
+    if (placed === undefined) throw new Error("expected the placed library node");
+    const before = store.getState().flow;
+
+    store.getState().updateNode({
+      ...placed,
+      settings: { ...placed.settings, inputs: { strict: { kind: "value", value: "true" } } },
+    });
+    expect(libraryNodes(store.getState().flow)[0]?.settings.inputs).toEqual({
+      strict: { kind: "value", value: "true" },
+    });
+
+    store.getState().undo();
+
+    expect(store.getState().flow).toEqual(before);
+    expect(libraryNodes(store.getState().flow)[0]?.settings.inputs).toEqual({});
   });
 
   it("drops a session library loose on the canvas", () => {
@@ -3045,5 +3125,52 @@ describe("libraries", () => {
     expect(selectNodeIssues(current)["use"]).toContainEqual(
       expect.stringMatching(/no longer exists/),
     );
+  });
+
+  const hostOf = (
+    libraryId: string,
+    nodes: Parameters<typeof flow>[0],
+    wires: Parameters<typeof flow>[1],
+  ) =>
+    loadedCanvas(
+      flow(
+        [
+          trigger("go"),
+          {
+            id: "use",
+            type: "library",
+            label: libraryId,
+            position: { x: 200, y: 0 },
+            settings: { libraryId, label: "use", overrides: {}, inputs: {}, outputs: {} },
+          },
+          ...nodes,
+          output("end"),
+        ],
+        [thenWire("go", "use"), ...wires],
+        { ...flowSettings, variables: [] },
+        { containers: [] },
+      ),
+    );
+
+  it("reports an unassigned Mandatory input on the Library node and on its inputs field", () => {
+    const store = hostOf("f-needs", [], [thenWire("use", "end")]);
+    store.getState().setLibraries(summaries, null);
+    const { flow: current, libraries } = store.getState();
+
+    expect(selectNodeIssues(current, libraries)["use"]).toContainEqual(
+      expect.stringMatching(/Input "strict" is Mandatory and has no value/),
+    );
+    expect(selectFieldIssues(current, "use", libraries)["inputs.strict"]).toMatch(
+      /Input "strict" is Mandatory and has no value/,
+    );
+  });
+
+  it("connects a host Branch that reads a library's enum output from each of its options", () => {
+    const store = hostOf("f-verdict", [branch("b", "verdict")], [thenWire("use", "b")]);
+    store.getState().setLibraries(summaries, null);
+
+    expect(store.getState().connect(end("b", "pass"), end("end", "in"))).toBe(true);
+    expect(store.getState().message).toBeNull();
+    expect(store.getState().flow.wires).toContainEqual(wire("b", "pass", "end", "in"));
   });
 });

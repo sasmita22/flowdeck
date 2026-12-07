@@ -359,7 +359,7 @@ describe("build", () => {
     const manifest = JSON.parse(await fs.readFile(`${dir}/manifest.json`));
     expect(manifest).not.toHaveProperty("values");
     expect(manifest.settings.variables).toEqual([
-      { name: "ticket", type: "text", options: [], mode: "mandatory" },
+      { name: "ticket", type: "text", options: [], mode: "mandatory", role: "internal" },
     ]);
     expect(await fs.readFile(`${dir}/sessions/main/plugin/agents/p.md`)).toContain("{{ticket}}");
     for (const path of ["sessions/main/CLAUDE.md", "workspace/CLAUDE.md"]) {

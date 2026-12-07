@@ -2,13 +2,7 @@ import type { FlowSummary } from "./flow-store.js";
 import { canvasStart, mainFlow, mainFlowOnly } from "./main-flow.js";
 import type { Connection, Flow, FlowContainer, Node, SessionContainer, Wire } from "./schema.js";
 import { flowContainerOf, isWorkflow } from "./structure.js";
-import {
-  blueprintVariables,
-  fillVariables,
-  referencedVariables,
-  type LibraryUse,
-  type Variable,
-} from "./variables.js";
+import { fillVariables, referencedVariables, type LibraryUse, type Variable } from "./variables.js";
 
 export type BlueprintKind = "workflow" | "node-library" | "session-library" | "incomplete";
 
@@ -22,8 +16,8 @@ export type LibraryLookup = (flowId: string) =>
       kind: BlueprintKind;
       sessions: LibrarySession[];
       uses: readonly string[];
-      sends: readonly string[];
-      sentVariables?: readonly Variable[];
+      inputs: Variable[];
+      outputs: Variable[];
     }
   | undefined;
 
@@ -182,24 +176,72 @@ export function libraryLookup(resolve: LibraryResolver): LibraryLookup {
     const expanded = expandedOrAsIs(library.flow, resolve).flow;
     const sessions =
       kind === "node-library" || kind === "session-library" ? reachedSessions(expanded) : [];
-    const { sends } = blueprintVariables(expanded, unknownLibraries);
+    const declared = expanded.settings.variables ?? [];
     return {
       name: library.name,
       kind,
       sessions,
       uses: libraryUses(library.flow),
-      sends,
-      sentVariables: (expanded.settings.variables ?? []).filter(({ name }) => sends.includes(name)),
+      inputs: declared.filter(({ role }) => role === "input"),
+      outputs: declared.filter(({ role }) => role === "output"),
     };
   };
 }
 
-type Qualify = (name: string) => string;
+type InputAssignments = NonNullable<LibraryNode["settings"]["inputs"]>;
 
-const qualifier =
-  (prefix: string, sent: ReadonlySet<string>): Qualify =>
-  (name) =>
-    sent.has(name) ? name : `${prefix}.${name}`;
+export function outputNames(
+  flow: Flow,
+  lookup: LibraryLookup,
+): Record<string, Record<string, string>> {
+  const taken = new Set((flow.settings.variables ?? []).map(({ name }) => name));
+  const named: Record<string, Record<string, string>> = {};
+  for (const use of flow.nodes.filter(isLibraryNode)) {
+    const library = lookup(use.settings.libraryId);
+    if (library === undefined) continue;
+    named[use.id] = Object.fromEntries(
+      library.outputs.map(({ name }) => {
+        const here = use.settings.outputs[name] ?? freeLabel(name, taken);
+        taken.add(here);
+        return [name, here];
+      }),
+    );
+  }
+  return named;
+}
+
+export function hostVariables(flow: Flow, lookup: LibraryLookup): Variable[] {
+  const named = outputNames(flow, lookup);
+  const outputs = flow.nodes.filter(isLibraryNode).flatMap((use) => {
+    const here = named[use.id] ?? {};
+    return (lookup(use.settings.libraryId)?.outputs ?? []).map((output): Variable => ({
+      ...output,
+      name: here[output.name] ?? output.name,
+      role: "internal",
+    }));
+  });
+  return [...(flow.settings.variables ?? []), ...outputs];
+}
+
+export const acceptsVariable = (input: Variable, variable: Variable): boolean =>
+  variable.type === input.type &&
+  (input.type !== "enum" || variable.options.every((option) => input.options.includes(option)));
+
+export function effectiveInputs(
+  flow: Flow,
+  use: LibraryNode,
+  lookup: LibraryLookup,
+): InputAssignments {
+  if (use.settings.inputs !== undefined) return use.settings.inputs;
+  const available = new Set(hostVariables(flow, lookup).map(({ name }) => name));
+  return Object.fromEntries(
+    (lookup(use.settings.libraryId)?.inputs ?? [])
+      .filter(({ name }) => available.has(name))
+      .map(({ name }) => [name, { kind: "variable", name }]),
+  );
+}
+
+type Qualify = (name: string) => string;
 
 const qualifiedText = (text: string, qualified: Qualify): string =>
   fillVariables(
@@ -211,16 +253,39 @@ const qualifiedText = (text: string, qualified: Qualify): string =>
     ),
   );
 
-const sentVariables = (library: Flow): ReadonlySet<string> =>
-  new Set(blueprintVariables(library, unknownLibraries).sends);
+type Bindings = { qualified: Qualify; carried: Variable[] };
 
-const carriedVariables = (host: Flow, library: Flow, qualified: Qualify): Variable[] => {
+const bindings = (
+  library: Flow,
+  prefix: string,
+  inputs: InputAssignments,
+  outputs: Record<string, string>,
+): Bindings => {
+  const declared = library.settings.variables ?? [];
+  const bare = new Map<string, string>();
+  for (const { name, role } of declared) {
+    const assigned = inputs[name];
+    if (role === "input" && assigned?.kind === "variable") bare.set(name, assigned.name);
+    const here = outputs[name];
+    if (role === "output" && here !== undefined) bare.set(name, here);
+  }
+  const qualified: Qualify = (name) => bare.get(name) ?? `${prefix}.${name}`;
+  const carried = declared.flatMap((variable): Variable[] => {
+    const assigned = variable.role === "input" ? inputs[variable.name] : undefined;
+    if (assigned?.kind === "variable") return [];
+    const name = qualified(variable.name);
+    if (assigned?.kind === "value") {
+      return [{ ...variable, name, mode: "optional", default: assigned.value, role: "internal" }];
+    }
+    return [{ ...variable, name, role: "internal" }];
+  });
+  return { qualified, carried };
+};
+
+const carriedVariables = (host: Flow, carried: readonly Variable[]): Variable[] => {
   const own = host.settings.variables ?? [];
   const taken = new Set(own.map(({ name }) => name));
-  const carried = (library.settings.variables ?? [])
-    .map((variable) => ({ ...variable, name: qualified(variable.name) }))
-    .filter(({ name }) => !taken.has(name));
-  return [...own, ...carried];
+  return [...own, ...carried.filter(({ name }) => !taken.has(name))];
 };
 
 const withQualifiedVariables = (node: Node, qualified: Qualify): Node => {
@@ -258,7 +323,13 @@ const withOverrides = (flow: Flow, overrides: Overrides): Flow => ({
   }),
 });
 
-function splice(host: Flow, use: LibraryNode, library: Flow, prefix: string): Flow {
+function splice(
+  host: Flow,
+  use: LibraryNode,
+  library: Flow,
+  prefix: string,
+  { qualified, carried }: Bindings,
+): Flow {
   const found = mainFlow(library);
   const part = mainFlowOnly(library);
   const start = canvasStart(part);
@@ -290,7 +361,6 @@ function splice(host: Flow, use: LibraryNode, library: Flow, prefix: string): Fl
       return { id, between: [rename(first), rename(second)] };
     });
   const end = ({ node, port }: Wire["from"]) => ({ node: rename(node), port });
-  const qualified = qualifier(prefix, sentVariables(library));
 
   const placed = members.map((node): Node => {
     const parent = node.parent === undefined ? use.parent : rename(node.parent);
@@ -318,7 +388,7 @@ function splice(host: Flow, use: LibraryNode, library: Flow, prefix: string): Fl
 
   return {
     ...host,
-    settings: { ...host.settings, variables: carriedVariables(host, library, qualified) },
+    settings: { ...host.settings, variables: carriedVariables(host, carried) },
     nodes: [...host.nodes.filter((node) => node.id !== use.id), ...placed],
     wires: [
       ...host.wires.filter((wire) => wire.from.node !== use.id && wire.to.node !== use.id),
@@ -347,6 +417,8 @@ function expandOne(
   use: LibraryNode,
   resolve: LibraryResolver,
   chain: readonly string[],
+  unexpanded: Flow,
+  lookup: LibraryLookup,
 ): Expanded {
   const { libraryId, label, overrides } = use.settings;
   if (chain.includes(libraryId)) {
@@ -370,9 +442,23 @@ function expandOne(
       `${label} names "${library.name}", which is not a node or session library`,
     );
   }
+  const inputs = effectiveInputs(unexpanded, use, lookup);
+  const missing = (inner.flow.settings.variables ?? []).find(
+    ({ name, role, mode }) => role === "input" && mode === "mandatory" && !(name in inputs),
+  );
+  if (missing !== undefined) {
+    throw new LibraryError(`${label} has no value for its Mandatory input "${missing.name}"`);
+  }
   const prefix = labelPrefix(label);
+  const outputs = outputNames(unexpanded, lookup)[use.id] ?? {};
   return {
-    flow: splice(host, use, withOverrides(inner.flow, overrides), prefix),
+    flow: splice(
+      host,
+      use,
+      withOverrides(inner.flow, overrides),
+      prefix,
+      bindings(inner.flow, prefix, inputs, outputs),
+    ),
     uses: [
       { path: prefix, name: library.name, kind },
       ...inner.uses.map((nested) => ({ ...nested, path: `${prefix}.${nested.path}` })),
@@ -381,12 +467,13 @@ function expandOne(
 }
 
 function expandWithin(flow: Flow, resolve: LibraryResolver, chain: readonly string[]): Expanded {
-  const reached = mainFlow(flow, libraryLookup(resolve))?.reached ?? new Set<string>();
+  const lookup = libraryLookup(resolve);
+  const reached = mainFlow(flow, lookup)?.reached ?? new Set<string>();
   return flow.nodes
     .filter((node): node is LibraryNode => node.type === "library" && reached.has(node.id))
     .reduce<Expanded>(
       (done, use) => {
-        const next = expandOne(done.flow, use, resolve, chain);
+        const next = expandOne(done.flow, use, resolve, chain, flow, lookup);
         return { flow: next.flow, uses: [...done.uses, ...next.uses] };
       },
       { flow, uses: [] },

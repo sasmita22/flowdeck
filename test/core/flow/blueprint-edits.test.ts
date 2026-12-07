@@ -184,6 +184,28 @@ describe("checkEdit on a library node", () => {
       [thenWire("start", "lib")],
     );
 
+  const strict: Variable = {
+    name: "strict",
+    type: "true/false",
+    options: ["true", "false"],
+    mode: "mandatory",
+    role: "input",
+  };
+  const verdict: Variable = {
+    name: "verdict",
+    type: "enum",
+    options: ["approve", "reject"],
+    mode: "mandatory",
+    role: "output",
+  };
+  const kind: Variable = {
+    name: "kind",
+    type: "text",
+    options: [],
+    mode: "mandatory",
+    role: "output",
+  };
+
   const libraries: LibraryLookup = (flowId) =>
     ({
       "flow-a": {
@@ -191,14 +213,16 @@ describe("checkEdit on a library node", () => {
         kind: "node-library" as const,
         sessions: [],
         uses: [],
-        sends: [],
+        inputs: [strict],
+        outputs: [verdict],
       },
       "flow-b": {
         name: "iOS App",
         kind: "node-library" as const,
         sessions: [],
         uses: [],
-        sends: [],
+        inputs: [],
+        outputs: [kind],
       },
     })[flowId];
 
@@ -219,10 +243,25 @@ describe("checkEdit on a library node", () => {
       edit: expect.objectContaining({
         type: "library",
         label,
-        settings: { libraryId: "flow-a", label, overrides: {} },
+        settings: {
+          libraryId: "flow-a",
+          label,
+          overrides: {},
+          inputs: {},
+          outputs: { verdict: "verdict" },
+        },
       }),
     });
     expect(label).toBe("android");
+  });
+
+  it("names a second use's outputs with the next free name", () => {
+    expect(addLibrary(withLibrary(), "flow-a")).toMatchObject({
+      ok: true,
+      edit: {
+        settings: expect.objectContaining({ inputs: {}, outputs: { verdict: "verdict-2" } }),
+      },
+    });
   });
 
   it("labels a second use of a library with the next free suffix", () => {
@@ -285,6 +324,26 @@ describe("checkEdit on a library node", () => {
     expect(result).toMatchObject({ ok: true, edit: { settings: { overrides: {} } } });
   });
 
+  it("resets inputs and outputs to the new library's defaults on a new libraryId", () => {
+    const before = withLibrary();
+    const [use] = before.nodes.filter((node) => node.id === "lib");
+    if (use?.type !== "library") throw new Error("no library node");
+    use.settings.inputs = { strict: { kind: "value", value: "true" } };
+    use.settings.outputs = { verdict: "mine" };
+
+    const result = checkEdit(
+      before,
+      "change_node",
+      { nodeId: "lib", settings: { libraryId: "flow-b" } },
+      libraries,
+    );
+
+    expect(result).toMatchObject({
+      ok: true,
+      edit: { settings: expect.objectContaining({ inputs: {}, outputs: { kind: "kind" } }) },
+    });
+  });
+
   it("keeps the overrides given with a new libraryId", () => {
     const result = checkEdit(
       withLibrary({ s1: { model: "opus" } }),
@@ -313,7 +372,12 @@ describe("checkEdit on a library node", () => {
         tool: "change_node",
         nodeId: "lib",
         label: "Mine",
-        settings: { libraryId: "flow-a", label: "android", overrides: { s1: { model: "opus" } } },
+        settings: {
+          libraryId: "flow-a",
+          label: "android",
+          overrides: { s1: { model: "opus" } },
+          outputs: {},
+        },
       },
     });
   });
@@ -373,7 +437,13 @@ describe("checkEdit accepts", () => {
 
       expect(checkEdit(declared(), "set_variables", { variables })).toEqual({
         ok: true,
-        edit: { tool: "set_variables", settings: { ...flowSettings, variables } },
+        edit: {
+          tool: "set_variables",
+          settings: {
+            ...flowSettings,
+            variables: variables.map((variable) => ({ ...variable, role: "internal" })),
+          },
+        },
       });
     });
 
@@ -389,7 +459,10 @@ describe("checkEdit accepts", () => {
 
       expect(checkEdit(declared(), "set_variables", input)).toEqual({
         ok: true,
-        edit: { tool: "set_variables", settings: { ...flowSettings, variables: [ticket] } },
+        edit: {
+          tool: "set_variables",
+          settings: { ...flowSettings, variables: [{ ...ticket, role: "internal" }] },
+        },
       });
     });
 

@@ -1,3 +1,4 @@
+import { hostVariables, unknownLibraries } from "../../flow/libraries.js";
 import { referencedVariables } from "../../flow/variables.js";
 import type { Node } from "../../flow/schema.js";
 import type { Rule, ValidationError } from "../validate.js";
@@ -24,8 +25,10 @@ const uses = (node: Node): Use[] => {
 export const rule: Rule = {
   id,
   message: "Every variable a node uses is declared in the blueprint's settings.",
-  check: (flow) => {
-    const declared = new Set((flow.settings.variables ?? []).map(({ name }) => name));
+  check: (flow, context) => {
+    const declared = new Set(
+      hostVariables(flow, context?.libraries ?? unknownLibraries).map(({ name }) => name),
+    );
     return flow.nodes.flatMap((node) =>
       uses(node).flatMap(({ field, names }) =>
         names

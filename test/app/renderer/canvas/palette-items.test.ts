@@ -381,7 +381,8 @@ describe("libraryItems", () => {
     kind,
     sessions: [],
     uses,
-    sends: [],
+    inputs: [],
+    outputs: [],
   });
 
   const summaries = [

@@ -1,3 +1,4 @@
+import { hostVariables, unknownLibraries } from "../../flow/libraries.js";
 import { labelOf } from "../../flow/labels.js";
 import type { Variable } from "../../flow/variables.js";
 import type { ProduceRow } from "../../nodes/agent/settings.js";
@@ -36,11 +37,11 @@ export const rule: Rule = {
   id,
   message:
     "Each variable an Agent produces names a declared variable and says when it is true and when false, when it is each option, or what to write.",
-  check: (flow) =>
-    flow.nodes.flatMap((node): ValidationError[] => {
+  check: (flow, context) => {
+    const variables = hostVariables(flow, context?.libraries ?? unknownLibraries);
+    return flow.nodes.flatMap((node): ValidationError[] => {
       if (node.type !== "agent") return [];
       const agent = labelOf(flow, node.id);
-      const variables = flow.settings.variables ?? [];
       return (node.settings.produces ?? []).flatMap((row): ValidationError[] => {
         if (row.variable === "") {
           return [
@@ -58,5 +59,6 @@ export const rule: Rule = {
           ? []
           : [{ rule: id, node: node.id, field: "produces", message: `${agent} ${problem}` }];
       });
-    }),
+    });
+  },
 };

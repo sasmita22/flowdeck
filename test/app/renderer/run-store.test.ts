@@ -13,6 +13,7 @@ import {
   selectKeptNotes,
   selectLiveRun,
   selectRunningCount,
+  usedLibraries,
   type RunState,
 } from "../../../src/app/renderer/run-store.js";
 import { createSaveStore, type SaveBridge } from "../../../src/app/renderer/save-store.js";
@@ -1289,6 +1290,22 @@ describe("the Build dialog for a host that uses libraries", () => {
     label,
     position: { x: 0, y: 0 },
     settings: { libraryId: "f-review", label, overrides: {} },
+  });
+
+  it("looks up each used library by its node with no inputs or outputs of its own", () => {
+    const libraries = usedLibraries(onMainFlow([library("lib-1", "android-app")], []), [
+      { path: "android-app", name: "Android library", kind: "node-library" },
+    ]);
+
+    expect(libraries("f-review")).toEqual({
+      name: "Android library",
+      kind: "node-library",
+      sessions: [],
+      uses: [],
+      inputs: [],
+      outputs: [],
+    });
+    expect(libraries("f-other")).toBeUndefined();
   });
 
   const host = (): Flow =>

@@ -535,8 +535,8 @@ describe("buildVersion", () => {
         const { manifest } = await builtManifest(unsetFlow());
 
         expect(manifest.settings?.variables).toEqual([
-          { name: "ticket", type: "text", options: [], mode: "mandatory" },
-          { name: "reviewer", type: "text", options: [], mode: "mandatory" },
+          { name: "ticket", type: "text", options: [], mode: "mandatory", role: "internal" },
+          { name: "reviewer", type: "text", options: [], mode: "mandatory", role: "internal" },
         ]);
       });
 
@@ -545,7 +545,7 @@ describe("buildVersion", () => {
 
         expect(manifest).not.toHaveProperty("values");
         expect(manifest.settings?.variables).toEqual([
-          { name: "ship", type: "true/false", options: [], mode: "mandatory" },
+          { name: "ship", type: "true/false", options: [], mode: "mandatory", role: "internal" },
         ]);
       });
 
@@ -2976,6 +2976,68 @@ describe("buildVersion", () => {
       const result = await buildVersion(v1, request, t.deps);
 
       expect(result.ok ? [] : errorMessages(result)).toEqual([]);
+    });
+
+    describe("a library with a Mandatory input", () => {
+      const needingApproval = parseFlow({
+        ...nodeLibrary("Planner"),
+        settings: {
+          ...flowSettings,
+          variables: [
+            { name: "approved", type: "true/false", options: [], mode: "mandatory", role: "input" },
+          ],
+        },
+      });
+
+      const unassigned = (id: string, libraryId: string, label: string) => ({
+        ...libraryNode(label),
+        id,
+        settings: { libraryId, label, overrides: {}, inputs: {}, outputs: {} },
+      });
+
+      it("refuses a host whose Library node leaves it unassigned, with the library-inputs problem", async () => {
+        const saved = withConfig(
+          onMainFlow([unassigned("use", libraryId, "Android App")], []),
+          ticketConfig,
+        );
+        const t = withLibrary(needingApproval, saved);
+
+        const started = await startBuild(saved, request, t.deps);
+
+        expect("errors" in started ? started.errors : []).toEqual([
+          {
+            rule: "library-inputs",
+            node: "use",
+            field: "inputs.approved",
+            message: 'Input "approved" is Mandatory and has no value.',
+          },
+        ]);
+        await expectNothingDone(t.fs, t.worktree);
+      });
+
+      it("refuses a host whose library uses it unassigned, with the expansion's library-use problem", async () => {
+        const wrapping = parseFlow({
+          nodes: [
+            trigger("canvas-start"),
+            unassigned("inner", "flow-3", "Inner"),
+            output("canvas-stop"),
+          ],
+          wires: [thenWire("canvas-start", "inner"), thenWire("inner", "canvas-stop")],
+          containers: [],
+          settings: flowSettings,
+        });
+        const t = setup({ flows: [host()], flowIds: ids("flow-1", "flow-2", "flow-3") });
+        t.flows.save(nodeLibrary("Planner"), { name: "Wrapping" });
+        t.flows.save(needingApproval, { name: "Needing approval" });
+        t.flows.save(wrapping, libraryId);
+
+        const started = await startBuild(host(), request, t.deps);
+
+        expect("errors" in started ? started.errors : []).toEqual([
+          { rule: "library-use", message: 'Inner has no value for its Mandatory input "approved"' },
+        ]);
+        await expectNothingDone(t.fs, t.worktree);
+      });
     });
 
     it("is refused with the library-use problem when its library is a workflow", async () => {
