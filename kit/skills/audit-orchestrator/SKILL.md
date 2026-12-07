@@ -13,7 +13,7 @@ A question is only for a blueprint input: an empty required field or setting, a 
 
 1. **Agent and Fork steps only hand off.** An Agent step dispatches its agent, and a Fork step its branch agents, by full name `<prefix>:<piece>`, a piece of the same container. Neither does that work itself. The other steps (Start, Gate, Loop, Branch, Join, Stop) are the orchestrator's own: it asks, repeats, picks or stops as the line says.
 2. **Right inputs, then wait.** Each dispatch carries that node's prompt as code wrote it (`NODE <nodeId>` and its files), and the step says to wait for the result before going on.
-3. **Hard rules.** Every Conditional Gate and Loop cap reads as a rule that cannot be skipped: what to check, and what to do at the cap or the stop. An Always Gate goes on without asking when the run's choices say auto mode, and otherwise asks in the chat and waits for the answer. A Branch reads its variable from the run's variables file and asks for it only when it is unset: the workspace's orchestrator asks the user in the chat, a session container's asks the workspace session. An Agent that produces variables stops the run when its json answer does not set them all. A flow with none of these nodes gets no such rule.
+3. **Hard rules.** Every Conditional Gate and Loop cap reads as a rule that cannot be skipped: what to check, and what to do at the cap or the stop. An Always Gate always asks in the chat and waits for the answer. The workspace container's orchestrator, before the first step, asks for each Mandatory variable the start block `open` printed names and waits for a go-ahead on each Optional one it names. A Branch reads its variable from the run's variables file and asks for it only when it is unset: the workspace's orchestrator asks the user in the chat, a session container's asks the workspace session. An Agent that produces variables stops the run when its json answer does not set them all. A flow with none of these nodes gets no such rule.
 4. **Backed by hooks.** Where a guard hook in the container's `plugin/hooks/` already enforces a rule (no force pushes; rules re-sent after compaction), the wording agrees with it.
 
 ## Hard limits
@@ -29,5 +29,5 @@ A question is only for a blueprint input: an empty required field or setting, a 
 ## Checklist
 
 - [ ] Every Agent and Fork step hands off and waits; none does that work itself.
-- [ ] Every Conditional Gate and loop cap is stated as a hard rule; every Always Gate goes on in auto mode and otherwise asks in the chat and waits; every Branch reads the run's variables file and asks only when its variable is unset; every producing Agent stops the run when a produced variable is missing.
+- [ ] Every Conditional Gate and loop cap is stated as a hard rule; every Always Gate asks in the chat and waits; the workspace orchestrator settles the start block before the first step; every Branch reads the run's variables file and asks only when its variable is unset; every producing Agent stops the run when a produced variable is missing.
 - [ ] The `NODE` lines are in the same order, with the same targets and caps, as before your edit.

@@ -1,3 +1,4 @@
+import type { Variable } from "../flow/variables.js";
 import type { ContainerEnd, LoopDecision } from "../run/run-folder.js";
 import { workspaceFolder } from "../run/workspace.js";
 import { canonicalJson } from "./canonical-json.js";
@@ -9,7 +10,7 @@ export const flowdeckPluginFolder = `${pluginCopiesFolder}/flowdeck`;
 
 export type FlowdeckPluginScripts = { workspaceRunScript: string; runLogScript: string };
 
-const workspaceRunFile = "hooks/flowdeck-workspace-run.cjs";
+export const workspaceRunFile = "hooks/flowdeck-workspace-run.cjs";
 const runLogFile = "hooks/flowdeck-run-log.cjs";
 
 export const containerStartLine = (ws: string, slug: string): string =>
@@ -134,7 +135,21 @@ const skillFile = (name: string, description: string, body: readonly string[]): 
   ].join("\n"),
 });
 
-const commandSkills = (ws: string): BuildFile[] => {
+export const variableKind = (variable: Variable): string => {
+  const type = variable.type === "enum" ? `enum (${variable.options.join(", ")})` : variable.type;
+  const mode =
+    variable.mode === "mandatory"
+      ? "Mandatory"
+      : variable.default === undefined
+        ? "Optional"
+        : `Optional, default ${variable.default}`;
+  return `${type}, ${mode}`;
+};
+
+const flagLine = (variable: Variable): string =>
+  `  - \`--${variable.name} <value>\`: ${variableKind(variable)}`;
+
+const commandSkills = (ws: string, variables: readonly Variable[]): BuildFile[] => {
   const script = `node "${ws}/${flowdeckPluginFolder}/${workspaceRunFile}"`;
   const run = (mode: string) => `${script} ${mode} "${ws}"`;
   return [
@@ -144,7 +159,7 @@ const commandSkills = (ws: string): BuildFile[] => {
       [
         "# Run this build",
         "",
-        "1. Open the run with the brief, given on stdin exactly as below. If the script refuses, show its reason and stop.",
+        "1. The command is `/flowdeck:run <brief> --<name> <value>`, with one flag per variable given. Open the run with the whole text, given on stdin exactly as below. If the script refuses, show its reason and stop.",
         "",
         "```sh",
         `${run("open")} <<'BRIEF'`,
@@ -158,8 +173,7 @@ const commandSkills = (ws: string): BuildFile[] => {
         `   - For an Agent step of the workspace container, \`cd\` into ${workspaceFolder(ws)}, then dispatch it the way its orchestrator skill (plugin/skills/run/SKILL.md in that folder) does: the Agent tool with \`subagent_type\` \`<prefix>:<piece>\` and a prompt whose first line is \`NODE <id>\`.`,
         "   - Never dispatch a step of a session container yourself. If its session is not started, run the start line `next` prints for it, once; that container's own session runs its steps.",
         "   - Ask each Gate and Loop question of the workspace container in this chat, worded as its orchestrator skill words it.",
-        "   - If `open` or `next` prints a `Run choices: …` line, those are the run's choices: apply them to the workspace container's Gates and Branches as its orchestrator skill words the `Run choices:` text.",
-        `   - At the start of the run, record each \`name=value\` of that \`Run choices:\` line with \`${run("variable")} <name> <value>\`, then ask the user for each value the workspace container's orchestrator skill says to ask for at the start of the run, and record each answer the same way.`,
+        `   - Before the first step, settle each variable the start block \`open\` printed names, as the workspace container's orchestrator skill says, recording each value with \`${run("variable")} <name> <value>\`.`,
         "   - If a call is blocked, show the reason and do what it says.",
         `   - When every step \`next\` lists belongs to a session container whose session is started, end your turn; each container's session messages you one line when its run ends. On each message, read \`$${sessionStatesVariable}\`, then:`,
         "     - `<slug> finished`: run `next` again.",
@@ -188,6 +202,7 @@ const commandSkills = (ws: string): BuildFile[] => {
         "# Flowdeck commands",
         "",
         "- `/flowdeck:run <brief>`: run this build's flow with the brief",
+        ...variables.map(flagLine),
         "- `/flowdeck:status`: show where the run is",
         "- `/flowdeck:stop`: stop the run",
         "- `/flowdeck:help`: list these commands",
@@ -208,13 +223,17 @@ const commandSkills = (ws: string): BuildFile[] => {
   ];
 };
 
-export function flowdeckPluginFiles(ws: string, scripts: FlowdeckPluginScripts): BuildFile[] {
+export function flowdeckPluginFiles(
+  ws: string,
+  scripts: FlowdeckPluginScripts,
+  variables: readonly Variable[] = [],
+): BuildFile[] {
   return [
     {
       path: `${flowdeckPluginFolder}/.claude-plugin/plugin.json`,
       content: canonicalJson({ name: "flowdeck" }),
     },
-    ...commandSkills(ws),
+    ...commandSkills(ws, variables),
     { path: `${flowdeckPluginFolder}/hooks/hooks.json`, content: canonicalJson(hooksJson()) },
     { path: `${flowdeckPluginFolder}/${workspaceRunFile}`, content: scripts.workspaceRunScript },
     { path: `${flowdeckPluginFolder}/${runLogFile}`, content: scripts.runLogScript },

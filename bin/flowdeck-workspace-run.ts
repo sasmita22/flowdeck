@@ -45,7 +45,6 @@ import {
   containerEnds,
   editRefusal,
   eventLine,
-  hubPermissionModeFile,
   loopDecisions,
   loopRoundLine,
   markCleared,
@@ -81,9 +80,14 @@ import {
   sessionWorktree,
   workspaceFolder,
 } from "../src/core/run/workspace.js";
-import { runChoices, runChoicesLine } from "../src/core/run/run-choices.js";
+import { runFlags } from "../src/core/run/run-flags.js";
 import { runStop } from "../src/core/run/stop-marker.js";
-import { checkedValue, producedValues, runValues } from "../src/core/run/run-variables.js";
+import {
+  checkedValue,
+  missingAtStartLines,
+  producedValues,
+  runValues,
+} from "../src/core/run/run-variables.js";
 import type { VariableValues } from "../src/core/flow/variables.js";
 import { fullEventLines } from "../src/core/run/workspace-reader.js";
 import { withRunLock, withRunLockAsync } from "./run-lock.js";
@@ -166,10 +170,7 @@ const eventsOf = (ws: string, name: string) =>
 
 const currentPrefix = () => sessionPrefix(process.env["FLOWDECK_SESSION_PREFIX"]);
 
-const hubPermissionModePath = (ws: string) => `${runsFolder(ws)}/${hubPermissionModeFile}`;
-
-const runPrompt = (prefix: string, choices: string | undefined): string =>
-  choices === undefined ? `/${prefix}:run` : `/${prefix}:run ${runChoicesLine(choices)}`;
+const runPrompt = (prefix: string): string => `/${prefix}:run`;
 
 async function aliveSessions(state: RunState): Promise<Set<string>> {
   const names = Object.values(state.sessions ?? {}).map((session) => session.name);
@@ -215,9 +216,6 @@ const sessionPart = (
     : [`session ${recorded.name}`];
 };
 
-const choicesLines = (state: RunState): string[] =>
-  state.choices === undefined ? [] : [runChoicesLine(state.choices)];
-
 const stepLines = (flow: FlowData, ws: string, state: RunState): string[] => {
   const stop = runStop(state, eventsOf(ws, state.ticket));
   if (stop !== undefined) {
@@ -248,11 +246,6 @@ const stepLines = (flow: FlowData, ws: string, state: RunState): string[] => {
     ].join(", ");
   });
 };
-
-const nextLines = (flow: FlowData, ws: string, state: RunState): string[] => [
-  ...choicesLines(state),
-  ...stepLines(flow, ws, state),
-];
 
 const callOf = (payload: Payload): WorkspaceCall => {
   const input = isRecord(payload["tool_input"]) ? payload["tool_input"] : {};
@@ -298,44 +291,9 @@ const deny = (reason: string): void => {
   process.stdout.write(`${JSON.stringify(output)}\n`);
 };
 
-function saveHubPermissionMode(ws: string): void {
-  try {
-    const mode = text(readPayload()["permission_mode"]);
-    if (mode !== undefined) writeFileSync(hubPermissionModePath(ws), mode);
-  } catch {
-    return;
-  }
-}
-
-const readOrNothing = (path: string): string | undefined => {
-  try {
-    return text(readFileSync(path, "utf8").trim());
-  } catch {
-    return undefined;
-  }
-};
-
-const removeIfPossible = (path: string): void => {
-  try {
-    rmSync(path, { force: true, recursive: true });
-  } catch {
-    return;
-  }
-};
-
-function takeHubPermissionMode(ws: string): string | undefined {
-  const path = hubPermissionModePath(ws);
-  const mode = readOrNothing(path);
-  removeIfPossible(path);
-  return mode;
-}
-
 async function guard(ws: string): Promise<void> {
   const name = activeName(ws);
-  if (name === undefined) {
-    saveHubPermissionMode(ws);
-    return;
-  }
+  if (name === undefined) return;
   try {
     const payload = readPayload();
     const flow = readFlow(ws);
@@ -472,7 +430,7 @@ async function sessionStart(ws: string): Promise<void> {
   const context = [
     renderStateMd(state),
     "Next steps:",
-    ...nextLines(readFlow(ws), ws, state),
+    ...stepLines(readFlow(ws), ws, state),
     ...failures,
   ].join("\n");
   const output = {
@@ -547,7 +505,6 @@ async function launchSession(
   ticket: string,
   container: SessionContainer,
   session: { name: string; sessionId: string; resume: boolean },
-  choices: string | undefined,
 ): Promise<void> {
   const { slug, worktree, prefix, model } = container;
   const names = sessionNames(ws, readFlow(ws));
@@ -560,6 +517,7 @@ async function launchSession(
       }),
     ),
     CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
+    CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1",
   };
   const folder = sessionFolder(ws, slug);
   const configDir = text(process.env["CLAUDE_CONFIG_DIR"]);
@@ -580,22 +538,18 @@ async function launchSession(
     },
   );
   await cli.waitUntilReady(session.name);
-  await cli.sendPrompt(session.name, runPrompt(prefix, choices));
+  await cli.sendPrompt(session.name, runPrompt(prefix));
   await withRunLockAsync(runFolder(ws, ticket), () => writeSessionStates(ws, ticket));
 }
 
-async function wakeSession(
-  container: SessionContainer,
-  name: string,
-  choices: string | undefined,
-): Promise<void> {
+async function wakeSession(container: SessionContainer, name: string): Promise<void> {
   const configDir = text(process.env["CLAUDE_CONFIG_DIR"]);
   const cli = new ClaudeCli({
     sessions: new TmuxSessionHost({ socketName: name }),
     ...(configDir === undefined ? {} : { configDir }),
   });
   await cli.waitUntilReady(name);
-  await cli.sendPrompt(name, runPrompt(container.prefix, choices));
+  await cli.sendPrompt(name, runPrompt(container.prefix));
 }
 
 async function startContainer(ws: string, slug: string): Promise<string> {
@@ -639,7 +593,7 @@ async function startContainer(ws: string, slug: string): Promise<string> {
     throw new Refusal(`The session name ${name} is already recorded for ${taken}`);
   }
   try {
-    await launchSession(ws, ticket, container, { name, sessionId, resume: false }, state.choices);
+    await launchSession(ws, ticket, container, { name, sessionId, resume: false });
   } catch (error) {
     await withRunLockAsync(runFolder(ws, ticket), async () => {
       const current = readState(ws, ticket);
@@ -783,13 +737,7 @@ async function restartContainers(ws: string, ticket: string): Promise<string[]> 
   const prompted: string[] = [];
   for (const [slug, session] of dead) {
     try {
-      await launchSession(
-        ws,
-        ticket,
-        sessionContainer(flow, slug),
-        { ...session, resume: true },
-        state.choices,
-      );
+      await launchSession(ws, ticket, sessionContainer(flow, slug), { ...session, resume: true });
       prompted.push(slug);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -798,7 +746,7 @@ async function restartContainers(ws: string, ticket: string): Promise<string[]> 
   }
   for (const [slug, session] of parked) {
     try {
-      await wakeSession(sessionContainer(flow, slug), session.name, state.choices);
+      await wakeSession(sessionContainer(flow, slug), session.name);
       prompted.push(slug);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -829,8 +777,11 @@ const refuseUnless = <T>(result: { kind: "refused"; reason: string } | T): T => 
 };
 
 async function open(ws: string): Promise<string> {
-  const permissionMode = takeHubPermissionMode(ws);
   const flow = readFlow(ws);
+  const variables = flow.variables ?? [];
+  const parsed = runFlags(readFileSync(0, "utf8").trim(), variables);
+  if (!parsed.ok) throw new Refusal(parsed.reason);
+  const { brief, values } = parsed;
   const sessions = flow.containers.filter(
     (container) => container.kind === "session" && container.worktree !== null,
   );
@@ -847,12 +798,9 @@ async function open(ws: string): Promise<string> {
   );
   const [first] = checkouts;
   const repo = first?.checkout?.repo.replace(/\/\.git$/, "") ?? "";
-  const brief = readFileSync(0, "utf8").trim();
-  const choices = runChoices(brief, permissionMode);
   const opened = refuseUnless(
     await openRun(fs, ws, {
       brief,
-      ...(choices === undefined ? {} : { choices }),
       frontier: firstSteps(flow),
       branches,
       repo,
@@ -860,12 +808,18 @@ async function open(ws: string): Promise<string> {
       worktree: first === undefined ? "" : sessionWorktree(ws, first.container.worktree ?? ""),
     }),
   );
-  await withRunLockAsync(runFolder(ws, opened.state.ticket), () =>
-    writeSessionStates(ws, opened.state.ticket),
-  );
-  return [renderStateMd(opened.state), "Next steps:", ...nextLines(flow, ws, opened.state)].join(
-    "\n",
-  );
+  const { ticket } = opened.state;
+  await withRunLockAsync(runFolder(ws, ticket), async () => {
+    if (Object.keys(values).length > 0) recordValues(ws, ticket, values);
+    await writeSessionStates(ws, ticket);
+  });
+  const produced = flow.steps.flatMap((step) => (step.produces ?? []).map((row) => row.variable));
+  return [
+    renderStateMd(opened.state),
+    ...missingAtStartLines(variables, values, produced),
+    "Next steps:",
+    ...stepLines(flow, ws, opened.state),
+  ].join("\n");
 }
 
 async function runningState(ws: string): Promise<RunState> {
@@ -909,7 +863,7 @@ const commands: Record<string, (ws: string, args: string[]) => Promise<string>> 
   open,
   next: async (ws) => {
     const state = await runningState(ws);
-    return nextLines(readFlow(ws), ws, state).join("\n");
+    return stepLines(readFlow(ws), ws, state).join("\n");
   },
   status: async (ws) => {
     const lines = statusLines(ws, allRuns(ws));

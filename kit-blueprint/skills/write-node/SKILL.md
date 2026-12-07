@@ -36,7 +36,7 @@ A good Agent does one job, with its steps in the user's words. An Agent that is 
 | Condition         | `condition`   | For "conditional" only: what must hold for the run to stop, in the user's words                                       |
 | Instruction       | `instruction` | What the user sees when it pauses and what they decide                                                                |
 
-An "always" Gate is skipped in automatic runs and auto mode; a "conditional" Gate is checked in every run. Text the user types on Continue reaches the Agents after it. A Gate never produces a value.
+An "always" Gate pauses in every run; a "conditional" Gate is checked in every run. Text the user types on Continue reaches the Agents after it. A Gate never produces a value.
 
 ## Hand-offs
 

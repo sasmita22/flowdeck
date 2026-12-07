@@ -28,11 +28,8 @@ const producing = (id: string, label: string) => ({
 });
 
 describe("nodeWarnings", () => {
-  it("warns that an Always Gate is skipped in automatic runs and auto mode", () => {
-    const warnings = warningsOf(alone(gate("g")), "g");
-
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatch(/skipped in automatic runs and auto mode/);
+  it("gives an Always Gate no warning", () => {
+    expect(warningsOf(alone(gate("g")), "g")).toEqual([]);
   });
 
   it("gives a Conditional Gate no warning", () => {
@@ -56,16 +53,6 @@ describe("nodeWarnings", () => {
     ["a Stop", output("o")],
   ])("gives %s no warning", (_name, node) => {
     expect(warningsOf(workspaceFlow([node], []), node.id)).toEqual([]);
-  });
-
-  it("never turns into a problem that blocks a save or a build", () => {
-    const flow = onWorkspaceMainFlow(
-      [agent("a"), gate("g", { settings: { instruction: "Check the plan." } })],
-      [thenWire("a", "g")],
-    );
-
-    expect(warningsOf(flow, "g")).toHaveLength(1);
-    expect(validate(flow)).toEqual([]);
   });
 
   describe("two Agents producing one variable", () => {

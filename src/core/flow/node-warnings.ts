@@ -1,13 +1,7 @@
 import { labelOf } from "./labels.js";
 import { reachableFrom } from "./paths.js";
-import type { Flow, Node } from "./schema.js";
+import type { Flow } from "./schema.js";
 import { producedNames } from "./variables.js";
-
-const alwaysGateSkipped =
-  "This Gate is skipped in automatic runs and auto mode: it pauses only manual runs.";
-
-const ownWarnings = (node: Node): string[] =>
-  node.type === "gate" && node.settings.stopWhen === "always" ? [alwaysGateSkipped] : [];
 
 const producerWarnings = (flow: Flow): Map<string, string[]> => {
   const warnings = new Map<string, string[]>();
@@ -49,7 +43,7 @@ export const nodeWarnings = (flow: Flow): Record<string, string[]> => {
   const fromProducers = producerWarnings(flow);
   return Object.fromEntries(
     flow.nodes.flatMap((node) => {
-      const warnings = [...ownWarnings(node), ...(fromProducers.get(node.id) ?? [])];
+      const warnings = fromProducers.get(node.id) ?? [];
       return warnings.length === 0 ? [] : [[node.id, warnings]];
     }),
   );

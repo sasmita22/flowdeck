@@ -25,7 +25,8 @@ appendFileSync(resolve(__dirname, "ran"), JSON.stringify(argv) + "\\n");
 if (process.env.FAKE_CLAUDE_LOG) appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify(argv) + "\\n");
 const flag = (name) => { const at = argv.indexOf(name); return at === -1 ? undefined : argv[at + 1]; };
 const sessionId = flag("--session-id") ?? flag("--resume") ?? "";
-const sessionVariable = (name) => name === "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS" || name.startsWith("FD_");
+const sessionVariable = (name) =>
+  ["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"].includes(name) || name.startsWith("FD_");
 if (!argv.includes("-p") && (flag("--session-id") !== undefined || flag("--resume") !== undefined)) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => sessionVariable(name)));
   appendFileSync(resolve(__dirname, "starts.jsonl"), JSON.stringify({ argv, env }) + "\\n");
@@ -315,7 +316,7 @@ const sessionTurn = async () => {
   const branchLine = /: read \\x60([^\\x60]+)\\x60 from what \\x60([^\\x60]+)\\x60 prints; .*\\.$/;
   const exitsOf = (line) =>
     [...line.matchAll(/; (?:if ([^,;]+)|otherwise), go to (.*?)(?=; (?:if [^,;]+|otherwise), go to |\\.$)/g)].map(([, exit, to]) => ({ exit: exit ?? "else", to }));
-  const alwaysGateLine = /: if the run's choices say auto mode, go on without asking; otherwise ask in the chat: (".*?"), and wait/;
+  const alwaysGateLine = /: ask in the chat: (".*?"), and wait for the answer before going on\\./;
   const goOn = " Then go on to ";
   const nextOf = (line) => {
     const decision = branchLine.exec(line);
@@ -336,14 +337,6 @@ const sessionTurn = async () => {
       todo.push(...(successors.get(id) ?? []));
     }
     return seen;
-  };
-  const prompt = argv.at(-1) ?? "";
-  const choicesLabel = "Run choices: ";
-  const choices = prompt.includes(choicesLabel) ? prompt.slice(prompt.indexOf(choicesLabel) + choicesLabel.length).split(", ") : [];
-  const auto = choices.includes("auto mode");
-  const chosen = (name) => {
-    const hit = choices.find((choice) => choice.startsWith(name + "="));
-    return hit === undefined ? undefined : hit.slice(name.length + 1);
   };
   const recorded = (command, name) => {
     try {
@@ -370,7 +363,7 @@ const sessionTurn = async () => {
     if (decision !== null) {
       const [, name, valuesCommand] = decision;
       const exits = exitsOf(line);
-      const value = produced.get(name) ?? chosen(name) ?? recorded(valuesCommand, name) ?? false;
+      const value = produced.get(name) ?? recorded(valuesCommand, name) ?? false;
       const taken = exits.find(({ exit }) => exit === String(value)) ?? exits.find(({ exit }) => exit === "else");
       const kept = reach(taken === undefined ? [] : nodesIn(taken.to));
       for (const other of exits.filter((exit) => exit !== taken)) {
@@ -380,7 +373,7 @@ const sessionTurn = async () => {
       continue;
     }
     const asking = alwaysGateLine.exec(line);
-    if (asking !== null && !auto) {
+    if (asking !== null) {
       const question = JSON.parse(asking[1]);
       await pause(50);
       await post({ hook_event_name: "Stop", last_assistant_message: question });

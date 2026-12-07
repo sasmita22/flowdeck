@@ -1513,16 +1513,15 @@ describe("selectNodeWarnings", () => {
   };
   const warnings = (store: Store) => selectNodeWarnings(store.getState().flow, "gate-1");
 
-  it("warns on an Always Gate, drops the warning for Conditional and brings it back", () => {
+  it("gives a Gate no warning whether it stops always or conditionally", () => {
     const store = dropGate();
-    expect(warnings(store)).toHaveLength(1);
-    expect(warnings(store)[0]).toMatch(/skipped in automatic runs and auto mode/);
+    expect(warnings(store)).toEqual([]);
 
     switchTo(store, "conditional");
     expect(warnings(store)).toEqual([]);
 
     switchTo(store, "always");
-    expect(warnings(store)).toHaveLength(1);
+    expect(warnings(store)).toEqual([]);
   });
 
   it("accepts switching to Conditional while the condition is still empty", () => {

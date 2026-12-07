@@ -3,7 +3,16 @@ import { repoFolder, sessionFolder, sessionWorktree, workspaceFolder } from "../
 import { handoffFolderLine } from "../flow/handoff.js";
 import { emptyReport } from "./build-report.js";
 import { canonicalJson } from "./canonical-json.js";
-import { containerHubLine, containerStartLine, flowdeckPluginFiles } from "./flowdeck-plugin.js";
+import {
+  containerHubLine,
+  containerStartLine,
+  flowdeckPluginFiles,
+  flowdeckPluginFolder,
+  runVariableLine,
+  runVariablesLine,
+  variableKind,
+  workspaceRunFile,
+} from "./flowdeck-plugin.js";
 import { guardHookFiles } from "./guard-hooks.js";
 import { sha256Hex } from "./hash.js";
 import {
@@ -17,15 +26,15 @@ import {
 } from "./hook-settings.js";
 import type { BuildFile, lower, Manifest, ManifestContainer } from "./lower.js";
 import { orchestratorSkill, producedInFlow } from "./orchestrator.js";
+import { flowDataPath } from "./flow-data.js";
 import { containerRoot } from "./pieces.js";
 import { standardRules } from "./standard-rules.js";
 
-export type ContainerBranch = { branch: string; branchCreated: boolean };
+export type ContainerBranch = { branch: string; branchCreated: boolean; base: string };
 
 type SessionTarget = ContainerBranch & {
   slug: string;
   repo: string;
-  base: string;
   workspace?: string;
 };
 
@@ -103,7 +112,6 @@ export function workspaceClaudeMd(
   target: SessionTarget,
   peers: readonly Peer[] = [],
 ): string {
-  const branchMode = target.branchCreated ? `new from ${target.base}` : "existing";
   return withRules([
     `# Build ${build.name}`,
     "",
@@ -111,7 +119,7 @@ export function workspaceClaudeMd(
     `- Plugin folder: ${sessionFolder("..", target.slug)}/plugin/ from the folder this session starts in; run sessions reach it as \${CLAUDE_PLUGIN_ROOT}`,
     `- ${handoffFolderLine("session")}`,
     `- Target repo (read only while building): ${target.repo}`,
-    `- Branch: ${target.branch} (${branchMode})`,
+    `- Branch: ${target.branch} (${branchMode(target)})`,
     ...(target.workspace === undefined ? [] : readOnlyWorkspace(target.workspace)),
     ...peerSection(peers),
   ]);
@@ -180,14 +188,129 @@ const sessionStatesSection = (containers: readonly ManifestContainer[]) =>
       ]
     : [];
 
+export const sharedPartHeading = "# For every session in this workspace";
+export const hubPartHeading = "# For the hub only";
+export const workspaceFilesHeading = "## Workspace files";
+export const runStateHeading = "## Changing run state";
+export const runVariablesHeading = "## Run variables";
+export const beforeActingHeading = "## Before acting";
+export const reposHeading = "## Repos";
+export const hubHeading = "## The hub";
+
+const sessionLabel = (container: Pick<ManifestContainer, "name" | "slug">) =>
+  `${container.name} (${container.slug})`;
+
+const pluginOwner = (container: ManifestContainer) =>
+  container.kind === "session"
+    ? `session container ${sessionLabel(container)}`
+    : "the workspace container";
+
+const workspaceFiles = (ws: string, containers: readonly ManifestContainer[]) => [
+  workspaceFilesHeading,
+  "",
+  `- Build folder: \`${ws}/\`. Every path below is in it.`,
+  `- \`${flowDataPath}\`: the blueprint this build was made from. Read only.`,
+  "- `manifest.json`: what was built: its containers, their steps and file hashes. Read only.",
+  `- \`${reportPath}\`: what the build agents wrote and checked. Read only.`,
+  `- \`${flowdeckPluginFolder}/\`: the flowdeck plugin: its commands and the workspace run script, \`${workspaceRunFile}\`.`,
+  "- `runs/active`: the name of the current run, the `<run>` below, until it is closed.",
+  "- `runs/<run>/`: one folder per run. `state.json` holds the run's state, `events.jsonl` its step events (append-only), `variables.json` the values recorded for it, without the defaults.",
+  `- \`runs/session-states\`: one line per session container: its tmux name, then its state. The hub's \`$${sessionStatesVariable}\` names this file.`,
+  ...containers.map(
+    (container) =>
+      `- \`${containerRoot(container)}/plugin/\`: the plugin of ${pluginOwner(container)}.`,
+  ),
+  "- Each container's session reaches its own plugin folder as `${CLAUDE_PLUGIN_ROOT}`: its orchestrator skill `skills/run/SKILL.md`, its agents in `agents/`, its shared skills and commands, its hooks in `hooks/`, and its manifest `.claude-plugin/plugin.json`.",
+];
+
+const runState = (ws: string) => [
+  runStateHeading,
+  "",
+  `- The run's state changes only through the workspace run script, \`node '${ws}/${flowdeckPluginFolder}/${workspaceRunFile}' <command> '${ws}'\`: the hub through the flowdeck \`run\` skill and the lines it gives, each container session through the lines its orchestrator skill gives.`,
+  "- Never edit `state.json`, `events.jsonl` or `variables.json` by hand.",
+];
+
+const runVariables = (ws: string, variables: readonly Variable[]) => [
+  runVariablesHeading,
+  "",
+  `- Print the run's values with \`${runVariablesLine(ws)}\`.`,
+  `- Record a value with \`${runVariableLine(ws, "<name>", "<value>")}\`; it refuses a value that does not fit the variable's type.`,
+  "- `{{name}}` in a step means the value of the variable `name` as that print shows it: its recorded value, else its default.",
+  ...(variables.length === 0
+    ? ["- This build declares no variables."]
+    : variables.map((variable) => `- \`${variable.name}\`: ${variableKind(variable)}`)),
+];
+
+const beforeActing = [
+  beforeActingHeading,
+  "",
+  `- Before any decision or action, read the session states in \`runs/session-states\`, the run's state in \`runs/<run>/state.json\` and its values as \`${runVariablesHeading}\` says to print them; \`runs/<run>/variables.json\` alone lacks the defaults.`,
+];
+
+const branchMode = ({ branchCreated, base }: ContainerBranch) =>
+  branchCreated ? `new from ${base}` : "existing";
+
+const repoList = (containers: readonly ManifestContainer[], target: ContainerTarget) => {
+  const byRepo = new Map<string, ManifestContainer[]>();
+  for (const container of containers) {
+    if (container.kind !== "session" || container.repo === undefined) continue;
+    byRepo.set(container.repo, [...(byRepo.get(container.repo) ?? []), container]);
+  }
+  return [
+    reposHeading,
+    "",
+    `- This workspace works in ${byRepo.size === 1 ? "1 repo" : `${byRepo.size} repos`}.`,
+    ...[...byRepo].flatMap(([repo, inRepo]) => [
+      `- ${repo}`,
+      ...inRepo.map((container) => {
+        const branch = branchOf(container, target);
+        return `  - ${sessionLabel(container)}: worktree ${sessionWorktree(target.workspace, container.slug)}, branch ${branch.branch} (${branchMode(branch)})`;
+      }),
+    ]),
+  ];
+};
+
+const theHub = [
+  hubHeading,
+  "",
+  "- The hub is the workspace session: one per workspace, beside one Claude session per session container. It runs the workspace container's steps.",
+  "- It exists so that one session sees every container and talks to the user, and the containers work in parallel without each asking the user.",
+  "- Its job: start each container's session when `next` names its step, watch the session states, be the only session that talks to the user, and take every question or issue a container sends, raise it with the user or decide it, and send the decision back to that container.",
+  "- In return, each container session sends its questions and issues to the hub with SendMessage, never to the user, and messages another container only when a connection joins them.",
+];
+
+const workspaceMap = (
+  build: { name: string; variables: readonly Variable[] },
+  target: ContainerTarget,
+  containers: readonly ManifestContainer[],
+) => [
+  sharedPartHeading,
+  "",
+  `- Build ${build.name}. The hub and every container session read this part.`,
+  "",
+  ...workspaceFiles(target.workspace, containers),
+  "",
+  ...runState(target.workspace),
+  "",
+  ...runVariables(target.workspace, build.variables),
+  "",
+  ...beforeActing,
+  "",
+  ...repoList(containers, target),
+  "",
+  ...theHub,
+];
+
 const workspaceSessionClaudeMd = (
-  build: { name: string },
-  target: Pick<ContainerTarget, "workspace">,
+  build: { name: string; variables: readonly Variable[] },
+  target: ContainerTarget,
   containers: readonly ManifestContainer[],
   connections: Connections,
 ): string =>
   withRules([
-    `# Build ${build.name}`,
+    ...workspaceMap(build, target, containers),
+    "",
+    hubPartHeading,
     "",
     "- This is the workspace session's folder; session containers read it but never write it",
     "- Plugin folder: plugin/ in this folder; run sessions reach it as ${CLAUDE_PLUGIN_ROOT}",
@@ -247,11 +370,15 @@ const containerFiles = (
           ...branchOf(container, target),
           slug: container.slug,
           repo: container.repo ?? "",
-          base: container.base ?? target.base ?? "",
         },
         peersOf(container.slug, connections, containers, sessionEnvNames(containers)),
       )
-    : workspaceSessionClaudeMd(named, target, containers, connections);
+    : workspaceSessionClaudeMd(
+        { ...named, variables: build.variables },
+        target,
+        containers,
+        connections,
+      );
   const inRoot = (file: BuildFile): BuildFile => ({ ...file, path: `${root}/${file.path}` });
   return [
     orchestratorSkill(container, scope, build.variables, producedInFlow(containers)),
@@ -273,19 +400,25 @@ const containerFiles = (
 };
 
 const branchOf = (
-  { slug }: Pick<ManifestContainer, "slug">,
-  { branches, branch, branchCreated }: EmitTarget,
+  { slug, base }: Pick<ManifestContainer, "slug" | "base">,
+  { branches, branch, branchCreated, base: targetBase }: EmitTarget,
 ): ContainerBranch =>
-  branches?.[slug] ?? { branch: branch ?? "", branchCreated: branchCreated ?? true };
+  branches?.[slug] ?? {
+    branch: branch ?? "",
+    branchCreated: branchCreated ?? true,
+    base: base ?? targetBase ?? "",
+  };
 
-const withWorktree = (container: ManifestContainer, target: ContainerTarget): ManifestContainer =>
-  container.kind === "session" && container.repo !== undefined
-    ? {
-        ...container,
-        branch: branchOf(container, target).branch,
-        worktree: sessionWorktree(target.workspace, container.slug),
-      }
-    : container;
+const withWorktree = (container: ManifestContainer, target: ContainerTarget): ManifestContainer => {
+  if (container.kind !== "session" || container.repo === undefined) return container;
+  const { branch, base } = branchOf(container, target);
+  return {
+    ...container,
+    base,
+    branch,
+    worktree: sessionWorktree(target.workspace, container.slug),
+  };
+};
 
 export function emit(
   lowered: ReturnType<typeof lower>,
@@ -303,7 +436,7 @@ export function emit(
   const files: BuildFile[] = [
     ...lowered.nodeFiles,
     ...rootFiles,
-    ...flowdeckPluginFiles(target.workspace, target),
+    ...flowdeckPluginFiles(target.workspace, target, build.variables),
     ...containers.flatMap((container) =>
       containerFiles(container, build, target, containers, lowered.manifest.connections ?? []),
     ),

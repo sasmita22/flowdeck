@@ -177,24 +177,26 @@ describe("orchestratorSkill", () => {
     expect(line).toContain("wait");
   });
 
-  it("says the run's choices are the Run choices text after the run command, and what to do with none", () => {
-    const { content } = skill();
-    const header = content.split("\n").find((line) => line.includes("Run choices:")) ?? "";
-
-    expect(header).toContain("`/fix-login-main:run`");
-    expect(header).toContain(
-      `With none, ask at every Always Gate and use the run's variables file, which \`${runVariablesLine(scope.workspace)}\` prints.`,
+  it("never mentions run choices or auto mode, in a session container or the workspace", () => {
+    const workspace = lower(sample(), { name: scope.build }).manifest.containers.find(
+      (container) => container.kind === "workspace",
     );
-    expect(header).not.toMatch(/build summary/);
-    expect(stepLines(content)).not.toContain(header);
+    if (workspace === undefined) throw new Error("the flow has no workspace container");
+
+    for (const { content } of [
+      skill(),
+      orchestratorSkill(workspace, { ...scope, kind: "workspace" }),
+    ]) {
+      expect(content).not.toMatch(/run choices|auto mode|auto-mode|name=value/i);
+    }
   });
 
-  it("goes on past an Always Gate in auto mode, else asks in the chat showing its Instruction and waits", () => {
+  it("asks in the chat at an Always Gate, showing its Instruction, and waits, with no way to skip it", () => {
     expect(lineOf(skill().content, "g")).toBe(
-      '4. NODE g (g): if the run\'s choices say auto mode, go on without asking; otherwise ask in the chat: "Check the plan", and wait for the answer before going on. Then go on to NODE k.',
+      '4. NODE g (g): ask in the chat: "Check the plan", and wait for the answer before going on. Then go on to NODE k.',
     );
     expect(lineOf(skill().content, "k")).toMatch(
-      /if the run's choices say auto mode, go on without asking; otherwise ask in the chat: "Pick a colour", and wait for the answer before going on\./,
+      /: ask in the chat: "Pick a colour", and wait for the answer before going on\./,
     );
     expect(skill().content).not.toContain("may be skipped");
   });
@@ -748,17 +750,27 @@ describe("run-time variable values", () => {
       .split("\n")
       .filter((line) => !/^\d+\. /.test(line));
 
-  it("gives true/false run choices as true or false in its example", () => {
-    expect(content()).toContain("Run choices: auto mode, go=true");
-    expect(content()).not.toContain("go=yes");
+  it("reads, before the first step, what is still missing from the start block open prints", () => {
+    const line = headerLines().find((each) => each.includes("`open`")) ?? "";
+
+    expect(line).toContain("start block");
   });
 
-  it("records each name=value of the run's choices with the variable line at the start of the run", () => {
+  it("asks the user for each missing Mandatory value of the start block and records it with the variable line", () => {
     const line =
       headerLines().find((each) => each.includes(runVariableLine(ws, "<name>", "<value>"))) ?? "";
 
-    expect(line).toContain("Run choices:");
-    expect(line).toContain("name=value");
+    expect(line).toContain("Mandatory");
+    expect(line).toMatch(/\bask\b/i);
+    expect(line).not.toMatch(/run choices|name=value/i);
+  });
+
+  it("shows the user the Optional defaults and waits for their go-ahead before the first step", () => {
+    const line = headerLines().find((each) => each.includes("Optional")) ?? "";
+
+    expect(line).toContain("default");
+    expect(line).toContain("go-ahead");
+    expect(line).toContain("first step");
   });
 
   it("asks at the start for each Mandatory variable still unset that no Agent produces, and records it", () => {

@@ -10,6 +10,7 @@ import { createCanvasStore } from "./canvas/store.js";
 import { createFullTextStore } from "./inspector/full-text-store.js";
 import { createLibraryStore } from "./library-store.js";
 import { createNavStore } from "./nav-store.js";
+import { createRunDialogStore } from "./run-dialog-store.js";
 import { createRunStore, needsSessionSetup } from "./run-store.js";
 import { createSaveStore } from "./save-store.js";
 import { createShellStore } from "./shell-store.js";
@@ -50,6 +51,7 @@ function renderApp(root: HTMLElement) {
   const buildFullText = createFullTextStore({
     fetch: (pendingId, entryId) => window.flowdeck.buildStepFullText({ pendingId, entryId }),
   });
+  const runDialog = createRunDialogStore({ bridge: window.flowdeck });
   const shell = createShellStore({ canvas, storage: browserStorage() });
   const syncWindowWidth = () => shell.getState().setWindowWidth(window.innerWidth);
   syncWindowWidth();
@@ -103,6 +105,7 @@ function renderApp(root: HTMLElement) {
       run={run}
       terminal={terminal}
       buildFullText={buildFullText}
+      runDialog={runDialog}
       shell={shell}
       workspace={workspace}
       nav={nav}

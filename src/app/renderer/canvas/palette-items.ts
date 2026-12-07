@@ -46,7 +46,7 @@ const catalog: [NodeType, PaletteGroup, string][] = [
   [
     "gate",
     "People and safety",
-    "Pauses the run to show you its Instruction: Always in every manual run, Conditional only when an agent finds its condition met.",
+    "Pauses the run to show you its Instruction: Always in every run, Conditional only when an agent finds its condition met.",
   ],
 ];
 

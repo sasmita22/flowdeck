@@ -81,6 +81,14 @@ export const producedInFlow = (containers: readonly { nodes: readonly ManifestNo
     container.nodes.flatMap((node) => producedRows(node.settings).map(({ variable }) => variable)),
   );
 
+export const namesAskedAtStart = (
+  variables: readonly Pick<Variable, "name" | "mode">[],
+  produced: readonly string[],
+): string[] =>
+  variables
+    .filter((variable) => variable.mode === "mandatory" && !produced.includes(variable.name))
+    .map(({ name }) => name);
+
 export function orchestratorSkill(
   manifest: OrchestratorManifest,
   scope: ScopeParts,
@@ -100,8 +108,10 @@ export function orchestratorSkill(
   const mandatory = new Set(
     variables.filter((variable) => variable.mode === "mandatory").map(({ name }) => name),
   );
-  const produced = new Set([...producedElsewhere, ...producedInFlow([manifest])]);
-  const askedAtStart = [...mandatory].filter((name) => !produced.has(name));
+  const askedAtStart = namesAskedAtStart(variables, [
+    ...producedElsewhere,
+    ...producedInFlow([manifest]),
+  ]);
 
   const stopInstruction = (nodeId: string) =>
     session
@@ -144,7 +154,7 @@ export function orchestratorSkill(
       case "gate":
         return settings.stopWhen === "conditional"
           ? `hard rule: if ${text(settings.condition)}, stop the run at once: show ${text(settings.instruction)}, ${stopInstruction(node.id)}.`
-          : `if the run's choices say auto mode, go on without asking; otherwise ask in the chat: ${quoted(text(settings.instruction))}, and wait for the answer before going on.`;
+          : `ask in the chat: ${quoted(text(settings.instruction))}, and wait for the answer before going on.`;
       case "loop": {
         const atCap =
           settings.onCap === "ask"
@@ -187,7 +197,11 @@ export function orchestratorSkill(
   };
 
   const startLines = () => [
-    `At the start of the run, record each \`name=value\` of the \`Run choices:\` text with \`${runVariableLine(ws, "<name>", "<value>")}\`; if it refuses, show its reason to the user.`,
+    "Before the first step, read the start block `open` printed, its lines just before `Next steps:`: each names a variable the run was not given.",
+    "",
+    `For each Mandatory variable it says to ask for, ask the user for its value in the chat and record it with \`${runVariableLine(ws, "<name>", "<value>")}\`; if that refuses, show its reason to the user and ask again.`,
+    "",
+    "For each Optional variable it says to confirm, show the user its default, or that it stays unset, and wait for their go-ahead before the first step; if they give another value instead, record it the same way.",
     "",
     ...(askedAtStart.length === 0
       ? []
@@ -212,7 +226,7 @@ export function orchestratorSkill(
       "",
       "Run these steps in order. Agent and Fork steps only hand off: each goes to its agents; never do that work yourself. Do every other step as its line says. Wait for every step's result before the next.",
       "",
-      `The run's choices, if any, are the \`Run choices:\` text after \`/${prefix}:run\`, for example \`Run choices: auto mode, go=true\`. With none, ask at every Always Gate and use the run's variables file, which \`${valuesLine}\` prints.`,
+      `The run's variable values are in its variables file, which \`${valuesLine}\` prints.`,
       "",
       ...(session ? [] : startLines()),
       handoffFolderLine(scope.kind),

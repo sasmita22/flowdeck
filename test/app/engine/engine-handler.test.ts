@@ -1140,6 +1140,40 @@ describe("createEngineHandler", async () => {
       });
     });
 
+    it("answers a build's declared variables from its flow.json", async () => {
+      const variables = [
+        { name: "ticket", type: "text", options: [], mode: "mandatory" },
+        {
+          name: "depth",
+          type: "enum",
+          options: ["quick", "deep"],
+          mode: "optional",
+          default: "quick",
+        },
+        { name: "dryRun", type: "true/false", options: [], mode: "optional", default: false },
+      ] satisfies FlowData["variables"];
+      const handler = diskHandler(
+        onDisk({ [`${ws(builtId)}/${flowDataPath}`]: canonicalJson({ ...flowData, variables }) }),
+      );
+
+      expect(await valueOf(handler, "build-variables", { buildId: builtId })).toEqual(variables);
+    });
+
+    it("answers no variables for a build whose flow.json declares none", async () => {
+      const handler = diskHandler(onDisk());
+
+      expect(await valueOf(handler, "build-variables", { buildId: builtId })).toEqual([]);
+    });
+
+    it("refuses the variables of an unknown build the way it refuses its project", async () => {
+      const handler = diskHandler(onDisk());
+
+      const refusal = await refusalOf(handler, "build-variables", { buildId: "missing" });
+
+      expect(refusal).toBe("No build missing");
+      expect(refusal).toBe(await refusalOf(handler, "build-project", { buildId: "missing" }));
+    });
+
     it("lists entries under a worktree build.json names, and refuses a path outside every worktree", async () => {
       const handler = diskHandler(onDisk());
 

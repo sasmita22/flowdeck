@@ -8,6 +8,7 @@ import { ItemMenu } from "../item-menu.js";
 import type { NavState } from "../nav-store.js";
 import type { RunState } from "../run-store.js";
 import { pageTestIds } from "../test-ids.js";
+import { CommandCopy } from "./command-copy.js";
 
 type Step = WorkspaceRunDetail["steps"][number];
 
@@ -92,19 +93,12 @@ function Resume({ command }: { command: string | null }) {
     );
   }
   return (
-    <div className="fd-page-bar">
-      <code className="fd-hash" data-testid={pageTestIds.runResumeCommand}>
-        {command}
-      </code>
-      <button
-        className="fd-btn"
-        data-testid={pageTestIds.runResumeCopy}
-        title="Copy the command that resumes this run in a terminal"
-        onClick={() => void navigator.clipboard.writeText(command)}
-      >
-        Copy
-      </button>
-    </div>
+    <CommandCopy
+      command={command}
+      commandTestId={pageTestIds.runResumeCommand}
+      copyTestId={pageTestIds.runResumeCopy}
+      copyTitle="Copy the command that resumes this run in a terminal"
+    />
   );
 }
 

@@ -28,7 +28,8 @@ import { withPluginCopies } from "../../src/core/compiler/plugin-copies.js";
 import { verify } from "../fixtures/verify-build.js";
 import { parseFlow, type Flow } from "../../src/core/flow/schema.js";
 import type { Variable } from "../../src/core/flow/variables.js";
-import { checkedValue } from "../../src/core/run/run-variables.js";
+import { checkedValue, missingAtStartLines } from "../../src/core/run/run-variables.js";
+import { runFlags } from "../../src/core/run/run-flags.js";
 import { buildIdentity, buildIdentityFile } from "../../src/core/compiler/build-identity.js";
 import { canonicalJson } from "../../src/core/compiler/canonical-json.js";
 import { listRunSummaries, readRunDetail } from "../../src/core/run/workspace-reader.js";
@@ -328,13 +329,81 @@ describe("flowdeck-workspace-run", () => {
     });
   });
 
-  describe("the run's choices", () => {
-    const capture = () => join(runsFolder(ws), "hub-permission-mode");
+  describe("open with flags", () => {
+    const declared: Variable[] = [
+      { name: "desc", type: "text", options: [], mode: "mandatory" },
+      { name: "use-e2e", type: "true/false", options: [], mode: "optional", default: "false" },
+    ];
+    const variablesFile = (name: string) => `${runFolder(ws, name)}/variables.json`;
+    const outputLines = (result: Result) => result.stdout.split("\n");
+    const refusalOf = (text: string): string => {
+      const parsed = runFlags(text, declared);
+      if (parsed.ok) throw new Error(`${text} parses`);
+      return parsed.reason;
+    };
+
+    beforeEach(async () => {
+      const base = chainedFlow(["Plan", "Build", "Check"], repo.path);
+      await lay(
+        ["Plan", "Build", "Check"],
+        parseFlow({ ...base, settings: { ...base.settings, variables: declared } }),
+      );
+    });
+
+    it("records each flag's typed value in the run's variables.json and keeps the flags out of the brief", () => {
+      const result = open('FD-12 fix crash --desc "Fix login crash, again" --use-e2e true');
+
+      expect(result.status, result.stdout).toBe(0);
+      expect(active()).toBe("FD-12");
+      expect(JSON.parse(readFileSync(variablesFile("FD-12"), "utf8"))).toEqual({
+        desc: "Fix login crash, again",
+        "use-e2e": true,
+      });
+      expect(stateOf("FD-12").brief).toBe("FD-12 fix crash");
+      expect(readFileSync(`${runFolder(ws, "FD-12")}/state.md`, "utf8").split("\n")).toContain(
+        "- Brief: FD-12 fix crash",
+      );
+    });
+
+    it.each(["fix --colour red", "fix --use-e2e maybe", "fix --auto-mode true", "fix --desc"])(
+      "refuses %j with the parser's one-line reason and opens no run",
+      (brief) => {
+        const before = runsListing();
+
+        const result = open(brief);
+
+        expect(result.status).toBe(1);
+        expect(result.stdout).toBe(`${refusalOf(brief)}\n`);
+        expect(runsListing()).toEqual(before);
+      },
+    );
+
+    it("prints what is still missing: the Mandatory value to ask for", () => {
+      const result = open("FD-12 fix crash --use-e2e true");
+
+      expect(result.status, result.stdout).toBe(0);
+      const missing = missingAtStartLines(declared, { "use-e2e": true }, []);
+      expect(missing).toHaveLength(1);
+      expect(outputLines(result)).toEqual(expect.arrayContaining(missing));
+    });
+
+    it("prints the Optional default to confirm when its flag is not given", () => {
+      const result = open("FD-12 fix crash");
+
+      expect(result.status, result.stdout).toBe(0);
+      const missing = missingAtStartLines(declared, {}, []);
+      expect(missing).toHaveLength(2);
+      expect(outputLines(result)).toEqual(expect.arrayContaining(missing));
+    });
+  });
+
+  describe("no built-in auto mode", () => {
     const hubCall = (mode: string) => ({
       ...fixture("pre-tool-use.json"),
       cwd: ws,
       permission_mode: mode,
     });
+    const choicesLine = "Run choices: auto mode";
     const outputLines = (result: Result) => result.stdout.split("\n");
 
     beforeEach(async () => {
@@ -342,96 +411,43 @@ describe("flowdeck-workspace-run", () => {
       mkdirSync(runsFolder(ws), { recursive: true });
     });
 
-    it("records and prints the choices typed in the brief", () => {
-      const result = open("FD-12 fix login. Run choices: auto mode, go=true");
+    it("records no choices and prints no choices line when the brief carries choices text", () => {
+      const result = open(`FD-12 fix login. ${choicesLine}`);
 
-      expect(result.status, result.stderr).toBe(0);
-      expect(stateOf("FD-12").choices).toBe("auto mode, go=true");
-      expect(outputLines(result)).toContain("Run choices: auto mode, go=true");
-    });
-
-    it("records auto mode from the hub's auto permission mode and uses the capture up", () => {
-      expect(guard(hubCall("auto"))).toMatchObject({ status: 0, stdout: "" });
-      expect(existsSync(capture())).toBe(true);
-
-      const result = open("FD-12 fix the login");
-
-      expect(result.status, result.stderr).toBe(0);
-      expect(stateOf("FD-12").choices).toBe("auto mode");
-      expect(outputLines(result)).toContain("Run choices: auto mode");
-      expect(existsSync(capture())).toBe(false);
-    });
-
-    it("records no choices when the brief has none and the hub is not in auto mode", () => {
-      expect(guard(hubCall("default"))).toMatchObject({ status: 0, stdout: "" });
-
-      const result = open("FD-12 fix the login");
-
-      expect(result.status, result.stderr).toBe(0);
+      expect(result.status, result.stdout).toBe(0);
       expect(
         JSON.parse(readFileSync(`${runFolder(ws, "FD-12")}/state.json`, "utf8")),
       ).not.toHaveProperty("choices");
-      expect(result.stdout).not.toContain("Run choices:");
-      expect(existsSync(capture())).toBe(false);
+      expect(outputLines(result)).not.toContain(choicesLine);
     });
 
-    it("gives a captured auto mode to one run only", () => {
-      guard(hubCall("auto"));
-      expect(open("FD-12 fix the login").status).toBe(0);
-      expect(run("close").status).toBe(0);
-
-      expect(open("FD-13 another brief").status).toBe(0);
-
-      expect(stateOf("FD-13").choices).toBeUndefined();
-    });
-
-    it("never denies or prints when it cannot save the hub's permission mode", () => {
-      mkdirSync(capture());
-
+    it("keeps nothing from the hub's auto permission mode", () => {
       expect(guard(hubCall("auto"))).toMatchObject({ status: 0, stdout: "" });
-    });
-
-    it("opens the run and removes the capture when the capture cannot be read", () => {
-      mkdirSync(capture());
 
       const result = open("FD-12 fix the login");
 
-      expect(result.status, result.stderr).toBe(0);
-      expect(stateOf("FD-12").choices).toBeUndefined();
-      expect(existsSync(capture())).toBe(false);
+      expect(result.status, result.stdout).toBe(0);
+      expect(result.stdout).not.toContain("Run choices:");
     });
 
-    it("uses the capture up when it refuses to open a run", () => {
-      guard(hubCall("auto"));
+    it("next prints no choices line", () => {
+      open(`FD-12 fix login. ${choicesLine}`);
 
-      const refused = open("");
-
-      expect(refused.status).not.toBe(0);
-      expect(refused.stdout).toContain("A run needs a brief");
-      expect(existsSync(capture())).toBe(false);
-      expect(open("FD-12 fix the login").status).toBe(0);
-      expect(stateOf("FD-12").choices).toBeUndefined();
+      expect(outputLines(run("next"))).not.toContain(choicesLine);
     });
 
-    it("saves no permission mode while a run is in progress", () => {
-      expect(open("FD-12 fix the login").status).toBe(0);
+    it("the session-start hook prints no choices line", () => {
+      open(`FD-12 fix login. ${choicesLine}`);
       startSession(hub);
 
-      expect(guard(hubCall("auto"))).toMatchObject({ status: 0, stdout: "" });
+      const result = run(
+        "session-start",
+        [],
+        JSON.stringify({ hook_event_name: "SessionStart", source: "startup", session_id: hub }),
+      );
 
-      expect(existsSync(capture())).toBe(false);
-    });
-
-    it("next prints the run's choices", () => {
-      open("FD-12 fix login. Run choices: auto mode");
-
-      expect(outputLines(run("next"))).toContain("Run choices: auto mode");
-    });
-
-    it("next prints no choices for a run without them", () => {
-      open("FD-12 fix the login");
-
-      expect(run("next").stdout).not.toContain("Run choices:");
+      expect(result.status, result.stderr).toBe(0);
+      expect(contextOf(result.stdout).split("\n")).not.toContain(choicesLine);
     });
   });
 
@@ -664,7 +680,7 @@ describe("flowdeck-workspace-run", () => {
           ["Plan", "Build", "Check"],
           withVariables(chainedFlow(["Plan", "Build", "Check"], repo.path)),
         );
-        open("FD-12 fix login. Run choices: go=true");
+        open("FD-12 fix login");
         startSession(hub);
       });
 
@@ -1344,22 +1360,15 @@ describe("flowdeck-workspace-run", () => {
       expect(starts[0]?.["env"]).toStrictEqual({
         FD_SESSION_BETA_TMUX: beta,
         CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
+        CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1",
       });
       expect(stateOf("FD-12").sessions?.["alpha"]).toEqual({ name: alpha, sessionId });
       expect(stateOf("FD-12").hubName).toBe("hub-name");
       expect(linesIn("prompts.jsonl")).toEqual([
         {
           name: alpha,
-          prompt: `/${flowContainer("alpha")?.prefix ?? ""}:run Run choices: auto mode`,
+          prompt: `/${flowContainer("alpha")?.prefix ?? ""}:run`,
         },
-      ]);
-    });
-
-    it("prompts the bare run command into a container of a run without choices", () => {
-      expect(start("alpha").status).toBe(0);
-
-      expect(linesIn("prompts.jsonl")).toEqual([
-        { name: alpha, prompt: `/${flowContainer("alpha")?.prefix ?? ""}:run` },
       ]);
     });
 
@@ -2049,7 +2058,7 @@ describe("flowdeck-workspace-run", () => {
           });
         });
 
-        it("follows a value recorded with variable from the run's choices", () => {
+        it("follows a value recorded with variable", () => {
           expect(run("variable", ["fix", "true"]).status).toBe(0);
           endedIn(review, "s-alpha");
 
@@ -2239,6 +2248,11 @@ describe("flowdeck-workspace-run", () => {
             .filter(Boolean)
             .map((line) => (JSON.parse(line) as { argv: string[] }).argv)
         : [];
+    const startEnvs = () =>
+      readFileSync(join(bin, "starts.jsonl"), "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => (JSON.parse(line) as { env: Record<string, string> }).env);
     const resumeHub = () =>
       run(
         "session-start",
@@ -2337,7 +2351,7 @@ describe("flowdeck-workspace-run", () => {
 
       expect(result.status, result.stderr).toBe(0);
       expect(contextOf(result.stdout)).not.toContain("Could not");
-      expect(contextOf(result.stdout).split("\n")).toContain("Run choices: auto mode");
+      expect(contextOf(result.stdout).split("\n")).not.toContain("Run choices: auto mode");
       const prefixOf = (slug: string) =>
         (
           JSON.parse(readFileSync(join(ws, "flow.json"), "utf8")) as {
@@ -2351,10 +2365,10 @@ describe("flowdeck-workspace-run", () => {
             .map((line) => JSON.parse(line) as { name: string; prompt: string })
         : [];
       expect(prompts.filter((each) => each.name === names.alpha)).toEqual([
-        { name: names.alpha, prompt: `/${prefixOf("alpha")}:run Run choices: auto mode` },
+        { name: names.alpha, prompt: `/${prefixOf("alpha")}:run` },
       ]);
       expect(prompts.filter((each) => each.name === names.beta)).toEqual([
-        { name: names.beta, prompt: `/${prefixOf("beta")}:run Run choices: auto mode` },
+        { name: names.beta, prompt: `/${prefixOf("beta")}:run` },
       ]);
       expect(stateOf("FD-12").status).toBe("running");
       expect(stateOf("FD-12").parked ?? []).toEqual([]);
@@ -2363,6 +2377,7 @@ describe("flowdeck-workspace-run", () => {
       const argv = started[0] ?? [];
       expect(argv[argv.indexOf("--resume") + 1]).toBe("s-alpha");
       expect(argv[argv.indexOf("--name") + 1]).toBe(names.alpha);
+      expect(startEnvs()[0]).toMatchObject({ CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" });
       expect(alive(names.alpha)).toBe(true);
       expect(panePid(names.beta)).toBe(betaPane);
       expect(alive(names.gamma)).toBe(false);
@@ -2628,9 +2643,7 @@ describe("flowdeck-workspace-run", () => {
         expect(result.status, result.stderr).toBe(0);
         expect(again.status, again.stderr).toBe(0);
         expect(contextOf(result.stdout)).not.toContain("Could not");
-        expect(alphaPrompts()).toEqual([
-          { name: names.alpha, prompt: `/${alphaPrefix}:run Run choices: auto mode` },
-        ]);
+        expect(alphaPrompts()).toEqual([{ name: names.alpha, prompt: `/${alphaPrefix}:run` }]);
         expect(stateOf("FD-12").parked ?? []).toEqual([]);
         expect(starts()).toEqual([]);
       });

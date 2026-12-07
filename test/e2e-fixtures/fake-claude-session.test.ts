@@ -405,20 +405,23 @@ describe("the fake Claude session", () => {
     const dispatched = (events: HookEvent[]) =>
       events.filter((event) => event.hook_event_name === "PreToolUse").map(labelOf);
 
-    it("takes the path the run's choices pick over the run's variables", async () => {
+    it.each([
+      [true, "PreToolUse y"],
+      [false, "PreToolUse n"],
+    ])("takes the path the run's variables pick for go=%s", async (go, taken) => {
+      const events = await runFake(branchFlow(), {}, { values: { go } });
+
+      expect(dispatched(events)).toEqual([taken]);
+    });
+
+    it("reads no value from choices text in its prompt", async () => {
       const events = await runFake(
         branchFlow(),
         {},
         { prompt: "/fork:run Run choices: auto mode, go=true", values: { go: false } },
       );
 
-      expect(dispatched(events)).toEqual(["PreToolUse y"]);
-    });
-
-    it("takes the path the run's variables pick when the run has no choices", async () => {
-      const events = await runFake(branchFlow(), {}, { values: { go: true } });
-
-      expect(dispatched(events)).toEqual(["PreToolUse y"]);
+      expect(dispatched(events)).toEqual(["PreToolUse n"]);
     });
 
     it.each([
@@ -437,25 +440,16 @@ describe("the fake Claude session", () => {
   describe("a session Always Gate", () => {
     const settled = () => new Promise((done) => setTimeout(done, 500));
 
-    it("stops and pauses without auto mode in the run's choices", async () => {
-      const events = await runFake(alwaysGateFlow());
-      await settled();
+    it.each([["/fork:run"], ["/fork:run Run choices: auto mode"]])(
+      "stops and asks before the next step when prompted %s",
+      async (prompt) => {
+        const events = await runFake(alwaysGateFlow(), {}, { prompt });
+        await settled();
 
-      expect(
-        events.filter((event) => event.hook_event_name !== "UserPromptSubmit").map(labelOf),
-      ).toEqual(["Stop"]);
-    });
-
-    it("goes on in auto mode", async () => {
-      const events = await runFake(
-        alwaysGateFlow(),
-        {},
-        { prompt: "/fork:run Run choices: auto mode" },
-      );
-
-      expect(
-        events.filter((event) => event.hook_event_name !== "UserPromptSubmit").map(labelOf),
-      ).toEqual(["PreToolUse a", "PostToolUse a", "Stop"]);
-    });
+        expect(
+          events.filter((event) => event.hook_event_name !== "UserPromptSubmit"),
+        ).toMatchObject([{ hook_event_name: "Stop", last_assistant_message: "Check it" }]);
+      },
+    );
   });
 });

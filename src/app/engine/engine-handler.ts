@@ -25,6 +25,7 @@ import {
   type BuildResume,
 } from "../../core/compiler/build-version.js";
 import { hookCommand, shellQuote } from "../../core/compiler/hook-settings.js";
+import { flowDataPath, flowDataSchema, type FlowData } from "../../core/compiler/flow-data.js";
 import { manifestFiles } from "../../core/compiler/record.js";
 import { plainProblems, type Problem } from "../../core/compiler/problems.js";
 import { diagnoseConnectors, type DoctorReport } from "../../core/doctor/connectors.js";
@@ -1117,6 +1118,14 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
     });
   };
 
+  const buildVariables = async (buildId: string): Promise<NonNullable<FlowData["variables"]>> => {
+    const dir = workspaceDir(options.home, (await diskBuild(buildId)).id);
+    const flow = flowDataSchema.parse(
+      JSON.parse(await options.fs.readFile(`${dir}/${flowDataPath}`)),
+    );
+    return flow.variables ?? [];
+  };
+
   const buildEntries = async ({
     buildId,
     path,
@@ -1460,6 +1469,8 @@ export function createEngineHandler(options: EngineHandlerOptions): EngineHandle
           return parsedAnswer(request, buildIdPayload, ({ buildId }) => buildTree(buildId));
         case "build-project":
           return parsedAnswer(request, buildIdPayload, ({ buildId }) => buildProject(buildId));
+        case "build-variables":
+          return parsedAnswer(request, buildIdPayload, ({ buildId }) => buildVariables(buildId));
         case "build-entries":
           return parsedAnswer(request, buildEntriesPayload, (payload) => buildEntries(payload));
         case "pending-build-tree":

@@ -9,6 +9,7 @@ import {
   containerHubLine,
   containerStartLine,
   flowdeckPluginFiles,
+  runVariablesLine,
 } from "../../../src/core/compiler/flowdeck-plugin.js";
 import {
   hookSettings,
@@ -1077,6 +1078,261 @@ describe("emit per container", () => {
         expect(fileAt(files, path), path).not.toContain("## Connected sessions");
       }
       expect(json(files, "manifest.json")).not.toHaveProperty("connections");
+    });
+  });
+
+  describe("the Workspace map", () => {
+    const sharedHeading = "# For every session in this workspace";
+    const hubHeading = "# For the hub only";
+    const mapHeadings = [
+      "## Workspace files",
+      "## Changing run state",
+      "## Run variables",
+      "## Before acting",
+      "## Repos",
+      "## The hub",
+    ];
+    const hubLine =
+      "- Only this session talks to the user: raise every issue the sessions send here, coordinate the user and all sessions, and send each decision back to the session with SendMessage, addressed to the name in its tmux variable below";
+    const hubSendLine =
+      "- Send each message only to the name in the variable given for its session. If a send fails, never send it to another address, even one ListAgents shows: write the failed send and the message into your output, and end your turn if you cannot go on without it.";
+
+    const connectedTwo = (): Flow => ({
+      ...twoSessionWorkflow(),
+      connections: [{ id: "c1", between: ["session-1", "session-2"] }],
+    });
+    const oneRepo = () =>
+      sessionsWorkflow([
+        { name: "android", repo: "/repos/app", branch: "main" },
+        { name: "ios", repo: "/repos/app", branch: "main" },
+      ]);
+    const declaring = (input: Flow): Flow => ({
+      ...input,
+      settings: {
+        ...input.settings,
+        variables: [
+          { name: "ticket", type: "text", options: [], mode: "mandatory" },
+          { name: "ship", type: "true/false", options: [], mode: "optional", default: "false" },
+          { name: "size", type: "enum", options: ["s", "m"], mode: "optional", default: "m" },
+        ],
+      },
+    });
+    const cutFrom = async (input: Flow, branchCreated: boolean, base: string) => {
+      const result = await layDown(input, {
+        home,
+        workspace: {
+          id: "b-login",
+          name: "fix-login",
+          repo: null,
+          base: null,
+          branch: null,
+          branchCreated: null,
+          branches: {
+            android: { branch: "flowdeck/fix-login-android", branchCreated, base },
+            ios: { branch: "flowdeck/fix-login-ios", branchCreated, base },
+          },
+          runLogScript,
+          workspaceRunScript,
+        },
+      });
+      expect(result.ok).toBe(true);
+      return result.ok ? result.files : [];
+    };
+
+    const workspaceText = async (input?: Flow) =>
+      fileAt(await laidDown(input), "workspace/CLAUDE.md");
+    const sharedPart = (text: string) => {
+      const start = text.indexOf(`${sharedHeading}\n`);
+      const end = text.indexOf(`\n${hubHeading}\n`);
+      expect(start, sharedHeading).toBe(0);
+      expect(end, hubHeading).toBeGreaterThan(start);
+      return text.slice(start, end);
+    };
+    const hubPart = (text: string) => {
+      const start = text.indexOf(`\n${hubHeading}\n`);
+      expect(start, hubHeading).toBeGreaterThan(-1);
+      return text.slice(start);
+    };
+    const section = (text: string, heading: string) => {
+      const lines = sharedPart(text).split("\n");
+      const start = lines.indexOf(heading);
+      expect(start, heading).toBeGreaterThan(-1);
+      const rest = lines.slice(start + 1);
+      const end = rest.findIndex((line) => line.startsWith("#"));
+      return rest.slice(0, end === -1 ? undefined : end).join("\n");
+    };
+
+    it("opens workspace/CLAUDE.md with the part for every session, then the part for the hub only", async () => {
+      const text = await workspaceText();
+
+      expect(text.startsWith(`${sharedHeading}\n`)).toBe(true);
+      expect(text.split("\n").filter((line) => line === sharedHeading)).toHaveLength(1);
+      expect(text.split("\n").filter((line) => line === hubHeading)).toHaveLength(1);
+      expect(text.indexOf(hubHeading)).toBeGreaterThan(text.indexOf(sharedHeading));
+    });
+
+    it("holds every map section in the shared part, in order", async () => {
+      const lines = sharedPart(await workspaceText()).split("\n");
+      const at = mapHeadings.map((heading) => lines.indexOf(heading));
+
+      expect(at.every((index) => index > 0)).toBe(true);
+      expect([...at].sort((a, b) => a - b)).toEqual(at);
+    });
+
+    it("names every workspace file and its role, and each container's plugin folder reached as ${CLAUDE_PLUGIN_ROOT}", async () => {
+      const files = section(await workspaceText(), "## Workspace files");
+
+      for (const name of [
+        "flow.json",
+        "manifest.json",
+        "state.json",
+        "events.jsonl",
+        "build-report.json",
+        "variables.json",
+        "runs/",
+        "workspace/plugin/",
+        "sessions/android/plugin/",
+        "sessions/ios/plugin/",
+        "${CLAUDE_PLUGIN_ROOT}",
+      ]) {
+        expect(files, name).toContain(name);
+      }
+      expect(files).toMatch(/agents/);
+      expect(files).toMatch(/skills/);
+    });
+
+    it("says run state changes only through the run command", async () => {
+      const changing = section(await workspaceText(), "## Changing run state");
+
+      expect(changing).toMatch(/flowdeck-workspace-run|flowdeck:run/);
+      expect(changing).toMatch(/\bonly\b/i);
+    });
+
+    it("says how to read and write run variables and what {{name}} means", async () => {
+      const variables = section(await workspaceText(), "## Run variables");
+
+      expect(variables).toContain(runVariablesLine(dir));
+      expect(variables).toMatch(/\bvariable\b/);
+      expect(variables).toContain("{{name}}");
+    });
+
+    it("lists every declared variable with its type, Mandatory or Optional, and its default", async () => {
+      const lines = section(
+        await workspaceText(declaring(twoSessionWorkflow())),
+        "## Run variables",
+      )
+        .split("\n")
+        .filter((line) => line.startsWith("- "));
+      const lineOf = (name: string) => lines.find((line) => line.includes(`\`${name}\``)) ?? "";
+
+      expect(lineOf("ticket")).toContain("text");
+      expect(lineOf("ticket")).toMatch(/mandatory/i);
+      expect(lineOf("ship")).toContain("true/false");
+      expect(lineOf("ship")).toMatch(/optional/i);
+      expect(lineOf("ship")).toContain("false");
+      expect(lineOf("size")).toContain("enum");
+      expect(lineOf("size")).toMatch(/optional/i);
+      expect(lineOf("size")).toMatch(/\bm\b/);
+    });
+
+    it("says what to check before acting: session states, the run's state and its variables file", async () => {
+      const before = section(await workspaceText(), "## Before acting");
+
+      expect(before).toMatch(/session states|FD_SESSION_STATES/i);
+      expect(before).toContain("state.json");
+      expect(before).toContain("variables.json");
+    });
+
+    it("counts two repos and gives each its path, branch, worktree and container", async () => {
+      const repos = section(await workspaceText(), "## Repos");
+
+      expect(repos).toMatch(/\b2 repos\b/i);
+      for (const [slug, repo, base] of [
+        ["android", "/repos/android", "main"],
+        ["ios", "/repos/ios", "develop"],
+      ] as const) {
+        expect(repos, slug).toContain(repo);
+        expect(repos, slug).toContain(`${dir}/${slug}`);
+        expect(repos, slug).toContain(`new from ${base}`);
+        expect(repos, slug).toContain(slug);
+      }
+    });
+
+    it("counts one repo shared by two containers once, with both containers and their worktrees under it", async () => {
+      const repos = section(await workspaceText(oneRepo()), "## Repos");
+
+      expect(repos).toMatch(/\b1 repo\b/i);
+      expect(repos.split("/repos/app")).toHaveLength(2);
+      const after = repos.slice(repos.indexOf("/repos/app"));
+      for (const slug of ["android", "ios"]) {
+        expect(after, slug).toContain(`${dir}/${slug}`);
+        expect(after, slug).toContain(slug);
+      }
+    });
+
+    it("names the base each container's cut used, as the manifest records it", async () => {
+      const files = await cutFrom(oneRepo(), true, "develop");
+      const repos = section(fileAt(files, "workspace/CLAUDE.md"), "## Repos");
+
+      expect(repos).toContain("new from develop");
+      expect(repos).not.toMatch(/new from (?!develop)/);
+    });
+
+    it("names an existing branch as existing", async () => {
+      const files = await cutFrom(oneRepo(), false, "develop");
+      const repos = section(fileAt(files, "workspace/CLAUDE.md"), "## Repos");
+
+      expect(repos).toContain("existing");
+      expect(repos).not.toContain("new from");
+    });
+
+    it("says what the hub is, its job, and what container sessions do in return", async () => {
+      const hub = section(await workspaceText(), "## The hub");
+
+      expect(hub).toMatch(/hub/i);
+      expect(hub).toContain("SendMessage");
+      expect(hub.split("\n").filter((line) => line.startsWith("- ")).length).toBeGreaterThan(1);
+    });
+
+    it("names no path outside its own workspace and its repos", async () => {
+      const shared = sharedPart(await workspaceText(oneRepo()));
+      const paths = [...shared.matchAll(/(?:^|[\s`'"(])(\/[^\s`'")]+)/g)].map(([, path]) => path);
+
+      expect(paths.length).toBeGreaterThan(0);
+      expect(
+        paths.filter(
+          (path) => path !== dir && !path?.startsWith(`${dir}/`) && !path?.startsWith("/repos/app"),
+        ),
+      ).toEqual([]);
+    });
+
+    it("keeps every hub line, the session list, session states and connected sessions in the hub-only part, standard rules last", async () => {
+      const text = await workspaceText(connectedTwo());
+      const hub = hubPart(text);
+      const order = [
+        hubHeading,
+        hubLine,
+        hubSendLine,
+        "## Session containers",
+        "## Session states",
+        "## Connected sessions",
+        "## Standard rules",
+      ].map((line) => hub.split("\n").indexOf(line));
+
+      expect(order.every((index) => index > -1)).toBe(true);
+      expect([...order].sort((a, b) => a - b)).toEqual(order);
+      for (const line of [hubLine, hubSendLine, "## Session containers", "## Session states"]) {
+        expect(sharedPart(text), line).not.toContain(line);
+      }
+      expect(summaryOf(text).after).toBe("");
+    });
+
+    it.each(["android", "ios"])("leaves %s's own CLAUDE.md without either part", async (slug) => {
+      const text = fileAt(await laidDown(), `sessions/${slug}/CLAUDE.md`);
+
+      expect(text.startsWith("# Build ")).toBe(true);
+      expect(text).not.toContain(sharedHeading);
+      expect(text).not.toContain(hubHeading);
     });
   });
 

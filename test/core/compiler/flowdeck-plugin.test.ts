@@ -9,6 +9,7 @@ import {
   runVariablesLine,
   flowdeckPluginFiles,
 } from "../../../src/core/compiler/flowdeck-plugin.js";
+import type { Variable } from "../../../src/core/flow/variables.js";
 import {
   hookSettings,
   sessionStatesVariable,
@@ -19,7 +20,8 @@ const ws = "/fd-home/workspaces/b-login";
 const workspaceRunScript = "module.exports = 'workspace run';\n";
 const runLogScript = "module.exports = 'run log';\n";
 
-const files = () => flowdeckPluginFiles(ws, { workspaceRunScript, runLogScript });
+const files = (variables: Variable[] = []) =>
+  flowdeckPluginFiles(ws, { workspaceRunScript, runLogScript }, variables);
 
 const plugin = ".claude/skills/flowdeck";
 const commands = ["run", "status", "stop", "help", "edit"];
@@ -153,20 +155,59 @@ describe("flowdeckPluginFiles", () => {
       }
     });
 
-    it("tells the hub to apply the run's choices that open or next print", () => {
-      expect(skill("run")).toContain(
-        "If `open` or `next` prints a `Run choices: …` line, those are the run's choices: apply them to the workspace container's Gates and Branches as its orchestrator skill words the `Run choices:` text.",
-      );
+    it("describes the run command as a brief followed by one flag per variable", () => {
+      expect(skill("run")).toContain("/flowdeck:run <brief> --<name> <value>");
     });
 
-    it("tells the hub to record each name=value of the run's choices with the variable mode", () => {
-      const line =
-        skill("run")
-          .split("\n")
-          .find((each) => each.includes(`${script} variable "${ws}"`)) ?? "";
+    it("hands open the raw arguments, flags included, on their own line of the heredoc", () => {
+      expect(skill("run")).toContain(`${script} open "${ws}" <<'BRIEF'\n$ARGUMENTS\nBRIEF`);
+    });
 
-      expect(line).toContain("Run choices:");
-      expect(line).toContain("name=value");
+    it("never mentions run choices or auto mode in the run skill", () => {
+      expect(skill("run")).not.toMatch(/run choices|auto mode|auto-mode|name=value/i);
+    });
+
+    describe("the help skill's run flags", () => {
+      const declared: Variable[] = [
+        { name: "ticket", type: "text", options: [], mode: "mandatory" },
+        { name: "env", type: "enum", options: ["dev", "prod"], mode: "optional", default: "dev" },
+        { name: "use-e2e", type: "true/false", options: [], mode: "optional" },
+      ];
+      const help = (variables: Variable[]) =>
+        files(variables).find((file) => file.path === `${plugin}/skills/help/SKILL.md`)?.content ??
+        "";
+      const flagLine = (name: string) =>
+        help(declared)
+          .split("\n")
+          .find((line) => line.includes(`--${name} `)) ?? "";
+
+      it("lists one flag per declared variable, with its type and whether it is Mandatory", () => {
+        expect(flagLine("ticket")).toContain("text");
+        expect(flagLine("ticket")).toContain("Mandatory");
+        expect(flagLine("use-e2e")).toContain("true/false");
+        expect(flagLine("use-e2e")).toContain("Optional");
+      });
+
+      it("gives an Optional flag's default", () => {
+        expect(flagLine("env")).toContain("enum");
+        expect(flagLine("env")).toContain("Optional");
+        expect(flagLine("env")).toContain("dev");
+      });
+
+      it("lists each declared variable's flag once", () => {
+        for (const { name } of declared) {
+          expect(
+            help(declared)
+              .split("\n")
+              .filter((line) => line.includes(`--${name} `)),
+            name,
+          ).toHaveLength(1);
+        }
+      });
+
+      it("lists no flag when no variable is declared", () => {
+        expect(help([])).not.toMatch(/--[a-z]/i);
+      });
     });
 
     describe("the run skill and the session containers", () => {
