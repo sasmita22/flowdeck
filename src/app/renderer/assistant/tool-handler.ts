@@ -30,6 +30,7 @@ import {
   updateSettings,
   type Command,
 } from "../canvas/commands.js";
+import { branchHeights } from "../canvas/frames.js";
 import { tidyMoves } from "../canvas/layout.js";
 import {
   defaultCanvasSize,
@@ -96,7 +97,7 @@ export function createToolHandler({
   let askGroup: Command | undefined;
 
   const layoutOf = (flow: Flow) =>
-    tidyMoves(flow, canvas.getState().canvasSize ?? defaultCanvasSize);
+    tidyMoves(flow, canvas.getState().canvasSize ?? defaultCanvasSize, canvas.getState().libraries);
 
   const bumpFit = () => canvas.setState(({ fitSeq }) => ({ fitSeq: fitSeq + 1 }));
 
@@ -117,10 +118,11 @@ export function createToolHandler({
         const { type, label, parent, settings } = edit;
         const container = flow.containers.find(({ id }) => id === parent)?.id;
         const body = container === undefined ? parent : undefined;
+        const heights = branchHeights(flow, canvas.getState().libraries);
         const position =
           container === undefined
-            ? placeNode(flow, type, firstPosition, body)
-            : placeInContainer(flow, type, container);
+            ? placeNode(flow, type, firstPosition, heights, body)
+            : placeInContainer(flow, type, container, heights);
         const node = { id: nodeId, type, label, position, settings };
         return {
           command: addNode(

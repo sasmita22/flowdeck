@@ -21,6 +21,7 @@ import { checkEdit, editProblems, newProblems } from "../../../../src/core/flow/
 import {
   libraryLabelFor,
   loopReason,
+  unknownLibraries,
   type BlueprintKind,
   type LibraryLookup,
 } from "../../../../src/core/flow/libraries.js";
@@ -29,6 +30,7 @@ import type { Variable } from "../../../../src/core/flow/variables.js";
 import {
   agent,
   agentInstructions,
+  branch,
   flow,
   flowSettings,
   output,
@@ -37,7 +39,11 @@ import {
   trigger,
   workspaceContainer,
 } from "../../../fixtures/flow-builders.js";
-import { boundsOf, flowContainerBounds } from "../../../../src/app/renderer/canvas/frames.js";
+import {
+  boundsOf,
+  flowContainerBounds,
+  nodeWidth,
+} from "../../../../src/app/renderer/canvas/frames.js";
 
 vi.mock("../../../../src/app/renderer/canvas/layout.js", async (importOriginal) => {
   const actual =
@@ -198,7 +204,7 @@ describe("tool handler edits", () => {
     });
     expect(added?.id).toBe("agent-2");
     if (added === undefined) return;
-    expect(placeNode(before, "agent", added.position)).toEqual(added.position);
+    expect(placeNode(before, "agent", added.position, new Map())).toEqual(added.position);
     expect(result).toEqual({
       ok: true,
       nodeId: "agent-2",
@@ -615,8 +621,8 @@ describe("tool handler and session containers", () => {
     const after = canvas.getState().flow;
     const added = after.nodes.find(({ id }) => id === "agent-1");
     if (added === undefined) return expect.fail("agent-1 was not added");
-    const bounds = boundsOf(added);
-    const workspace = flowContainerBounds(after, "workspace-1");
+    const bounds = boundsOf(added, new Map());
+    const workspace = flowContainerBounds(after, "workspace-1", new Map());
     expect(
       bounds.left < workspace.right &&
         workspace.left < bounds.right &&
@@ -740,12 +746,13 @@ describe("tool handler before the canvas is ready", () => {
 describe("tool handler tidy", () => {
   const defaultSize = { width: 1600, height: 1000 };
 
-  const tidied = async (from: Flow) => moveNodes(await tidyMoves(from, defaultSize)).do(from);
+  const tidied = async (from: Flow) =>
+    moveNodes(await tidyMoves(from, defaultSize, unknownLibraries)).do(from);
 
   type Canvas = Awaited<ReturnType<typeof setup>>["canvas"];
 
   const settled = async (canvas: Canvas) => {
-    await tidyMoves(canvas.getState().flow, defaultSize);
+    await tidyMoves(canvas.getState().flow, defaultSize, unknownLibraries);
     await new Promise((resolve) => setTimeout(resolve, 50));
   };
 
@@ -1045,6 +1052,39 @@ describe("tool handler and library nodes", () => {
 
   const messagesOf = (result: Record<string, unknown>) =>
     (result["problems"] as { message: string }[]).map(({ message }) => message);
+
+  it("add_node places a node clear of a Branch grown by a library's enum Output", async () => {
+    const { call, canvas } = await setup();
+    const kinds: Variable = {
+      name: "kind",
+      type: "enum",
+      options: ["bug", "feature", "chore", "docs", "test", "perf"],
+      mode: "mandatory",
+      role: "output",
+    };
+    canvas.getState().setLibraries([{ ...review, outputs: [kinds] }], "flow-1");
+    canvas.getState().load(
+      flow(
+        [
+          { ...branch("B", "review-kind"), position: { x: 80, y: 20 } },
+          {
+            ...use,
+            position: { x: 600, y: 400 },
+            settings: { ...use.settings, outputs: { kind: "review-kind" } },
+          },
+        ],
+        [],
+        { ...flowSettings, variables: [] },
+        { containers: [] },
+      ),
+    );
+
+    await call("add_node", { type: "agent", label: "Next" });
+
+    const added = canvas.getState().flow.nodes.find(({ id }) => id === "agent-1");
+    const width = nodeWidth({ type: "branch", label: "B", sub: "review-kind" });
+    expect(added?.position).toEqual({ x: 80 + width + 48, y: 80 });
+  });
 
   it("read_blueprint does not report a known library as missing", async () => {
     const { call, canvas } = await setup();

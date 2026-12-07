@@ -13,6 +13,7 @@ import {
 } from "../../../../src/app/renderer/canvas/view.js";
 import {
   bodyFrameBounds,
+  branchHeights,
   containerText,
   flowContainerBounds,
   sideLabelSpan,
@@ -27,7 +28,7 @@ import {
   type NodeType,
   type Wire,
 } from "../../../../src/core/flow/schema.js";
-import type { LibraryLookup } from "../../../../src/core/flow/libraries.js";
+import { unknownLibraries, type LibraryLookup } from "../../../../src/core/flow/libraries.js";
 import { flowContainerOf, flowIn, flowOut } from "../../../../src/core/flow/structure.js";
 import { featureLibrary, wrappedFeatureLibrary } from "../../../fixtures/feature-library.js";
 import {
@@ -47,7 +48,7 @@ import {
   wire,
   workspaceContainer,
 } from "../../../fixtures/flow-builders.js";
-import { libraryOf } from "../../../fixtures/known-library.js";
+import { libraryGiving, libraryOf, reviewUse } from "../../../fixtures/known-library.js";
 import {
   box,
   canvas,
@@ -1274,12 +1275,12 @@ describe("toViewEdges routes wires that leave their row", () => {
     current.nodes
       .filter((node) => node.type === "loop")
       .filter((scope) => !within(current, source, scope.id) && !within(current, target, scope.id))
-      .map((scope) => bodyFrameBounds(current, scope));
+      .map((scope) => bodyFrameBounds(current, scope, branchHeights(current, unknownLibraries)));
 
   const frameOf = (current: Flow, id: string): Bounds => {
     const container = flowContainerOf(current, id);
     if (container === undefined) throw new Error(`${id} is in no frame`);
-    return flowContainerBounds(current, container.id);
+    return flowContainerBounds(current, container.id, branchHeights(current, unknownLibraries));
   };
 
   const labelGap = 4;
@@ -1547,10 +1548,10 @@ describe("toViewEdges routes wires that leave their row", () => {
       const frames = new Set(current.containers.map(({ id }) => id));
       const middle = ({ top, bottom }: Bounds) => (top + bottom) / 2;
       const from = frames.has(wire.from.node)
-        ? flowContainerBounds(current, wire.from.node)
+        ? flowContainerBounds(current, wire.from.node, branchHeights(current, unknownLibraries))
         : box(boxes, wire.from.node);
       const to = frames.has(wire.to.node)
-        ? flowContainerBounds(current, wire.to.node)
+        ? flowContainerBounds(current, wire.to.node, branchHeights(current, unknownLibraries))
         : box(boxes, wire.to.node);
       return {
         source: { x: from.right, y: frames.has(wire.from.node) ? middle(from) : from.top + 24 },
@@ -1564,7 +1565,7 @@ describe("toViewEdges routes wires that leave their row", () => {
         .map(([, bounds]) => bounds),
       ...current.nodes
         .filter((node) => node.type === "loop")
-        .map((scope) => bodyFrameBounds(current, scope)),
+        .map((scope) => bodyFrameBounds(current, scope, branchHeights(current, unknownLibraries))),
     ];
 
     const containerWires = (current: Flow) => {
@@ -1723,5 +1724,76 @@ describe("toViewEdges routes wires that leave their row", () => {
     for (let run = 0; run < 20; run += 1) toViewEdges(current);
 
     expect((performance.now() - started) / 20).toBeLessThan(8);
+  });
+});
+
+describe("toViewEdges with a grown Branch", () => {
+  const eight = ["a", "b", "c", "d", "e", "f", "g", "h"];
+  const reviewOptions = ["bug", "feature", "chore"];
+  const libraries = libraryGiving([
+    { name: "kind", type: "enum", options: reviewOptions, mode: "optional", role: "output" },
+  ]);
+  const at = <N extends object>(node: N, x: number, y: number) => ({ ...node, position: { x, y } });
+
+  const session = (nodes: { id: string }[], wires: unknown[]): Flow =>
+    flow(
+      nodes,
+      wires,
+      {
+        ...flowSettings,
+        variables: [
+          { name: "eight", type: "enum", options: eight, mode: "optional", role: "internal" },
+        ],
+      },
+      { containers: [sessionContainer(nodes.map(({ id }) => id))] },
+    );
+
+  const routedPoints = (current: Flow, lookup: LibraryLookup = unknownLibraries): Point[] => {
+    const [edge] = toViewEdges(current, [], {}, lookup);
+    expect(edge?.type).toBe("routed");
+    return edge?.data !== undefined && "points" in edge.data ? edge.data.points : [];
+  };
+
+  it("starts a routed wire from the 8th exit 122 below the Branch's top", () => {
+    const current = session(
+      [at(branch("B", "eight"), 300, 0), at(agent("X"), 0, 300), at(agent("Z"), 700, 300)],
+      [wire("B", "h", "X", "in")],
+    );
+    expect(routedPoints(current)[0]).toEqual({ x: 300 + 116, y: 122 });
+  });
+
+  it("ends a wire routed back into a grown Branch at its middle", () => {
+    const current = session(
+      [at(branch("B", "eight"), 0, 0), at(agent("A"), 400, 0)],
+      [thenWire("A", "B")],
+    );
+    expect(routedPoints(current).at(-1)).toEqual({ x: 0, y: 73 });
+  });
+
+  it("ends a wire routed from a session frame into a grown Branch at its middle", () => {
+    const current = flow(
+      [at(agent("A"), 0, 0), at(agent("X"), 350, 20), at(branch("B", "eight"), 600, 0)],
+      [thenWire("session-1", "B")],
+      {
+        ...flowSettings,
+        variables: [
+          { name: "eight", type: "enum", options: eight, mode: "optional", role: "internal" },
+        ],
+      },
+      { containers: [sessionContainer(["A"])] },
+    );
+    expect(routedPoints(current).at(-1)).toEqual({ x: 600, y: 73 });
+  });
+
+  it("grows a Branch reading a library's enum Output for the wires into it", () => {
+    const current = session(
+      [
+        at(branch("B", "review-kind"), 0, 0),
+        at(agent("A"), 400, 0),
+        at(reviewUse("review", { kind: "review-kind" }), 0, 400),
+      ],
+      [thenWire("A", "B")],
+    );
+    expect(routedPoints(current, libraries).at(-1)).toEqual({ x: 0, y: 38 });
   });
 });

@@ -4,6 +4,7 @@ import {
   BAR_LABEL_RESERVE,
   bodyFrameBounds,
   boundsOf,
+  branchHeights,
   FRAME_PADDING,
   flowContainerBounds,
   labelledBounds,
@@ -17,12 +18,15 @@ import {
   selectNodeIssues,
   type CanvasState,
 } from "../../../../src/app/renderer/canvas/store.js";
+import { unknownLibraries, type LibraryLookup } from "../../../../src/core/flow/libraries.js";
 import type { Flow, Node } from "../../../../src/core/flow/schema.js";
 import { flowContainerOf } from "../../../../src/core/flow/structure.js";
 import { featureLibrary } from "../../../fixtures/feature-library.js";
+import { libraryGiving, reviewUse } from "../../../fixtures/known-library.js";
 import {
   agent,
   bareFlow,
+  branch,
   flow,
   flowSettings,
   fork,
@@ -51,6 +55,8 @@ import {
 } from "./canvas-geometry.js";
 
 const canvasWidths = [860, 1000, 1200, 1400, 1600];
+
+const heightsIn = (current: Flow) => branchHeights(current, unknownLibraries);
 
 const steps = (count: number) => Array.from({ length: count }, (_, index) => `s${index + 1}`);
 
@@ -131,7 +137,7 @@ const frameIntruders = (current: Flow): string[] => {
   const boxes = drawnBoxes(current);
   const frames = current.nodes.filter((node) => node.type === "loop");
   return frames.flatMap((frame) => {
-    const bounds = bodyFrameBounds(current, frame);
+    const bounds = bodyFrameBounds(current, frame, heightsIn(current));
     return current.nodes
       .filter((node) => node.id !== frame.id && !isInside(current, node.id, frame.id))
       .filter((node) => !isInside(current, frame.id, node.id))
@@ -151,8 +157,8 @@ const rowsOf = (current: Flow, ids: readonly string[]): number =>
 const startGap = (current: Flow, frameId: string): number => {
   const start = nodeOf(current, "canvas-start");
   return (
-    flowContainerBounds(current, frameId).left -
-    (boundsOf(start).right + sideLabelSpan(start.label))
+    flowContainerBounds(current, frameId, heightsIn(current)).left -
+    (boundsOf(start, heightsIn(current)).right + sideLabelSpan(start.label))
   );
 };
 
@@ -178,7 +184,10 @@ const packedRows = (current: Flow, containerId: string) => {
       const node = nodeOf(current, id);
       const drawn = box(boxes, id);
       const isFrame = node.type === "loop";
-      return { id, bounds: isFrame ? union(drawn, bodyFrameBounds(current, node)) : drawn };
+      return {
+        id,
+        bounds: isFrame ? union(drawn, bodyFrameBounds(current, node, heightsIn(current))) : drawn,
+      };
     })
     .sort((a, b) => a.bounds.top - b.bounds.top);
   const rows: { bottom: number; items: typeof items }[] = [];
@@ -395,7 +404,11 @@ const droppedInSession = (
   wires: readonly (readonly [string, string])[],
 ): Flow => {
   const store = createCanvasStore();
-  const { left, bottom } = flowContainerBounds(store.getState().flow, "session-1");
+  const { left, bottom } = flowContainerBounds(
+    store.getState().flow,
+    "session-1",
+    heightsIn(store.getState().flow),
+  );
   for (const [index, type] of types.entries())
     store.getState().drop(type, { x: left + 40 + index * 5, y: bottom - 20 });
   for (const [from, to] of wires)
@@ -493,7 +506,7 @@ const firstRowWidths = [320, ...clearWidths];
 const barsOverTitles = (current: Flow): string[] => {
   const drawn = drawnBoxes(current);
   return current.containers.flatMap(({ id, nodes }) => {
-    const title = frameTitleBox(flowContainerBounds(current, id));
+    const title = frameTitleBox(flowContainerBounds(current, id, heightsIn(current)));
     return current.nodes
       .filter((node) => nodes.includes(node.id) && (node.type === "fork" || node.type === "join"))
       .filter((node) => overlaps(barLabelBox(box(drawn, node.id)), title))
@@ -502,7 +515,8 @@ const barsOverTitles = (current: Flow): string[] => {
 };
 
 const barDepth = (current: Flow, barId: string, frameId: string): number =>
-  box(drawnBoxes(current), barId).top - flowContainerBounds(current, frameId).top;
+  box(drawnBoxes(current), barId).top -
+  flowContainerBounds(current, frameId, heightsIn(current)).top;
 
 const firstRowDepth = BAR_LABEL_RESERVE + FRAME_PADDING + 1;
 
@@ -639,7 +653,7 @@ const withLongBarLabels = (current: Flow): Flow => ({
 const barLabelsOutsideFrames = (current: Flow): string[] => {
   const drawn = drawnBoxes(current);
   return current.containers.flatMap(({ id, nodes }) => {
-    const frame = flowContainerBounds(current, id);
+    const frame = flowContainerBounds(current, id, heightsIn(current));
     return current.nodes
       .filter((node) => nodes.includes(node.id) && (node.type === "fork" || node.type === "join"))
       .filter((node) => {
@@ -655,12 +669,12 @@ const barLabelsOutsideFrames = (current: Flow): string[] => {
 const containerIntruders = (current: Flow): string[] => {
   const boxes = drawnBoxes(current);
   return current.containers.flatMap(({ id }) => {
-    const frame = flowContainerBounds(current, id);
+    const frame = flowContainerBounds(current, id, heightsIn(current));
     return current.nodes
       .filter((node) => flowContainerOf(current, node.id)?.id !== id)
       .filter((node) => {
         const drawn = box(boxes, node.id);
-        const labelled = labelledBounds(node);
+        const labelled = labelledBounds(node, heightsIn(current));
         return overlaps({ ...drawn, right: Math.max(drawn.right, labelled.right) }, frame);
       })
       .map((node) => `${node.id} in ${id}`);
@@ -706,7 +720,7 @@ const parallelBarSessions = (): Flow => {
 
 const frameClashes = (current: Flow): string[] => {
   const frames = current.containers.map(
-    ({ id }) => [id, flowContainerBounds(current, id)] as const,
+    ({ id }) => [id, flowContainerBounds(current, id, heightsIn(current))] as const,
   );
   return frames.flatMap(([id, bounds], index) =>
     frames
@@ -737,6 +751,54 @@ const captionedColumn = () =>
     ],
   );
 
+describe("tidyMoves with a grown Branch", () => {
+  const eight = ["a", "b", "c", "d", "e", "f", "g", "h"];
+  const reviewOptions = ["bug", "feature", "chore", "docs", "test", "perf"];
+  const libraries = libraryGiving([
+    { name: "kind", type: "enum", options: reviewOptions, mode: "optional", role: "output" },
+  ]);
+
+  const fannedOut = (variable: string, extra: unknown[] = []): Flow => {
+    const nodes = [agent("A"), branch("B", variable), agent("P"), agent("Q"), ...extra];
+    return flow(
+      nodes,
+      [thenWire("A", "B"), thenWire("A", "P"), thenWire("A", "Q")],
+      {
+        ...flowSettings,
+        variables: [
+          { name: "eight", type: "enum", options: eight, mode: "optional", role: "internal" },
+        ],
+      },
+      { containers: [sessionContainer(nodes.map((node) => (node as { id: string }).id))] },
+    );
+  };
+
+  const overlapsWith = (current: Flow, id: string, lookup: LibraryLookup) => {
+    const boxes = drawnBoxes(current, lookup);
+    const own = box(boxes, id);
+    return [...boxes]
+      .filter(([other, bounds]) => other !== id && overlaps(own, bounds))
+      .map(([other]) => other);
+  };
+
+  it("lays out the nodes beside an 8-option Branch clear of its grown box", async () => {
+    const after = await tidied(fannedOut("eight"), canvas);
+
+    expect(box(drawnBoxes(after), "B").bottom - box(drawnBoxes(after), "B").top).toBe(146);
+    expect(overlapsWith(after, "B", unknownLibraries)).toEqual([]);
+  });
+
+  it("lays out the nodes beside a Branch on a library's enum Output clear of its grown box", async () => {
+    const source = fannedOut("review-kind", [reviewUse("review", { kind: "review-kind" })]);
+    const after = await tidied(source, canvas, libraries);
+
+    expect(
+      box(drawnBoxes(after, libraries), "B").bottom - box(drawnBoxes(after, libraries), "B").top,
+    ).toBe(48 + 14 * (reviewOptions.length - 1));
+    expect(overlapsWith(after, "B", libraries)).toEqual([]);
+  });
+});
+
 describe("tidyMoves", () => {
   it("leaves no two drawn nodes overlapping and no node inside a frame it is not in", async () => {
     const source = parallelAndLoop();
@@ -755,8 +817,8 @@ describe("tidyMoves", () => {
 
     const order = ["start", "A", "B", "C", "stop"];
     for (const [index, id] of order.slice(1).entries()) {
-      const previous = boundsOf(nodeOf(after, order[index] ?? ""));
-      const current = boundsOf(nodeOf(after, id));
+      const previous = boundsOf(nodeOf(after, order[index] ?? ""), heightsIn(after));
+      const current = boundsOf(nodeOf(after, id), heightsIn(after));
       expect(current.left >= previous.right || current.top >= previous.bottom).toBe(true);
     }
   });
@@ -778,7 +840,7 @@ describe("tidyMoves", () => {
     const source = parallelSection();
     expect(selectNodeIssues(source)).toEqual({});
 
-    const moves = await tidyMoves(source, wideCanvas);
+    const moves = await tidyMoves(source, wideCanvas, unknownLibraries);
 
     expect(Object.fromEntries(moves.map(({ id, to }) => [id, to]))).toEqual({
       start: { x: 24, y: 181 },
@@ -940,11 +1002,11 @@ describe("tidyMoves", () => {
 
     expect(overlappingPairs(after)).toEqual([]);
     expect(frameIntruders(after)).toEqual([]);
-    const outer = bodyFrameBounds(after, nodeOf(after, "E"));
-    const inner = bodyFrameBounds(after, nodeOf(after, "L"));
+    const outer = bodyFrameBounds(after, nodeOf(after, "E"), heightsIn(after));
+    const inner = bodyFrameBounds(after, nodeOf(after, "L"), heightsIn(after));
     expect(overlaps(inner, outer)).toBe(true);
     for (const id of ["l1", "l2"]) {
-      const body = boundsOf(nodeOf(after, id));
+      const body = boundsOf(nodeOf(after, id), heightsIn(after));
       expect(body.left).toBeGreaterThanOrEqual(outer.left);
       expect(body.top).toBeGreaterThanOrEqual(outer.top);
     }
@@ -961,10 +1023,12 @@ describe("tidyMoves", () => {
 
   it("lays the canvas Start out left of the workspace's frame and the canvas Stop right of it", async () => {
     const after = await tidied(parallelAndLoop());
-    const frame = flowContainerBounds(after, "workspace-1");
+    const frame = flowContainerBounds(after, "workspace-1", heightsIn(after));
     const start = nodeOf(after, "canvas-start");
 
-    expect(boundsOf(start).right + sideLabelSpan(start.label)).toBeLessThan(frame.left);
+    expect(boundsOf(start, heightsIn(after)).right + sideLabelSpan(start.label)).toBeLessThan(
+      frame.left,
+    );
     expect(positionOf(after, "canvas-stop").x).toBeGreaterThan(frame.right);
   });
 
@@ -976,7 +1040,7 @@ describe("tidyMoves", () => {
     const after = await tidied(featureLibrary);
 
     expect(positionOf(after, "canvas-stop").x).toBeGreaterThan(
-      flowContainerBounds(after, "session-1").right,
+      flowContainerBounds(after, "session-1", heightsIn(after)).right,
     );
   });
 
@@ -994,7 +1058,7 @@ describe("tidyMoves", () => {
 
       expect(startGap(after, "session-1")).toBeGreaterThan(0);
       expect(positionOf(after, "canvas-stop").x).toBeGreaterThan(
-        flowContainerBounds(after, "session-1").right,
+        flowContainerBounds(after, "session-1", heightsIn(after)).right,
       );
     },
   );
@@ -1002,10 +1066,8 @@ describe("tidyMoves", () => {
   it.each([1400, 1600])(
     "fits a wrapped session library's frame within a %i px canvas",
     async (width) => {
-      const frame = flowContainerBounds(
-        await tidied(featureLibrary, { ...canvas, width }),
-        "session-1",
-      );
+      const after = await tidied(featureLibrary, { ...canvas, width });
+      const frame = flowContainerBounds(after, "session-1", heightsIn(after));
 
       expect(frame.right - frame.left).toBeLessThanOrEqual(width);
     },
@@ -1050,7 +1112,7 @@ describe("tidyMoves", () => {
   );
 
   it("returns no moves when a wrapped session library is already tidy", async () => {
-    expect(await tidyMoves(await tidied(featureLibrary), canvas)).toEqual([]);
+    expect(await tidyMoves(await tidied(featureLibrary), canvas, unknownLibraries)).toEqual([]);
   });
 
   it("still wraps a frameless chain wider than the canvas into rows that fit it", async () => {
@@ -1126,7 +1188,7 @@ describe("tidyMoves", () => {
       ],
     };
 
-    const moves: Move[] = await tidyMoves(source, canvas);
+    const moves: Move[] = await tidyMoves(source, canvas, unknownLibraries);
 
     expect(moves.length).toBeGreaterThan(0);
     expect(moves.map(({ id }) => id)).not.toContain("n1");
@@ -1136,11 +1198,11 @@ describe("tidyMoves", () => {
   it("returns no moves for a flow it already tidied", async () => {
     const after = await tidied(parallelAndLoop());
 
-    expect(await tidyMoves(after, canvas)).toEqual([]);
+    expect(await tidyMoves(after, canvas, unknownLibraries)).toEqual([]);
   });
 
   it("returns no moves for an empty flow", async () => {
-    expect(await tidyMoves(inOneSession([], []), canvas)).toEqual([]);
+    expect(await tidyMoves(inOneSession([], []), canvas, unknownLibraries)).toEqual([]);
   });
 
   it.each(clearWidths.flatMap((width) => unfinishedBars.map((bars) => ({ ...bars, width }))))(
@@ -1200,7 +1262,7 @@ describe("tidyMoves", () => {
       expect(barLabelsOutsideFrames(after), `${shape} at ${width} px`).toEqual([]);
       expect(frameClashes(after)).toEqual([]);
       expect(containerIntruders(after)).toEqual([]);
-      expect(await tidyMoves(after, { ...canvas, width })).toEqual([]);
+      expect(await tidyMoves(after, { ...canvas, width }, unknownLibraries)).toEqual([]);
     },
   );
 
@@ -1255,11 +1317,11 @@ describe("tidyMoves", () => {
   );
 
   it("lays out 300 nodes in under 500 ms", async () => {
-    await tidyMoves(chain(steps(3)), canvas);
+    await tidyMoves(chain(steps(3)), canvas, unknownLibraries);
     const large = chain(steps(300));
 
     const started = performance.now();
-    await tidyMoves(large, canvas);
+    await tidyMoves(large, canvas, unknownLibraries);
 
     expect(performance.now() - started).toBeLessThan(500);
   });

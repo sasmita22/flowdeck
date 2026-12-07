@@ -62,7 +62,7 @@ type Store = ReturnType<typeof loaded>;
 const frameId = (container: string) => `container-frame-${container}`;
 
 const dragFrame = (store: Store, container: string, dx: number, dy: number) => {
-  const { left, top } = flowContainerBounds(store.getState().flow, container);
+  const { left, top } = flowContainerBounds(store.getState().flow, container, new Map());
   store.getState().dragTo(frameId(container), { x: left + dx, y: top + dy });
   store.getState().endDrag([frameId(container)]);
 };
@@ -112,8 +112,8 @@ describe("dragging a container's frame", () => {
     expect(positions(store.getState().flow)).toEqual(
       shifted(before, ["w-start", "w-stop"], -40, 90),
     );
-    expect(flowContainerBounds(store.getState().flow, "session-1")).toEqual(
-      flowContainerBounds(before, "session-1"),
+    expect(flowContainerBounds(store.getState().flow, "session-1", new Map())).toEqual(
+      flowContainerBounds(before, "session-1", new Map()),
     );
 
     store.getState().undo();
@@ -124,8 +124,8 @@ describe("dragging a container's frame", () => {
   it("keeps a session's nodes in it when its frame is dropped over another session", () => {
     const store = loaded(canvas());
     const before = store.getState().flow;
-    const other = flowContainerBounds(before, "session-2");
-    const own = flowContainerBounds(before, "session-1");
+    const other = flowContainerBounds(before, "session-2", new Map());
+    const own = flowContainerBounds(before, "session-1", new Map());
 
     dragFrame(store, "session-1", other.left - own.left, other.top - own.top);
 
@@ -148,7 +148,7 @@ describe("dragging a container's frame", () => {
 
   it("draws the frame and its nodes at the live drag offset, and no other frame", () => {
     const source = canvas();
-    const own = flowContainerBounds(source, "session-1");
+    const own = flowContainerBounds(source, "session-1", new Map());
     const live = { [frameId("session-1")]: { x: own.left + 25, y: own.top - 15 } };
 
     const view = Object.fromEntries(

@@ -1,4 +1,6 @@
+import { hostVariables, type LibraryLookup } from "../../../core/flow/libraries.js";
 import type { Flow, Node, NodeType } from "../../../core/flow/schema.js";
+import { branchHeightOf } from "../../../core/flow/wire-router.js";
 import { defaultLabel as loopLabel } from "../../../core/nodes/loop/defaults.js";
 import { nodeLook, tagWidth } from "../nodes/look.js";
 import { nodeOutline, type OutlinedType } from "../nodes/outlines.js";
@@ -95,9 +97,23 @@ export const nodeSub = (node: Node): string | undefined =>
 export const widthOf = (node: Node): number =>
   nodeWidth({ type: node.type, label: node.label, sub: nodeSub(node) });
 
-export const boundsOf = (node: Node): Bounds => {
+export type NodeHeights = ReadonlyMap<string, number>;
+
+export const branchHeights = (flow: Flow, libraries: LibraryLookup): NodeHeights => {
+  const variables = hostVariables(flow, libraries);
+  return new Map(
+    flow.nodes.flatMap((node) =>
+      node.type === "branch" ? [[node.id, branchHeightOf(node, variables, flow.wires)]] : [],
+    ),
+  );
+};
+
+export const heightOf = (node: Node, heights: NodeHeights): number =>
+  heights.get(node.id) ?? nodeLook(node.type).box.height;
+
+export const boundsOf = (node: Node, heights: NodeHeights): Bounds => {
   const { x, y } = node.position;
-  return { left: x, top: y, right: x + widthOf(node), bottom: y + nodeLook(node.type).box.height };
+  return { left: x, top: y, right: x + widthOf(node), bottom: y + heightOf(node, heights) };
 };
 
 export const padded = (all: readonly Bounds[]): Bounds => ({
@@ -107,25 +123,33 @@ export const padded = (all: readonly Bounds[]): Bounds => ({
   bottom: Math.max(...all.map(({ bottom }) => bottom)) + FRAME_PADDING,
 });
 
-export const bodyFrameBounds = (flow: Flow, scope: Node): Bounds =>
-  padded([scope, ...flow.nodes.filter((node) => node.parent === scope.id)].map(boundsOf));
+export const bodyFrameBounds = (flow: Flow, scope: Node, heights: NodeHeights): Bounds =>
+  padded(
+    [scope, ...flow.nodes.filter((node) => node.parent === scope.id)].map((node) =>
+      boundsOf(node, heights),
+    ),
+  );
 
 const contains = ({ left, top, right, bottom }: Bounds, { x, y }: Position) =>
   x >= left && x <= right && y >= top && y <= bottom;
 
-export const containerAt = (flow: Flow, point: Position): string | undefined =>
+export const containerAt = (
+  flow: Flow,
+  point: Position,
+  heights: NodeHeights,
+): string | undefined =>
   flow.nodes.find(
     (node) =>
       isContainer(node) &&
       node.parent === undefined &&
-      contains(bodyFrameBounds(flow, node), point),
+      contains(bodyFrameBounds(flow, node, heights), point),
   )?.id;
 
 export const hasSideLabel = (node: Node): boolean =>
   node.type === "trigger" || node.type === "output";
 
-export const labelledBounds = (node: Node): Bounds => {
-  const bounds = boundsOf(node);
+export const labelledBounds = (node: Node, heights: NodeHeights): Bounds => {
+  const bounds = boundsOf(node, heights);
   return hasSideLabel(node)
     ? { ...bounds, right: bounds.right + sideLabelSpan(node.label) }
     : bounds;
@@ -145,10 +169,15 @@ const branchesOf = (flow: Flow, bar: Node): Node[] => {
   return flow.nodes.filter((node) => ids.has(node.id));
 };
 
-export const barBounds = (flow: Flow, bar: Node, x = bar.position.x): Bounds | null => {
+export const barBounds = (
+  flow: Flow,
+  bar: Node,
+  heights: NodeHeights,
+  x = bar.position.x,
+): Bounds | null => {
   const branches = branchesOf(flow, bar)
     .filter((node) => !isBar(node))
-    .map(boundsOf);
+    .map((node) => boundsOf(node, heights));
   if (branches.length === 0) return null;
   const { width, height } = nodeLook(bar.type).box;
   const top = Math.min(...branches.map((branch) => branch.top));
@@ -168,9 +197,9 @@ export const barLabelSpan = (bar: Node, { left, right }: Span): Span => {
   return { left: centre - half, right: centre + half };
 };
 
-const labelledBarBounds = (flow: Flow, bar: Node): Bounds => {
-  const bounds = labelledBounds(bar);
-  const drawnTop = (barBounds(flow, bar) ?? bounds).top;
+const labelledBarBounds = (flow: Flow, bar: Node, heights: NodeHeights): Bounds => {
+  const bounds = labelledBounds(bar, heights);
+  const drawnTop = (barBounds(flow, bar, heights) ?? bounds).top;
   const label = barLabelSpan(bar, bounds);
   return {
     left: Math.min(bounds.left, label.left + FRAME_PADDING),
@@ -180,26 +209,38 @@ const labelledBarBounds = (flow: Flow, bar: Node): Bounds => {
   };
 };
 
-const memberBounds = (flow: Flow, node: Node): Bounds => {
-  if (isContainer(node)) return bodyFrameBounds(flow, node);
-  return isBar(node) ? labelledBarBounds(flow, node) : labelledBounds(node);
+const memberBounds = (flow: Flow, node: Node, heights: NodeHeights): Bounds => {
+  if (isContainer(node)) return bodyFrameBounds(flow, node, heights);
+  return isBar(node) ? labelledBarBounds(flow, node, heights) : labelledBounds(node, heights);
 };
 
-export const flowContainerBounds = (flow: Flow, containerId: string): Bounds => {
+export const flowContainerBounds = (
+  flow: Flow,
+  containerId: string,
+  heights: NodeHeights,
+): Bounds => {
   const members = new Set(
     flow.containers.find((container) => container.id === containerId)?.nodes ?? [],
   );
   return padded(
-    flow.nodes.filter((node) => members.has(node.id)).map((node) => memberBounds(flow, node)),
+    flow.nodes
+      .filter((node) => members.has(node.id))
+      .map((node) => memberBounds(flow, node, heights)),
   );
 };
 
-export const flowContainerAt = (flow: Flow, point: Position): string | undefined =>
-  flow.containers.find((container) => contains(flowContainerBounds(flow, container.id), point))?.id;
+export const flowContainerAt = (
+  flow: Flow,
+  point: Position,
+  heights: NodeHeights,
+): string | undefined =>
+  flow.containers.find((container) =>
+    contains(flowContainerBounds(flow, container.id, heights), point),
+  )?.id;
 
-export const centerOf = (node: Node): Position => ({
+export const centerOf = (node: Node, heights: NodeHeights): Position => ({
   x: node.position.x + widthOf(node) / 2,
-  y: node.position.y + nodeLook(node.type).box.height / 2,
+  y: node.position.y + heightOf(node, heights) / 2,
 });
 
 export const bodyOf = (flow: Flow, containerId: string): Node[] =>
@@ -242,10 +283,11 @@ export const flowContainerMoves = (
   flow: Flow,
   containerId: string,
   to: Position,
+  heights: NodeHeights,
 ): Record<string, Position> => {
   const container = flow.containers.find((candidate) => candidate.id === containerId);
   if (container === undefined || container.nodes.length === 0) return {};
-  const { left, top } = flowContainerBounds(flow, containerId);
+  const { left, top } = flowContainerBounds(flow, containerId, heights);
   const dx = to.x - left;
   const dy = to.y - top;
   return Object.fromEntries(

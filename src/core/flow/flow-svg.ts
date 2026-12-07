@@ -1,7 +1,9 @@
 import { hostVariables, unknownLibraries, type LibraryLookup } from "./libraries.js";
 import type { CanvasNote, Flow, FlowContainer, Node, NodeType, Wire } from "./schema.js";
+import type { Variable } from "./variables.js";
 import { flowContainerMembers, flowContainerOf } from "./structure.js";
 import {
+  branchHeightOf,
   branchStub,
   clearOfEnds,
   goesBack,
@@ -69,17 +71,25 @@ const widthOf = (node: Node): number => {
   return Math.max(width, tagWidth(tag) + node.label.length * CHAR_WIDTH + TEXT_PADDING);
 };
 
-const boundsOf = (node: Node): Bounds => {
-  const { x, y } = node.position;
-  return { left: x, top: y, right: x + widthOf(node), bottom: y + looks[node.type].height };
-};
+type BoundsOf = (node: Node) => Bounds;
 
-const memberBounds = (node: Node): Bounds => {
-  const bounds = boundsOf(node);
-  return isBar(node) && node.label !== ""
-    ? { ...bounds, top: bounds.top - LABEL_GAP - LABEL_SIZE }
-    : bounds;
-};
+const boundsIn =
+  (wires: readonly Wire[], variables: readonly Variable[]): BoundsOf =>
+  (node) => {
+    const { x, y } = node.position;
+    const height =
+      node.type === "branch" ? branchHeightOf(node, variables, wires) : looks[node.type].height;
+    return { left: x, top: y, right: x + widthOf(node), bottom: y + height };
+  };
+
+const memberBoundsIn =
+  (boundsOf: BoundsOf) =>
+  (node: Node): Bounds => {
+    const bounds = boundsOf(node);
+    return isBar(node) && node.label !== ""
+      ? { ...bounds, top: bounds.top - LABEL_GAP - LABEL_SIZE }
+      : bounds;
+  };
 
 const noteBounds = (note: CanvasNote): Bounds => ({
   left: note.position.x,
@@ -142,6 +152,8 @@ type PictureWire = { from: string; to: string; points: Point[]; routed: boolean 
 
 const layoutOf = (flow: Flow, libraries: LibraryLookup) => {
   const variables = hostVariables(flow, libraries);
+  const boundsOf = boundsIn(flow.wires, variables);
+  const memberBounds = memberBoundsIn(boundsOf);
   const notes = flow.notes ?? [];
   const byId = new Map(flow.nodes.map((node) => [node.id, node]));
 
@@ -179,9 +191,11 @@ const layoutOf = (flow: Flow, libraries: LibraryLookup) => {
 
   const routed = (wire: Wire, elbow: readonly Point[]): Point[] | null => {
     const sender = byId.get(wire.from.node);
+    const receiver = byId.get(wire.to.node);
     const from = boxes.get(wire.from.node);
     const to = boxes.get(wire.to.node);
-    if (sender === undefined || from === undefined || to === undefined) return null;
+    if (sender === undefined || receiver === undefined || from === undefined || to === undefined)
+      return null;
     const obstacles = [...boxes]
       .filter(([id]) => id !== wire.from.node && id !== wire.to.node)
       .map(([, bounds]) => bounds);
@@ -195,7 +209,7 @@ const layoutOf = (flow: Flow, libraries: LibraryLookup) => {
       return null;
     const frame = frameById.get(container.id);
     if (frame === undefined) return null;
-    const ends = wireEnds(sender, wire.from.port, from, to, variables, flow.wires);
+    const ends = wireEnds(sender, receiver, wire.from.port, from, to, variables, flow.wires);
     const points = routeWire(
       {
         ...ends,
@@ -227,6 +241,7 @@ const layoutOf = (flow: Flow, libraries: LibraryLookup) => {
     const points = routeAroundRows({
       from: wire.from.node,
       to: wire.to.node,
+      nodes: byId,
       boxes,
       bodies: frames.map(({ box }) => box),
       frames: frameById,
@@ -262,7 +277,7 @@ const layoutOf = (flow: Flow, libraries: LibraryLookup) => {
     ];
   });
 
-  return { notes, boxes, frames, containerFrames, wires, view };
+  return { notes, boundsOf, frames, containerFrames, wires, view };
 };
 
 const elbowPath = (points: readonly Point[]): string => {
@@ -271,7 +286,7 @@ const elbowPath = (points: readonly Point[]): string => {
 };
 
 export function flowSvg(flow: Flow, libraries: LibraryLookup = unknownLibraries): string {
-  const { notes, frames, containerFrames, wires, view } = layoutOf(flow, libraries);
+  const { notes, boundsOf, frames, containerFrames, wires, view } = layoutOf(flow, libraries);
   const width = round(view.right - view.left);
   const height = round(view.bottom - view.top);
 

@@ -6,6 +6,8 @@ import {
   agent,
   bareFlow,
   branch,
+  flow,
+  flowSettings,
   fork,
   gate,
   join as joinNode,
@@ -18,6 +20,7 @@ import {
 import { seedFlow } from "../test/fixtures/seed-flow.js";
 import { launchOnCanvas, type ColorScheme, type LaunchedApp } from "../scripts/drive.js";
 import { nodeTitle } from "../src/app/renderer/canvas/palette-items.js";
+import { branchPortTestIds } from "../src/app/renderer/test-ids.js";
 import { endSessionsOfHome } from "./own-sessions.js";
 
 let home: string;
@@ -71,6 +74,19 @@ const branchShapes = () =>
       wire("branch", "true", "yes", "in"),
       wire("branch", "false", "no", "in"),
     ],
+  );
+
+const kindOptions = ["bug", "feature", "chore", "docs", "test", "perf", "build", "ci"];
+
+const enumBranchShapes = () =>
+  flow(
+    [at(trigger("trigger"), 10, 10), at({ ...branch("branch", "kind"), label: "Kind?" }, 220, 10)],
+    [thenWire("trigger", "branch")],
+    {
+      ...flowSettings,
+      variables: [{ name: "kind", type: "enum", options: kindOptions, mode: "optional" }],
+    },
+    { containers: [] },
   );
 
 const pointsOf = async (polygon: Locator) =>
@@ -220,6 +236,56 @@ for (const colorScheme of ["light", "dark"] satisfies ColorScheme[]) {
     expect([onTrue?.x, onTrue?.y]).not.toEqual([onFalse?.x, onFalse?.y]);
 
     await expect(node).toHaveScreenshot(`${colorScheme}-branch.png`, exact);
+  });
+}
+
+for (const colorScheme of ["light", "dark"] satisfies ColorScheme[]) {
+  test(`An enum Branch grows to hold every exit in the ${colorScheme} theme`, async () => {
+    seedFlow(home, enumBranchShapes());
+    launched = await launchOnCanvas({
+      home,
+      logPath: test.info().outputPath("app.log"),
+      colorScheme,
+    });
+    const { window } = launched;
+    const node = window.getByTestId("node-branch");
+    await expect(node).toBeVisible();
+    await expect(window.getByTestId("node-trigger")).toBeVisible();
+    await window.evaluate(() => document.fonts.ready);
+
+    const box = await boxOf(node);
+    expect(box.height).toBeCloseTo(146, 0);
+    const width = Math.round(box.width);
+    expect(await pointsOf(node.locator("polygon").first())).toEqual([
+      12,
+      0,
+      width - 12,
+      0,
+      width,
+      73,
+      width - 12,
+      146,
+      12,
+      146,
+      0,
+      73,
+    ]);
+    const within = (inner: Box) => inner.y >= box.y && inner.y + inner.height <= box.y + box.height;
+    for (const exit of kindOptions) {
+      const handle = await boxOf(window.getByTestId(branchPortTestIds.port("branch", exit)));
+      const label = await boxOf(window.getByTestId(branchPortTestIds.label("branch", exit)));
+      expect({ exit, handle: within(handle), label: within(label) }).toEqual({
+        exit,
+        handle: true,
+        label: true,
+      });
+    }
+    expect(within(await boxOf(window.getByTestId(branchPortTestIds.port("branch", "in"))))).toBe(
+      true,
+    );
+
+    await window.mouse.move(1, 1);
+    await expect(node).toHaveScreenshot(`${colorScheme}-branch-enum.png`, exact);
   });
 }
 

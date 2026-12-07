@@ -147,6 +147,23 @@ describe("nodeOutline", () => {
     expect(rightmostX(String(attributesOf("branch", 0)["points"]))).toBe(300);
   });
 
+  describe("the branch hexagon", () => {
+    const pointsOf = (height?: number) =>
+      String(nodeOutline("branch", 116, height).extras[0]?.attributes["points"]);
+
+    it("keeps today's points at the type's own height and at 48", () => {
+      expect(pointsOf()).toBe("12,0 104,0 116,24 104,48 12,48 0,24");
+      expect(pointsOf(48)).toBe("12,0 104,0 116,24 104,48 12,48 0,24");
+    });
+
+    it("puts its side points at the middle of the height it is given", () => {
+      expect(pointsOf(76)).toBe("12,0 104,0 116,38 104,76 12,76 0,38");
+      expect(nodeOutline("branch", 116, 76).path).toBe(
+        "M12,0 L104,0 L116,38 L104,76 L12,76 L0,38 Z",
+      );
+    });
+  });
+
   it("draws the palette previews at the base width", () => {
     expect(framePreview.width).toBe(170);
     expect(previewOf("agent")).toEqual({

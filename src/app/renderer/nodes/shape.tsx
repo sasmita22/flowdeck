@@ -50,6 +50,7 @@ export function NodeShape({
   highlighted,
   ignored,
   width,
+  height,
   trailing = 0,
   handles = ports(id, type),
   overlay,
@@ -61,6 +62,7 @@ export function NodeShape({
   highlighted: boolean | undefined;
   ignored?: boolean | undefined;
   width?: number;
+  height?: number;
   trailing?: number;
   handles?: ReactNode;
   overlay?: ReactNode;
@@ -68,8 +70,8 @@ export function NodeShape({
 }) {
   const clip = `fd-clip-${useId().replace(/[^\w-]/g, "")}`;
   const { box: look, outline: stroke } = nodeLook(type);
-  const box = { ...look, width: width ?? look.width };
-  const { path: outline, fill, strokeWidth, extras } = nodeOutline(type, box.width);
+  const box = { width: width ?? look.width, height: height ?? look.height };
+  const { path: outline, fill, strokeWidth, extras } = nodeOutline(type, box.width, box.height);
   return (
     <div
       {...ignoredMarks(ignored)}

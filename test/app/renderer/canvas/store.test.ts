@@ -21,10 +21,12 @@ import { flowsEqual } from "../../../../src/core/flow/equal.js";
 import type { FlowSummary } from "../../../../src/core/flow/flow-store.js";
 import {
   boundsOf,
+  branchHeights,
   flowContainerBounds,
   nodeWidth,
   sideLabelSpan,
 } from "../../../../src/app/renderer/canvas/frames.js";
+import { unknownLibraries } from "../../../../src/core/flow/libraries.js";
 import { canvasStart, mainFlow } from "../../../../src/core/flow/main-flow.js";
 import { flowContainerOf, flowIn, flowOut } from "../../../../src/core/flow/structure.js";
 import { nodeLook } from "../../../../src/app/renderer/nodes/look.js";
@@ -977,9 +979,9 @@ describe("newCanvasFlow", () => {
     const current = newCanvasFlow();
     const [start, stop] = looseIn(current);
     if (start === undefined || stop === undefined) throw new Error("expected a canvas path");
-    const frame = flowContainerBounds(current, "workspace-1");
+    const frame = flowContainerBounds(current, "workspace-1", new Map());
 
-    expect(boundsOf(start).right + sideLabelSpan(start.label)).toBeLessThan(frame.left);
+    expect(boundsOf(start, new Map()).right + sideLabelSpan(start.label)).toBeLessThan(frame.left);
     expect(stop.position.x).toBeGreaterThan(frame.right);
   });
 
@@ -1248,13 +1250,16 @@ const overlaps = (a: ReturnType<typeof boxOf>, b: ReturnType<typeof boxOf>) =>
 
 describe("placeNode", () => {
   it("returns the request on an empty flow", () => {
-    expect(placeNode(emptyFlow(), "agent", { x: 100, y: 100 })).toEqual({ x: 100, y: 100 });
+    expect(placeNode(emptyFlow(), "agent", { x: 100, y: 100 }, new Map())).toEqual({
+      x: 100,
+      y: 100,
+    });
   });
 
   it("moves a request that overlaps a node to that node's right edge plus 48", () => {
     const current = flow([{ ...agent("p"), position: { x: 100, y: 100 } }], []);
 
-    expect(placeNode(current, "gate", { x: 120, y: 110 })).toEqual({
+    expect(placeNode(current, "gate", { x: 120, y: 110 }, new Map())).toEqual({
       x: 100 + promptWidth + 48,
       y: 110,
     });
@@ -1269,7 +1274,7 @@ describe("placeNode", () => {
       [],
     );
 
-    expect(placeNode(current, "agent", { x: 100, y: 100 })).toEqual({
+    expect(placeNode(current, "agent", { x: 100, y: 100 }, new Map())).toEqual({
       x: 100 + 2 * (promptWidth + 48),
       y: 100,
     });
@@ -1284,6 +1289,79 @@ describe("placeNode", () => {
     const [first, second] = store.getState().flow.nodes;
     if (first === undefined || second === undefined) throw new Error("expected two nodes");
     expect(overlaps(boxOf(first), boxOf(second))).toBe(false);
+  });
+});
+
+describe("placement beside a grown Branch", () => {
+  const eight = ["a", "b", "c", "d", "e", "f", "g", "h"];
+  const tall = () =>
+    flow(
+      [
+        { ...agent("A"), position: { x: -300, y: 200 } },
+        { ...branch("B", "eight"), position: { x: 100, y: 200 } },
+      ],
+      [],
+      {
+        ...flowSettings,
+        variables: [
+          { name: "eight", type: "enum", options: eight, mode: "optional", role: "internal" },
+        ],
+      },
+      { containers: [sessionContainer(["A", "B"])] },
+    );
+
+  it("moves a request inside an 8-option Branch's grown box past its right edge", () => {
+    const current = tall();
+
+    expect(
+      placeNode(current, "agent", { x: 100, y: 260 }, branchHeights(current, unknownLibraries)),
+    ).toEqual({ x: 100 + 116 + 48, y: 260 });
+  });
+
+  it("keeps a grown Branch in its session when dragged up by less than its grown half", () => {
+    const store = loadedCanvas(tall());
+
+    store.getState().dragTo("B", { x: 100, y: 120 });
+    store.getState().endDrag(["B"]);
+
+    expect(flowContainerOf(store.getState().flow, "B")?.id).toBe("session-1");
+  });
+
+  it("adds a pasted grown Branch to the frame under its grown centre", () => {
+    const store = loadedCanvas(
+      flow(
+        [
+          { ...agent("A"), position: { x: -300, y: 200 } },
+          { ...branch("B", "eight"), position: { x: 100, y: 200 } },
+          { ...agent("C"), position: { x: 132, y: 304 } },
+        ],
+        [],
+        {
+          ...flowSettings,
+          variables: [
+            { name: "eight", type: "enum", options: eight, mode: "optional", role: "internal" },
+          ],
+        },
+        {
+          containers: [
+            sessionContainer(["A", "B"]),
+            sessionContainer(["C"], { id: "session-2", name: "web" }),
+          ],
+        },
+      ),
+    );
+    store.getState().select(["B"]);
+    store.getState().copy();
+    store.getState().dragTo("A", { x: -300, y: 3000 });
+    store.getState().dragTo("B", { x: 100, y: 3000 });
+    store.getState().endDrag(["A", "B"]);
+    const known = new Set(store.getState().flow.nodes.map(({ id }) => id));
+
+    store.getState().paste();
+
+    const [copy] = store.getState().flow.nodes.filter(({ id }) => !known.has(id));
+    if (copy === undefined) throw new Error("nothing pasted");
+    expect(flowContainerOf(store.getState().flow, copy.id)?.id).toBe("session-2");
   });
 });
 
@@ -1313,7 +1391,7 @@ describe("placement beside a wide node", () => {
   });
 
   it("counts a drop on only the widened part of a wide node as overlapping", () => {
-    expect(placeNode(wide(), "agent", { x: 100 + promptWidth + 10, y: 100 })).toEqual({
+    expect(placeNode(wide(), "agent", { x: 100 + promptWidth + 10, y: 100 }, new Map())).toEqual({
       x: wideRight() + 48,
       y: 100,
     });
@@ -1787,7 +1865,7 @@ describe("tidy", () => {
   };
 
   const laidOut = async (source: Flow, size = defaultCanvas) =>
-    moveNodes(await tidyMoves(source, size)).do(source);
+    moveNodes(await tidyMoves(source, size, unknownLibraries)).do(source);
 
   const positionsOf = (current: Flow) =>
     Object.fromEntries(current.nodes.map(({ id, position }) => [id, position]));
@@ -1904,7 +1982,7 @@ describe("tidy", () => {
       const expected = updateNode({ ...first, label: "Renamed" });
       store.getState().applyAgent(expected);
       const snapshot = store.getState().flow;
-      const moves = await tidyMoves(snapshot, defaultCanvas);
+      const moves = await tidyMoves(snapshot, defaultCanvas, unknownLibraries);
       const other = updateNode({ ...first, label: "Other" });
       return { store, original, expected, other, snapshot, moves };
     };
@@ -2794,6 +2872,49 @@ describe("libraries", () => {
   };
 
   const libraryNodes = (current: Flow) => current.nodes.filter((node) => node.type === "library");
+
+  it("drops a node clear of a Branch grown by a library's enum Output", () => {
+    const kinds: Variable = {
+      name: "kind",
+      type: "enum",
+      options: ["bug", "feature", "chore", "docs", "test", "perf"],
+      mode: "mandatory",
+      role: "output",
+    };
+    const store = loadedCanvas(
+      flow(
+        [
+          { ...branch("B", "review-kind"), position: { x: 100, y: 200 } },
+          {
+            id: "review",
+            type: "library",
+            label: "Review",
+            position: { x: 100, y: -200 },
+            settings: {
+              libraryId: "f-kinds",
+              label: "review",
+              overrides: {},
+              outputs: { kind: "review-kind" },
+            },
+          },
+        ],
+        [],
+        { ...flowSettings, variables: [] },
+        { containers: [] },
+      ),
+    );
+    store
+      .getState()
+      .setLibraries(
+        [summary("f-kinds", "Kinds", "node-library", [], [], { outputs: [kinds] })],
+        "f-open",
+      );
+
+    store.getState().drop("agent", { x: 100, y: 260 });
+
+    const width = nodeWidth({ type: "branch", label: "B", sub: "review-kind" });
+    expect(store.getState().flow.nodes.at(-1)?.position).toEqual({ x: 100 + width + 48, y: 260 });
+  });
 
   it("answers each saved blueprint's name, kind and sessions once given the summaries", () => {
     const store = withLibraries();
