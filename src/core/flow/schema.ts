@@ -8,7 +8,8 @@ import { settings as library } from "../nodes/library/settings.js";
 import { settings as loop } from "../nodes/loop/settings.js";
 import { settings as output } from "../nodes/output/settings.js";
 import { settings as trigger } from "../nodes/trigger/settings.js";
-import { inferredVariables, Variable } from "./variables.js";
+import { isWorkflow } from "./structure.js";
+import { inferredVariables, unproducedBranchReads, Variable } from "./variables.js";
 
 export const NodeType = z.enum([
   "agent",
@@ -135,7 +136,24 @@ export class FlowParseError extends Error {
 export function parseFlow(input: unknown): Flow {
   const result = Flow.safeParse(input);
   if (!result.success) throw new FlowParseError(result.error);
-  const flow = result.data;
-  if (flow.settings.variables !== undefined) return flow;
-  return { ...flow, settings: { ...flow.settings, variables: inferredVariables(flow) } };
+  const parsed = result.data;
+  const flow =
+    parsed.settings.variables === undefined
+      ? { ...parsed, settings: { ...parsed.settings, variables: inferredVariables(parsed) } }
+      : parsed;
+  return hasRoles(input) || isWorkflow(flow) ? flow : withLibraryInputs(flow);
+}
+
+const hasRoles = (input: unknown): boolean =>
+  z
+    .object({ settings: z.object({ variables: z.array(z.looseObject({})) }) })
+    .safeParse(input)
+    .data?.settings.variables.some((variable) => "role" in variable) ?? false;
+
+function withLibraryInputs(flow: Flow): Flow {
+  const inputs = new Set(unproducedBranchReads(flow));
+  const variables = flow.settings.variables?.map((variable) =>
+    inputs.has(variable.name) ? { ...variable, role: "input" as const } : variable,
+  );
+  return { ...flow, settings: { ...flow.settings, variables } };
 }

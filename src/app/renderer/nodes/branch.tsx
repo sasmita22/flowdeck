@@ -2,6 +2,7 @@ import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import { useContext } from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
+import { hostVariables } from "../../../core/flow/libraries.js";
 import { leavesBottom, rightExitOffset, staleExits } from "../../../core/flow/wire-router.js";
 import { ports } from "../../../core/nodes/branch/ports.js";
 import { portsOf } from "../../../core/nodes/registry.js";
@@ -19,7 +20,10 @@ export function BranchNode({ id, data, selected }: NodeProps<BranchViewNode>) {
     store,
     useShallow((state) => {
       const node = state.flow.nodes.find((candidate) => candidate.id === id);
-      const found = node?.type === "branch" ? portsOf(node, state.flow.settings) : ports;
+      const found =
+        node?.type === "branch"
+          ? portsOf(node, { variables: hostVariables(state.flow, state.libraries) })
+          : ports;
       return found.filter(({ direction }) => direction === "out").map(({ name }) => name);
     }),
   );

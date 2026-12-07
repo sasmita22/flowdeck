@@ -251,7 +251,7 @@ describe("FakeFlowStore", () => {
     expect(store.list().map((summary) => summary.variables)).toEqual([variables]);
   });
 
-  it("lists what each blueprint sends up: a Branch variable nobody defines, through a nested library too", () => {
+  it("lists each blueprint's own inputs: an older library's unproduced Branch variable, none from a nested library", () => {
     const store = new FakeFlowStore({ newId: ids("flow-a", "flow-b", "flow-c") });
     store.save(sendsLibrary([branch("decide", "approved")]), { name: "Asks" });
     store.save(
@@ -265,10 +265,19 @@ describe("FakeFlowStore", () => {
     );
     store.save(sendsLibrary([sendsUse("use-asks", "flow-a")]), { name: "Wraps" });
 
-    expect(Object.fromEntries(store.list().map(({ name, sends }) => [name, sends]))).toEqual({
+    expect(
+      Object.fromEntries(
+        store
+          .list()
+          .map(({ name, inputs, outputs }) => [
+            name,
+            [...inputs, ...outputs].map((declared) => declared.name),
+          ]),
+      ),
+    ).toEqual({
       Asks: ["approved"],
       Defines: [],
-      Wraps: ["approved"],
+      Wraps: [],
     });
   });
 });

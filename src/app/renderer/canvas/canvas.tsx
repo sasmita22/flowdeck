@@ -298,8 +298,8 @@ function Board({
     [flow, selection, dragPositions, highlighted, noteBoxes, libraries],
   );
   const edges = useMemo(
-    () => toViewEdges(flow, selectedWires, dragPositions),
-    [flow, selectedWires, dragPositions],
+    () => toViewEdges(flow, selectedWires, dragPositions, libraries),
+    [flow, selectedWires, dragPositions, libraries],
   );
   const { screenToFlowPosition } = useReactFlow();
   const board = useRef<HTMLDivElement>(null);

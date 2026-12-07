@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  libraryLookup,
-  unknownLibraries,
-  type LibraryLookup,
-} from "../../../src/core/flow/libraries.js";
+import { unknownLibraries } from "../../../src/core/flow/libraries.js";
 import {
   blueprintVariables,
   fillVariables,
@@ -11,6 +7,7 @@ import {
   isVariableName,
   referencedVariables,
   typedValue,
+  unproducedBranchReads,
   Variable,
 } from "../../../src/core/flow/variables.js";
 import {
@@ -264,30 +261,12 @@ describe("blueprintVariables", () => {
     expect(ownedOf(apart)).toEqual([{ name: "approved" }]);
   });
 
-  it("sends up exactly the variables it does not define", () => {
-    const flow = onMainFlow(
-      [producing("review", "approved"), branch("decide", "approved"), branch("docs", "docs")],
-      [thenWire("review", "decide"), wire("decide", "yes", "docs", "in")],
-    );
+  it("no longer reports what it sends up", () => {
+    const flow = onMainFlow([branch("decide", "approved")], []);
 
-    expect(analysed(flow).sends).toEqual(["docs"]);
+    expect(analysed(flow)).not.toHaveProperty("sends");
   });
 });
-
-const usesLibrary = (id: string, libraryId: string) => ({
-  id,
-  label: id,
-  position: { x: 0, y: 0 },
-  type: "library",
-  settings: { libraryId, label: id, overrides: {} },
-});
-
-const sending =
-  (sends: Record<string, string[]>): LibraryLookup =>
-  (flowId) =>
-    sends[flowId] === undefined
-      ? undefined
-      : { name: flowId, kind: "node-library", sessions: [], uses: [], sends: sends[flowId] };
 
 const plainLibrary = (members: { id: string }[], wires: unknown[]): Flow =>
   parseFlow({
@@ -297,74 +276,30 @@ const plainLibrary = (members: { id: string }[], wires: unknown[]): Flow =>
     settings: flowSettings,
   });
 
-describe("blueprintVariables with libraries", () => {
-  const lookup = sending({ asks: ["up"], keeps: [] });
-
-  it("owns its own Branch variables and what its libraries send up, never a library's own", () => {
-    const host = onMainFlow(
-      [branch("decide", "own"), usesLibrary("ask", "asks"), usesLibrary("keep", "keeps")],
-      [wire("decide", "yes", "ask", "in"), thenWire("ask", "keep")],
+describe("unproducedBranchReads", () => {
+  it("gives exactly the Branch variables no Agent before the Branch produces", () => {
+    const flow = onMainFlow(
+      [producing("review", "approved"), branch("decide", "approved"), branch("docs", "docs")],
+      [thenWire("review", "decide"), wire("decide", "yes", "docs", "in")],
     );
 
-    const { owned, sends } = blueprintVariables(host, lookup);
-
-    expect(owned.map(({ name }) => name)).toEqual(["own", "up"]);
-    expect(sends).toEqual(["own", "up"]);
+    expect(unproducedBranchReads(flow)).toEqual(["docs"]);
   });
 
-  it("calls a sent-up variable defined by an Agent before the Library node", () => {
-    const host = onMainFlow(
-      [producing("review", "up"), usesLibrary("ask", "asks")],
-      [thenWire("review", "ask")],
+  it("leaves out a Branch variable produced earlier on every path", () => {
+    const library = plainLibrary(
+      [branch("decide", "approved"), producing("check", "inner"), branch("judge", "inner")],
+      [
+        thenWire("canvas-start", "decide"),
+        wire("decide", "yes", "check", "in"),
+        wire("decide", "no", "check", "in"),
+        thenWire("check", "judge"),
+        wire("judge", "yes", "canvas-stop", "in"),
+        wire("judge", "no", "canvas-stop", "in"),
+      ],
     );
 
-    const { owned, sends } = blueprintVariables(host, lookup);
-
-    expect(owned).toEqual([{ name: "up", definedBy: ["review"] }]);
-    expect(sends).toEqual([]);
-  });
-
-  it("sends a library's variable up again when nothing before the Library node defines it", () => {
-    const host = onMainFlow([agent("plan"), usesLibrary("ask", "asks")], [thenWire("plan", "ask")]);
-
-    const { owned, sends } = blueprintVariables(host, lookup);
-
-    expect(owned).toEqual([{ name: "up" }]);
-    expect(sends).toEqual(["up"]);
-  });
-
-  it("sends a variable up through every level nobody defines it on, and keeps one a level defines", () => {
-    const libraries: Record<string, Flow> = {
-      leaf: plainLibrary(
-        [branch("decide", "approved"), producing("check", "inner"), branch("judge", "inner")],
-        [
-          thenWire("canvas-start", "decide"),
-          wire("decide", "yes", "check", "in"),
-          wire("decide", "no", "check", "in"),
-          thenWire("check", "judge"),
-          wire("judge", "yes", "canvas-stop", "in"),
-          wire("judge", "no", "canvas-stop", "in"),
-        ],
-      ),
-      middle: plainLibrary(
-        [agent("plan"), usesLibrary("use-leaf", "leaf")],
-        [
-          thenWire("canvas-start", "plan"),
-          thenWire("plan", "use-leaf"),
-          thenWire("use-leaf", "canvas-stop"),
-        ],
-      ),
-    };
-    const resolve = (flowId: string) => {
-      const flow = libraries[flowId];
-      return flow === undefined ? undefined : { name: flowId, flow };
-    };
-    const host = onMainFlow([usesLibrary("use-middle", "middle")], []);
-
-    const { owned, sends } = blueprintVariables(host, libraryLookup(resolve));
-
-    expect(owned).toEqual([{ name: "approved" }]);
-    expect(sends).toEqual(["approved"]);
+    expect(unproducedBranchReads(library)).toEqual(["approved"]);
   });
 });
 
@@ -399,6 +334,18 @@ describe("Variable", () => {
 
   it("keeps the default of an optional variable", () => {
     expect(Variable.parse(declared({ default: "x" })).default).toBe("x");
+  });
+
+  it("is internal when no role is given", () => {
+    expect(Variable.parse(declared()).role).toBe("internal");
+  });
+
+  it.each(["input", "output", "internal"])("accepts the role %j", (role) => {
+    expect(Variable.parse(declared({ role })).role).toBe(role);
+  });
+
+  it.each(["sent", "Input", ""])("rejects the role %j", (role) => {
+    expect(Variable.safeParse(declared({ role })).success).toBe(false);
   });
 });
 
@@ -436,6 +383,7 @@ describe("inferredVariables", () => {
     type,
     options: [],
     mode: "mandatory",
+    role: "internal",
   });
   const byName = (variables: readonly { name: string }[]) =>
     [...variables].sort((a, b) => a.name.localeCompare(b.name));

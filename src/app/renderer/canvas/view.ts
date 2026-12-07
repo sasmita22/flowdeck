@@ -1,5 +1,9 @@
 import { MarkerType } from "@xyflow/react";
-import type { LibraryLookup } from "../../../core/flow/libraries.js";
+import {
+  hostVariables,
+  unknownLibraries,
+  type LibraryLookup,
+} from "../../../core/flow/libraries.js";
 import { mainFlow } from "../../../core/flow/main-flow.js";
 import type { CanvasNote, Flow, FlowContainer, Node, Wire } from "../../../core/flow/schema.js";
 import { flowContainerOf } from "../../../core/flow/structure.js";
@@ -344,7 +348,12 @@ const wireGeometry = (flow: Flow): WireGeometry => {
   };
 };
 
-const wireRouter = (flow: Flow, { boxes, bodies, frameOf }: WireGeometry) => {
+const wireRouter = (
+  flow: Flow,
+  { boxes, bodies, frameOf }: WireGeometry,
+  libraries: LibraryLookup,
+) => {
+  const variables = hostVariables(flow, libraries);
   const nodes = new Map(flow.nodes.map((node) => [node.id, node]));
   const within = (id: string, scope: string): boolean => {
     const parent = nodes.get(id)?.parent;
@@ -364,7 +373,7 @@ const wireRouter = (flow: Flow, { boxes, bodies, frameOf }: WireGeometry) => {
       .filter(([id]) => id !== wire.from.node && id !== wire.to.node)
       .map(([, bounds]) => bounds)
       .filter(clearOfEnds(from, to));
-    const ends = wireEnds(sender, wire.from.port, from, to, flow.settings, flow.wires);
+    const ends = wireEnds(sender, wire.from.port, from, to, variables, flow.wires);
     if (!goesBack(from, to) && !bezierCrosses(ends.source, ends.side, ends.target, obstacles))
       return null;
     const foreignBodies = bodies
@@ -418,12 +427,16 @@ const containerRouter = (flow: Flow, { boxes, bodies, frameOf }: WireGeometry) =
   };
 };
 
-const toWireEdges = (flow: Flow, selected: readonly string[]): ViewEdge[] => {
+const toWireEdges = (
+  flow: Flow,
+  selected: readonly string[],
+  libraries: LibraryLookup,
+): ViewEdge[] => {
   const types = new Map(flow.nodes.map((node) => [node.id, node.type]));
   const containerIds = new Set(flow.containers.map(({ id }) => id));
   const viewId = (id: string) => (containerIds.has(id) ? containerFrameId(id) : id);
   const geometry = wireGeometry(flow);
-  const route = wireRouter(flow, geometry);
+  const route = wireRouter(flow, geometry, libraries);
   const routeAround = containerRouter(flow, geometry);
   return flow.wires.map((wire): ViewEdge => {
     const align = alignOf(types, wire);
@@ -458,8 +471,9 @@ export const toViewEdges = (
   flow: Flow,
   selected: readonly string[] = [],
   dragPositions: Readonly<Record<string, Position>> = {},
+  libraries: LibraryLookup = unknownLibraries,
 ): ViewEdge[] => {
   const positions = { ...frameDragMoves(flow, dragPositions), ...dragPositions };
   const live = withPositions(flow, followed(flow, positions));
-  return [...toWireEdges(live, selected), ...toConnectionEdges(live, selected)];
+  return [...toWireEdges(live, selected, libraries), ...toConnectionEdges(live, selected)];
 };

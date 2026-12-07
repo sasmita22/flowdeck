@@ -1,4 +1,4 @@
-import type { Variable } from "../../flow/variables.js";
+import { valueProblem, type Variable } from "../../flow/variables.js";
 import type { Rule, ValidationError } from "../validate.js";
 
 const id = "variable-defaults";
@@ -6,14 +6,16 @@ const id = "variable-defaults";
 const defaultProblem = (variable: Variable): string | undefined => {
   const name = JSON.stringify(variable.name);
   const fallback = variable.default ?? "";
-  if (fallback === "") return `Optional variable ${name} has no default; give it one.`;
-  if (variable.type === "true/false" && fallback !== "true" && fallback !== "false") {
-    return `Optional variable ${name} defaults to ${JSON.stringify(fallback)}; a true/false default is true or false.`;
+  switch (valueProblem(variable, fallback)) {
+    case "empty":
+      return `Optional variable ${name} has no default; give it one.`;
+    case "not-true-false":
+      return `Optional variable ${name} defaults to ${JSON.stringify(fallback)}; a true/false default is true or false.`;
+    case "not-an-option":
+      return `Optional variable ${name} defaults to ${JSON.stringify(fallback)}, which is not one of its options.`;
+    case undefined:
+      return undefined;
   }
-  if (variable.type === "enum" && !variable.options.includes(fallback)) {
-    return `Optional variable ${name} defaults to ${JSON.stringify(fallback)}, which is not one of its options.`;
-  }
-  return undefined;
 };
 
 export const rule: Rule = {

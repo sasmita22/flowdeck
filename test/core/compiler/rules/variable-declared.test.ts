@@ -5,6 +5,7 @@ import { validate } from "../../../../src/core/compiler/validate.js";
 import { parseFlow, type Flow } from "../../../../src/core/flow/schema.js";
 import type { Variable } from "../../../../src/core/flow/variables.js";
 import { agent, branch, onMainFlow } from "../../../fixtures/flow-builders.js";
+import { libraryGiving, reviewUse } from "../../../fixtures/known-library.js";
 
 const isSimple: Variable = { name: "isSimple", type: "true/false", options: [], mode: "mandatory" };
 const ticket: Variable = { name: "ticket", type: "text", options: [], mode: "mandatory" };
@@ -84,6 +85,35 @@ describe("variable-declared", () => {
 
   it("leaves a Branch or produce row with no variable picked to the other rules", () => {
     expect(check([], [branch("decide", ""), producing("review", "")])).toEqual([]);
+  });
+
+  it("knows a library output by its Name here, not by the library's own name", () => {
+    const verdict: Variable = {
+      name: "verdict",
+      type: "true/false",
+      options: [],
+      mode: "mandatory",
+      role: "output",
+    };
+    const host = declaring(
+      [],
+      onMainFlow(
+        [
+          reviewUse("use", { verdict: "review-verdict" }),
+          instructed("plan", "Plan if {{review-verdict}}, not {{verdict}}."),
+        ],
+        [],
+      ),
+    );
+
+    expect(placed(rule.check(host, { libraries: libraryGiving([verdict]) }))).toEqual([
+      {
+        rule: "variable-declared",
+        node: "plan",
+        field: "instructions",
+        message: "{{verdict}}: variable does not exist",
+      },
+    ]);
   });
 
   it("is the only problem in its broken fixture", () => {

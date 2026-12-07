@@ -58,10 +58,10 @@ import { withPluginCopies } from "./plugin-copies.js";
 import { applyShared, sharedContainer, sharedPath } from "./shared.js";
 import { buildRecord, type BuildSource } from "./record.js";
 import { buildIdentity, buildIdentityFile, type BuildWorktree } from "./build-identity.js";
+import { rule as libraryInputs } from "./rules/library-inputs.js";
 import { rule as libraryLabels } from "./rules/library-labels.js";
 import { rule as libraryLoops } from "./rules/library-loops.js";
 import { rule as libraryUse } from "./rules/library-use.js";
-import { rule as variableClash } from "./rules/variable-clash.js";
 import { rule as variableDot } from "./rules/variable-dot.js";
 import { validate, validateExpanded, type ValidationError } from "./validate.js";
 import { workspaceListing, workspaceRootFiles } from "./verify.js";
@@ -298,7 +298,7 @@ const libraryRules = new Set([
   libraryUse.id,
   libraryLabels.id,
   libraryLoops.id,
-  variableClash.id,
+  libraryInputs.id,
   variableDot.id,
 ]);
 
@@ -358,7 +358,7 @@ export async function startBuild(
           snapshot: {
             blueprintName: origin.blueprint.name,
             version: origin.blueprint.version,
-            svg: flowSvg(saved),
+            svg: flowSvg(saved, libraryLookup(latestLibraries(deps.flows))),
             flow: expanded.flow,
           },
         }),

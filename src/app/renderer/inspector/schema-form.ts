@@ -11,7 +11,7 @@ type Path = readonly string[];
 
 export type FieldValue = string | boolean | { readonly row: "add" | "remove" };
 
-export type FieldRow = { removeTestId: string; fields: FieldDescription[] };
+export type FieldRow = { removeTestId: string; fields: FieldDescription[]; index?: number };
 
 export type FieldDescription =
   | {

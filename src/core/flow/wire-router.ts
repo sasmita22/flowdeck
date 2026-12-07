@@ -1,5 +1,6 @@
 import { branchExits, elsePort } from "../nodes/branch/ports.js";
-import type { FlowSettings, Node, Wire as FlowWire } from "./schema.js";
+import type { Node, Wire as FlowWire } from "./schema.js";
+import type { Variable } from "./variables.js";
 
 export type Point = { x: number; y: number };
 
@@ -46,12 +47,12 @@ export const wireEnds = (
   port: string,
   from: Bounds,
   to: Bounds,
-  flowSettings: Pick<FlowSettings, "variables">,
+  variables: readonly Variable[],
   wires: readonly FlowWire[] = [],
 ): { source: Point; side: ExitSide; target: Point } => {
   const target = { x: to.left, y: to.top + HANDLE_TOP };
   if (sender.type === "branch") {
-    const exits = branchExits(sender.settings, flowSettings.variables ?? []);
+    const exits = branchExits(sender.settings, variables);
     if (leavesBottom(exits, port))
       return {
         source: { x: (from.left + from.right) / 2, y: from.bottom },

@@ -4,6 +4,7 @@ import { rule as bodyNodes } from "./rules/body-nodes.js";
 import { rule as branchVariable } from "./rules/branch-variable.js";
 import { rule as containerWires } from "./rules/container-wires.js";
 import { rule as gateCondition } from "./rules/gate-condition.js";
+import { rule as libraryInputs } from "./rules/library-inputs.js";
 import { rule as libraryLabels } from "./rules/library-labels.js";
 import { rule as libraryLoops } from "./rules/library-loops.js";
 import { rule as libraryUse } from "./rules/library-use.js";
@@ -25,7 +26,6 @@ import { rule as sessionNames } from "./rules/session-names.js";
 import { rule as sessionRequired } from "./rules/session-required.js";
 import { rule as sessionSettings } from "./rules/session-settings.js";
 import { rule as stopRequired } from "./rules/stop-required.js";
-import { rule as variableClash } from "./rules/variable-clash.js";
 import { rule as variableDeclared } from "./rules/variable-declared.js";
 import { rule as variableDefaults } from "./rules/variable-defaults.js";
 import { rule as variableDot } from "./rules/variable-dot.js";
@@ -80,7 +80,7 @@ export const rules = [
   libraryUse,
   libraryLabels,
   libraryLoops,
-  variableClash,
+  libraryInputs,
   variableDot,
   oneStart,
   stopRequired,

@@ -1,3 +1,4 @@
+import { hostVariables, unknownLibraries, type LibraryLookup } from "./libraries.js";
 import type { CanvasNote, Flow, FlowContainer, Node, NodeType, Wire } from "./schema.js";
 import { flowContainerMembers, flowContainerOf } from "./structure.js";
 import {
@@ -139,7 +140,8 @@ const nodeTexts = (node: Node, box: Bounds): string[] => {
 
 type PictureWire = { from: string; to: string; points: Point[]; routed: boolean };
 
-const layoutOf = (flow: Flow) => {
+const layoutOf = (flow: Flow, libraries: LibraryLookup) => {
+  const variables = hostVariables(flow, libraries);
   const notes = flow.notes ?? [];
   const byId = new Map(flow.nodes.map((node) => [node.id, node]));
 
@@ -193,7 +195,7 @@ const layoutOf = (flow: Flow) => {
       return null;
     const frame = frameById.get(container.id);
     if (frame === undefined) return null;
-    const ends = wireEnds(sender, wire.from.port, from, to, flow.settings, flow.wires);
+    const ends = wireEnds(sender, wire.from.port, from, to, variables, flow.wires);
     const points = routeWire(
       {
         ...ends,
@@ -268,8 +270,8 @@ const elbowPath = (points: readonly Point[]): string => {
   return `M${start.x},${start.y} H${bend.x} V${end.y} H${end.x}`;
 };
 
-export function flowSvg(flow: Flow): string {
-  const { notes, frames, containerFrames, wires, view } = layoutOf(flow);
+export function flowSvg(flow: Flow, libraries: LibraryLookup = unknownLibraries): string {
+  const { notes, frames, containerFrames, wires, view } = layoutOf(flow, libraries);
   const width = round(view.right - view.left);
   const height = round(view.bottom - view.top);
 

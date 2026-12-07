@@ -9,13 +9,14 @@ export type VariableValues = Readonly<Record<string, string | boolean>>;
 
 export const VariableType = z.enum(["text", "true/false", "enum"]);
 
-export const Variable = z
+const VariableSchema = z
   .object({
     name: z.string(),
     type: VariableType,
     options: z.array(z.string()),
     mode: z.enum(["mandatory", "optional"]),
     default: z.string().optional(),
+    role: z.enum(["internal", "input", "output"]).default("internal"),
   })
   .overwrite((variable) => {
     if (variable.mode === "optional") return variable;
@@ -25,7 +26,19 @@ export const Variable = z
   });
 
 export type VariableType = z.infer<typeof VariableType>;
-export type Variable = z.infer<typeof Variable>;
+export type Variable = z.input<typeof VariableSchema>;
+export const Variable: z.ZodType<Variable, Variable> = VariableSchema;
+
+export type ValueProblem = "empty" | "not-true-false" | "not-an-option";
+
+export const valueProblem = (variable: Variable, value: string): ValueProblem | undefined => {
+  if (value === "") return "empty";
+  if (variable.type === "true/false" && value !== "true" && value !== "false") {
+    return "not-true-false";
+  }
+  if (variable.type === "enum" && !variable.options.includes(value)) return "not-an-option";
+  return undefined;
+};
 
 export const typedValue = (variable: Variable, raw: string): string | boolean =>
   variable.type === "true/false" ? raw === "true" : raw;
@@ -65,16 +78,11 @@ const collect = (entries: readonly (readonly [string, string])[]): Map<string, N
   return found;
 };
 
-const claimedBy = (node: Node, lookup: LibraryLookup): readonly string[] => {
-  if (node.type === "branch") return node.settings.variable === "" ? [] : [node.settings.variable];
-  if (node.type === "library") return lookup(node.settings.libraryId)?.sends ?? [];
-  return [];
-};
+const claimedBy = (node: Node): readonly string[] =>
+  node.type === "branch" && node.settings.variable !== "" ? [node.settings.variable] : [];
 
-const variableClaims = (flow: Flow, lookup: LibraryLookup): Map<string, NodeIds> =>
-  collect(
-    flow.nodes.flatMap((node) => claimedBy(node, lookup).map((name) => [name, node.id] as const)),
-  );
+const variableClaims = (flow: Flow): Map<string, NodeIds> =>
+  collect(flow.nodes.flatMap((node) => claimedBy(node).map((name) => [name, node.id] as const)));
 
 export const producedNames = (node: Node): string[] =>
   node.type === "agent"
@@ -112,23 +120,32 @@ export function inferredVariables(flow: Flow): Variable[] {
       if (!types.has(name)) types.set(name, "text");
     }
   }
-  return [...types].map(([name, type]) => ({ name, type, options: [], mode: "mandatory" }));
+  return [...types].map(([name, type]) => ({
+    name,
+    type,
+    options: [],
+    mode: "mandatory",
+    role: "internal",
+  }));
 }
 
 export type BlueprintVariables = {
   owned: OwnedVariable[];
-  sends: string[];
 };
 
-export function blueprintVariables(flow: Flow, lookup: LibraryLookup): BlueprintVariables {
-  const main = mainFlowOnly(flow, lookup);
-  const claims = variableClaims(main, lookup);
-  const owned = [...claims].map(([name, claimants]): OwnedVariable => {
+const ownedVariables = (main: Flow): OwnedVariable[] =>
+  [...variableClaims(main)].map(([name, claimants]): OwnedVariable => {
     const producers = producersBefore(main, name, claimants);
     return producers === undefined
       ? { name }
       : { name, definedBy: producers.map((id) => labelOf(main, id)) };
   });
-  const sends = owned.filter(({ definedBy }) => definedBy === undefined).map(({ name }) => name);
-  return { owned, sends };
+
+export function blueprintVariables(flow: Flow, lookup: LibraryLookup): BlueprintVariables {
+  return { owned: ownedVariables(mainFlowOnly(flow, lookup)) };
 }
+
+export const unproducedBranchReads = (flow: Flow): string[] =>
+  ownedVariables(mainFlowOnly(flow))
+    .filter(({ definedBy }) => definedBy === undefined)
+    .map(({ name }) => name);

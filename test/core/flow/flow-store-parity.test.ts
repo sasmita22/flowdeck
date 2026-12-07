@@ -231,9 +231,28 @@ describe.each(kinds)("%s summary", (_name, kind) => {
     expect(summaryOf(store, "flow-b")?.sessions).toEqual([]);
   });
 
-  it("lists the expanded flow's declarations: the host's own, then those its libraries send up", () => {
+  it("lists the expanded flow's declarations: the host's own, then what its libraries carry in", () => {
     const store = open();
-    store.save(throughCanvas([branch("scan", "isFullScan")]), { name: "E2E" });
+    const e2e = throughCanvas([branch("scan", "isFullScan")]);
+    store.save(
+      {
+        ...e2e,
+        settings: {
+          ...e2e.settings,
+          variables: [
+            {
+              name: "isFullScan",
+              type: "true/false",
+              options: [],
+              mode: "optional",
+              default: "false",
+              role: "input",
+            },
+          ],
+        },
+      },
+      { name: "E2E" },
+    );
     store.save(throughCanvas([libraryNode("use-e2e", "flow-a", "E2E tests")]), {
       name: "Android",
     });
@@ -249,8 +268,15 @@ describe.each(kinds)("%s summary", (_name, kind) => {
     );
 
     expect(summaryOf(store, "flow-c")?.variables).toEqual([
-      { name: "ticket", type: "text", options: [], mode: "mandatory" },
-      { name: "isFullScan", type: "true/false", options: [], mode: "mandatory" },
+      { name: "ticket", type: "text", options: [], mode: "mandatory", role: "internal" },
+      {
+        name: "android-app.e2e-tests.isFullScan",
+        type: "true/false",
+        options: [],
+        mode: "optional",
+        default: "false",
+        role: "internal",
+      },
     ]);
   });
 
@@ -269,8 +295,8 @@ describe.each(kinds)("%s summary", (_name, kind) => {
     store.save(flow, { name: "Review" });
 
     expect(summaryOf(store, "flow-a")?.variables).toEqual([
-      { name: "approved", type: "true/false", options: [], mode: "mandatory" },
-      { name: "docs", type: "true/false", options: [], mode: "mandatory" },
+      { name: "approved", type: "true/false", options: [], mode: "mandatory", role: "internal" },
+      { name: "docs", type: "true/false", options: [], mode: "mandatory", role: "internal" },
     ]);
   });
 
@@ -310,7 +336,9 @@ describe.each(kinds)("%s summary", (_name, kind) => {
       expect.objectContaining({
         name: "Host",
         kind: "workflow",
-        variables: [{ name: "ticket", type: "text", options: [], mode: "mandatory" }],
+        variables: [
+          { name: "ticket", type: "text", options: [], mode: "mandatory", role: "internal" },
+        ],
       }),
     ]);
   });

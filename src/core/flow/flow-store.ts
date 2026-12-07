@@ -3,13 +3,12 @@ import {
   blueprintKind,
   expandedOrAsIs,
   kindResolver,
-  libraryLookup,
   libraryUses,
   reachedSessions,
   type LibraryResolver,
 } from "./libraries.js";
 import { BuildConfig, Flow, SessionContainer } from "./schema.js";
-import { Variable, blueprintVariables } from "./variables.js";
+import { Variable } from "./variables.js";
 
 export interface SavedFlowRef {
   flowId: string;
@@ -41,24 +40,29 @@ export const flowSummarySchema = z.object({
     SessionContainer.pick({ id: true, name: true, repo: true, branch: true, model: true }),
   ),
   uses: z.array(z.string()),
-  sends: z.array(z.string()),
+  inputs: z.array(Variable),
+  outputs: z.array(Variable),
 });
 
 export type FlowSummary = z.infer<typeof flowSummarySchema>;
 
-type BlueprintFacts = Pick<FlowSummary, "kind" | "variables" | "sessions" | "uses" | "sends">;
+type BlueprintFacts = Pick<
+  FlowSummary,
+  "kind" | "variables" | "sessions" | "uses" | "inputs" | "outputs"
+>;
 
 export function blueprintFacts(flow: Flow, resolve: LibraryResolver): BlueprintFacts {
   const kind = blueprintKind(flow, kindResolver(resolve));
   const expanded = expandedOrAsIs(flow, resolve);
-  const { sends } = blueprintVariables(expanded.flow, libraryLookup(resolve));
+  const variables = expanded.flow.settings.variables ?? [];
   return {
     kind,
-    variables: expanded.flow.settings.variables ?? [],
+    variables,
     sessions:
       kind === "node-library" || kind === "session-library" ? reachedSessions(expanded.flow) : [],
     uses: libraryUses(flow),
-    sends,
+    inputs: variables.filter(({ role }) => role === "input"),
+    outputs: variables.filter(({ role }) => role === "output"),
   };
 }
 
@@ -67,7 +71,8 @@ export const noBlueprintFacts: BlueprintFacts = {
   variables: [],
   sessions: [],
   uses: [],
-  sends: [],
+  inputs: [],
+  outputs: [],
 };
 
 /**

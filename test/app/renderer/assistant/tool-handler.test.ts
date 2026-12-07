@@ -25,6 +25,7 @@ import {
   type LibraryLookup,
 } from "../../../../src/core/flow/libraries.js";
 import type { Flow, Node } from "../../../../src/core/flow/schema.js";
+import type { Variable } from "../../../../src/core/flow/variables.js";
 import {
   agent,
   agentInstructions,
@@ -74,7 +75,8 @@ const summary = ({ flowId, name }: Saved) => ({
   kind: "workflow",
   sessions: [],
   uses: [],
-  sends: [],
+  inputs: [],
+  outputs: [],
 });
 
 const openBlueprint = (): Saved => ({
@@ -325,6 +327,7 @@ describe("tool handler edits", () => {
 describe("tool handler set_variables", () => {
   const approved = { name: "approved", type: "true/false", options: [], mode: "mandatory" };
   const size = { name: "size", type: "enum", options: ["s", "m"], mode: "optional", default: "s" };
+  const stored = <T extends object>(variable: T) => ({ ...variable, role: "internal" });
 
   it("replaces the variables, keeps the other settings and the nodes, and answers the problems", async () => {
     const { call, canvas } = await setup();
@@ -333,7 +336,7 @@ describe("tool handler set_variables", () => {
     const result = await call("set_variables", { variables: [approved, size] });
 
     const after = canvas.getState().flow;
-    expect(after.settings).toEqual({ ...before.settings, variables: [approved, size] });
+    expect(after.settings).toEqual({ ...before.settings, variables: [approved, size].map(stored) });
     expect(after.nodes).toEqual(before.nodes);
     expect(after.wires).toEqual(before.wires);
     expect(result).toEqual({ ok: true, problems: editProblems(before, after, []) });
@@ -348,7 +351,9 @@ describe("tool handler set_variables", () => {
       ok: true,
       problems: [expect.objectContaining({ rule: "variable-names", field: "variables.0.name" })],
     });
-    expect(canvas.getState().flow.settings.variables).toEqual([{ ...approved, name: "bad name" }]);
+    expect(canvas.getState().flow.settings.variables).toEqual([
+      stored({ ...approved, name: "bad name" }),
+    ]);
   });
 
   it("is one undo step, and undo brings the old settings back", async () => {
@@ -370,7 +375,7 @@ describe("tool handler set_variables", () => {
     await call("set_variables", { variables: [approved] });
     await call("set_variables", { variables: [approved, size] });
 
-    expect(canvas.getState().flow.settings.variables).toEqual([approved, size]);
+    expect(canvas.getState().flow.settings.variables).toEqual([approved, size].map(stored));
     expect(canvas.getState().undoStack).toHaveLength(1);
     canvas.getState().undo();
     expect(canvas.getState().flow).toEqual(before);
@@ -1024,7 +1029,8 @@ describe("tool handler and library nodes", () => {
     kind: "node-library" as const,
     sessions: [],
     uses: [],
-    sends: [],
+    inputs: [],
+    outputs: [],
   };
 
   const use = {
@@ -1114,6 +1120,14 @@ describe("tool handler and library nodes", () => {
 });
 
 describe("tool handler adds and changes library nodes", () => {
+  const verdict: Variable = {
+    name: "verdict",
+    type: "enum",
+    options: ["pass", "fail"],
+    mode: "mandatory",
+    role: "output",
+  };
+
   const library = (flowId: string, name: string, kind: BlueprintKind, uses: string[] = []) => ({
     ...flowSummary(flowId, kind, uses),
     name,
@@ -1129,6 +1143,11 @@ describe("tool handler adds and changes library nodes", () => {
     library("f-outer", "Outer", "node-library", ["flow-1"]),
     library("f-shared", "Shared", "node-library", ["f-review"]),
     library("f-unsafe", "Android/App", "node-library"),
+    {
+      ...library("f-verdict", "Verdict", "node-library"),
+      variables: [verdict],
+      outputs: [verdict],
+    },
   ];
 
   const libraryAt = (id: string, libraryId: string, label: string) => ({
@@ -1236,6 +1255,35 @@ describe("tool handler adds and changes library nodes", () => {
     });
     expect(secondLabel).toBe(`${firstLabel}-2`);
     expect(after.containers.find(({ id }) => id === "session-1")?.nodes).toContain("library-2");
+  });
+
+  it("creates a Library node with no input assigned and each output named, a second use's with the next free number", async () => {
+    const { call, canvas } = await ready();
+    const add = {
+      type: "library",
+      label: "Given",
+      parent: "session-1",
+      settings: { libraryId: "f-verdict" },
+    };
+
+    await call("add_node", add);
+    await call("add_node", add);
+
+    const after = canvas.getState().flow;
+    expect(nodeIn(after, "library-1")?.settings).toEqual({
+      libraryId: "f-verdict",
+      label: "verdict",
+      overrides: {},
+      inputs: {},
+      outputs: { verdict: "verdict" },
+    });
+    expect(nodeIn(after, "library-2")?.settings).toEqual({
+      libraryId: "f-verdict",
+      label: "verdict-2",
+      overrides: {},
+      inputs: {},
+      outputs: { verdict: "verdict-2" },
+    });
   });
 
   it.each([

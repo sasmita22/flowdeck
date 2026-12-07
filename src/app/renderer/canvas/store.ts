@@ -11,6 +11,7 @@ import type { FlowSummary } from "../../../core/flow/flow-store.js";
 import { labelIn, libraryRefusal, loopRefusal } from "../../../core/flow/library-checks.js";
 import {
   libraryLabelFor,
+  outputNames,
   unknownLibraries,
   type LibraryLookup,
 } from "../../../core/flow/libraries.js";
@@ -416,8 +417,8 @@ const summaryLookup =
         kind: summary.kind,
         sessions: summary.sessions,
         uses: summary.uses,
-        sends: summary.sends,
-        sentVariables: summary.variables.filter(({ name }) => summary.sends.includes(name)),
+        inputs: summary.inputs,
+        outputs: summary.outputs,
       }
     );
   };
@@ -868,13 +869,18 @@ export function createCanvasStore(
       const parent = containerAt(flow, position);
       const at = placeNode(flow, "library", position, parent);
       const member = parent === undefined ? flowContainerAt(flow, position) : undefined;
-      const node: LibraryNode = {
+      const unnamed: LibraryNode = {
         id,
         type: "library",
         label,
         position: at,
         ...(parent === undefined ? {} : { parent }),
-        settings: { libraryId: flowId, label, overrides: {} },
+        settings: { libraryId: flowId, label, overrides: {}, inputs: {}, outputs: {} },
+      };
+      const outputs = outputNames({ ...flow, nodes: [...flow.nodes, unnamed] }, libraries)[id];
+      const node: LibraryNode = {
+        ...unnamed,
+        settings: { ...unnamed.settings, outputs: outputs ?? {} },
       };
       const host = member ?? parent;
       const into = host === undefined ? "" : ` into ${labelIn(flow, host)}`;

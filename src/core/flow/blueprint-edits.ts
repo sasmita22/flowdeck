@@ -6,8 +6,14 @@ import { rule as portsRule } from "../compiler/rules/ports.js";
 import { nodeDefaults } from "../nodes/defaults.js";
 import { registry } from "../nodes/registry.js";
 import { toolInputs, type ToolName } from "./blueprint-tools.js";
-import { libraryLabelFor, unknownLibraries, type LibraryLookup } from "./libraries.js";
-import { Wire, type Flow, type FlowSettings, type NodeType } from "./schema.js";
+import {
+  freeLabel,
+  libraryLabelFor,
+  outputNames,
+  unknownLibraries,
+  type LibraryLookup,
+} from "./libraries.js";
+import { Wire, type Flow, type FlowSettings, type Node, type NodeType } from "./schema.js";
 
 type Settings = Record<string, unknown>;
 
@@ -105,6 +111,22 @@ export function checkEdit(
   const missing = (id: string) => refuse(`No node "${id}" in the blueprint.`);
   const libraryLabel = (libraryId: unknown, exceptNodeId?: string) =>
     libraryLabelFor(flow, libraries(String(libraryId))?.name ?? "library", exceptNodeId);
+  const libraryPorts = (libraryId: unknown, given: Settings | undefined, exceptNodeId?: string) => {
+    const others = flow.nodes.filter((node) => node.id !== exceptNodeId);
+    const id = exceptNodeId ?? freeLabel("library", new Set(flow.nodes.map((node) => node.id)));
+    const candidate: Node = {
+      id,
+      type: "library",
+      label: "",
+      position: { x: 0, y: 0 },
+      settings: { libraryId: String(libraryId), label: "", overrides: {}, inputs: {}, outputs: {} },
+    };
+    const outputs = outputNames({ ...flow, nodes: [...others, candidate] }, libraries)[id] ?? {};
+    return {
+      ...(given?.inputs === undefined ? { inputs: {} } : {}),
+      ...(given?.outputs === undefined ? { outputs } : {}),
+    };
+  };
 
   switch (name) {
     case "add_node": {
@@ -122,7 +144,10 @@ export function checkEdit(
           tool: name,
           type: data.type,
           label,
-          settings: data.type === "library" ? { ...settings, label } : settings,
+          settings:
+            data.type === "library"
+              ? { ...settings, label, ...libraryPorts(settings.libraryId, data.settings) }
+              : settings,
           ...(data.parent === undefined ? {} : { parent: data.parent }),
         },
       };
@@ -150,7 +175,12 @@ export function checkEdit(
             tool: name,
             nodeId: data.nodeId,
             label,
-            settings: { ...settings, label, overrides },
+            settings: {
+              ...settings,
+              label,
+              overrides,
+              ...libraryPorts(settings.libraryId, data.settings, node.id),
+            },
           },
         };
       }

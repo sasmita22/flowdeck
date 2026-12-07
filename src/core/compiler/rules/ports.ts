@@ -1,12 +1,14 @@
-import type { FlowContainer, FlowSettings, Node, Port, Wire } from "../../flow/schema.js";
+import { hostVariables, unknownLibraries } from "../../flow/libraries.js";
+import type { FlowContainer, Node, Port, Wire } from "../../flow/schema.js";
 import { flowContainerName, flowIn, flowOut } from "../../flow/structure.js";
+import type { Variable } from "../../flow/variables.js";
 import { portsOf } from "../../nodes/registry.js";
 import type { Rule, ValidationError } from "../validate.js";
 
 const id = "ports";
 
-const portOf = (node: Node, settings: FlowSettings, name: string, direction: Port["direction"]) =>
-  portsOf(node, settings).find((port) => port.name === name && port.direction === direction);
+const portOf = (node: Node, variables: Variable[], name: string, direction: Port["direction"]) =>
+  portsOf(node, { variables }).find((port) => port.name === name && port.direction === direction);
 
 const kindName = (kind: Wire["kind"]) => `${kind[0]?.toUpperCase() ?? ""}${kind.slice(1)}`;
 
@@ -14,13 +16,13 @@ const portRole = (direction: Port["direction"]) => (direction === "out" ? "outpu
 
 const nodeEnd = (
   node: Node,
-  settings: FlowSettings,
+  variables: Variable[],
   wire: Wire,
   index: number,
   name: string,
   direction: Port["direction"],
 ): ValidationError[] => {
-  const port = portOf(node, settings, name, direction);
+  const port = portOf(node, variables, name, direction);
   const error = (message: string) => [{ rule: id, wire: index, node: node.id, message }];
   if (port === undefined) {
     return error(`${node.type} "${node.id}" has no ${portRole(direction)} port "${name}".`);
@@ -56,7 +58,8 @@ export const rule: Rule = {
   id,
   message:
     "A wire must leave from an output port and arrive at an input port of its node's type, and both ports must take its kind of wire.",
-  check: (flow) => {
+  check: (flow, context) => {
+    const variables = hostVariables(flow, context?.libraries ?? unknownLibraries);
     const nodes = new Map(flow.nodes.map((node) => [node.id, node]));
     const containers = new Map(flow.containers.map((container) => [container.id, container]));
     return flow.wires.flatMap((wire, index): ValidationError[] => {
@@ -66,7 +69,7 @@ export const rule: Rule = {
       const end = (side: "from" | "to", direction: Port["direction"]) => {
         const { node: endId, port } = wire[side];
         const node = nodes.get(endId);
-        if (node !== undefined) return nodeEnd(node, flow.settings, wire, index, port, direction);
+        if (node !== undefined) return nodeEnd(node, variables, wire, index, port, direction);
         const container = containers.get(endId);
         return container === undefined ? [] : containerEnd(container, wire, index, port, direction);
       };

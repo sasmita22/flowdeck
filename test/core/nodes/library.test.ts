@@ -19,10 +19,40 @@ describe("library node type", () => {
     expect(NodeType.options).toContain("library");
   });
 
-  it("parses a library id and label, with no overrides by default", () => {
+  it("parses a library id and label, with no overrides or outputs by default and inputs absent", () => {
     expect(parse({ libraryId: "lib-1", label: "android-app" })).toEqual({
       success: true,
-      data: { libraryId: "lib-1", label: "android-app", overrides: {} },
+      data: { libraryId: "lib-1", label: "android-app", overrides: {}, outputs: {} },
+    });
+  });
+
+  it("keeps empty inputs as empty inputs", () => {
+    expect(parse({ libraryId: "lib-1", label: "app", inputs: {} })).toEqual({
+      success: true,
+      data: { libraryId: "lib-1", label: "app", overrides: {}, inputs: {}, outputs: {} },
+    });
+  });
+
+  it("assigns each input a fixed value or a variable of the using blueprint", () => {
+    const inputs = {
+      platform: { kind: "value", value: "android" },
+      dryRun: { kind: "value", value: "true" },
+      tone: { kind: "value", value: "formal" },
+      ticket: { kind: "variable", name: "ticket" },
+    };
+
+    expect(parse({ libraryId: "lib-1", label: "app", inputs })).toEqual({
+      success: true,
+      data: { libraryId: "lib-1", label: "app", overrides: {}, inputs, outputs: {} },
+    });
+  });
+
+  it("names each output in the using blueprint", () => {
+    const outputs = { verdict: "verdict-2", summary: "summary" };
+
+    expect(parse({ libraryId: "lib-1", label: "app", outputs })).toEqual({
+      success: true,
+      data: { libraryId: "lib-1", label: "app", overrides: {}, outputs },
     });
   });
 
@@ -35,7 +65,7 @@ describe("library node type", () => {
 
     expect(parse({ libraryId: "lib-1", label: "app", overrides })).toEqual({
       success: true,
-      data: { libraryId: "lib-1", label: "app", overrides },
+      data: { libraryId: "lib-1", label: "app", overrides, outputs: {} },
     });
   });
 
@@ -45,6 +75,22 @@ describe("library node type", () => {
     [
       "an override branch that is not text",
       { libraryId: "lib-1", label: "app", overrides: { s: { branch: 2 } } },
+    ],
+    [
+      "an input of another kind",
+      { libraryId: "lib-1", label: "app", inputs: { platform: { kind: "secret", value: "x" } } },
+    ],
+    [
+      "a fixed input with no value",
+      { libraryId: "lib-1", label: "app", inputs: { platform: { kind: "value" } } },
+    ],
+    [
+      "a variable input with no name",
+      { libraryId: "lib-1", label: "app", inputs: { platform: { kind: "variable" } } },
+    ],
+    [
+      "an output name that is not text",
+      { libraryId: "lib-1", label: "app", outputs: { verdict: 2 } },
     ],
   ])("refuses %s", (_, input) => {
     expect(parse(input).success).toBe(false);
@@ -60,7 +106,7 @@ describe("library node type", () => {
   it("has defaults and is shown as Library when unlabelled", () => {
     expect((nodeDefaults as Partial<Record<string, unknown>>).library).toEqual({
       label: "Library",
-      settings: { libraryId: "", label: "library", overrides: {} },
+      settings: { libraryId: "", label: "library", overrides: {}, outputs: {} },
     });
     expect(labelFor({ type: "library" as NodeType, label: "" })).toBe("Library");
   });

@@ -51,9 +51,9 @@ const descriptions: Record<ToolName, string> = {
   read_blueprint:
     "Read a blueprint's nodes, wires, containers (the workspace and session containers with their settings), connections and current problems. Reading a deleted blueprint answers that it was deleted.",
   add_node:
-    "Add a node to a blueprint, inside a Loop body or a workspace or session container when parent names one. The settings given are merged over the node type's defaults. A library node takes its libraryId in settings; its label is ignored and derived from the library's name, as the canvas derives it.",
+    "Add a node to a blueprint, inside a Loop body or a workspace or session container when parent names one. The settings given are merged over the node type's defaults. A library node takes its libraryId in settings; its label is ignored and derived from the library's name, as the canvas derives it. `inputs` gives each of the library's inputs either a fixed value, `{ kind: \"value\", value }`, or a variable of this blueprint, `{ kind: \"variable\", name }`; an input left out has no value. `outputs` maps each of the library's outputs to the name it has in this blueprint. Left out, `inputs` starts empty and each output keeps its own name, or the next free one.",
   change_node:
-    "Change a node's label or some of its settings. A new libraryId re-derives a library node's label and clears the overrides carried over from the old library.",
+    "Change a node's label or some of its settings. A new libraryId re-derives a library node's label, clears the overrides and inputs carried over from the old library, and names the new library's outputs afresh, unless the same change gives them.",
   wire: "Connect an output port of one node to an input port of another.",
   delete_node: "Delete a node and its wires.",
   list_builds: "List the builds made from blueprints.",

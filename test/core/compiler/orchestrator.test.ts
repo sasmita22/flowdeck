@@ -449,7 +449,7 @@ describe("orchestratorSkill", () => {
           id: "lib",
           type: "library" as const,
           label: "android-app",
-          settings: { libraryId: "lib-1", label: "android-app", overrides: {} },
+          settings: { libraryId: "lib-1", label: "android-app", overrides: {}, outputs: {} },
         },
       ],
     };

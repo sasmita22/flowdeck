@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   blueprintKind,
+  effectiveInputs,
   expandLibraries,
   freeLabel,
+  hostVariables,
   kindResolver,
   labelPrefix,
   LibraryError,
@@ -12,6 +14,7 @@ import {
   libraryLoop,
   libraryUses,
   loopReason,
+  outputNames,
   usedBy,
   type BlueprintKind,
   type LibraryResolver,
@@ -490,8 +493,8 @@ describe("libraryLookup", () => {
         },
       ],
       uses: [],
-      sends: [],
-      sentVariables: [],
+      inputs: [],
+      outputs: [],
     });
     expect(lookup("missing")).toBeUndefined();
   });
@@ -514,18 +517,6 @@ describe("libraryLookup", () => {
 
     expect(lookup("outer")?.uses).toEqual(["sessions", "spare"]);
     expect(lookup("sessions")?.uses).toEqual([]);
-  });
-
-  it("gives the Branch variables a library sends up: the ones it does not define", () => {
-    const lookup = libraryLookup(
-      resolverOf({
-        asks: decidingLibrary([branch("decide", "approved")]),
-        defines: decidingLibrary([producing("review", "approved"), branch("decide", "approved")]),
-      }),
-    );
-
-    expect(lookup("asks")?.sends).toEqual(["approved"]);
-    expect(lookup("defines")?.sends).toEqual([]);
   });
 
   it("lists the sessions of the expanded library, under the ids its overrides use", () => {
@@ -557,7 +548,8 @@ describe("blueprintFacts", () => {
       variables: [],
       sessions: [],
       uses: ["missing"],
-      sends: [],
+      inputs: [],
+      outputs: [],
     });
   });
 
@@ -610,16 +602,10 @@ describe("expandLibraries", () => {
     expect(nodeById(flow, "android-app-plan")?.label).toBe("Write the plan");
   });
 
-  it("prefixes text variables by every library label on the way down, top first, and leaves a Branch variable nobody defines unqualified", () => {
+  it("prefixes text variables by every library label on the way down, top first", () => {
     const store = new FakeFlowStore();
     const tests = store.save(
-      nodeLibrary(
-        [
-          branch("full", "isFullScan"),
-          agent("scan", { settings: { instructions: "Scan {{scope}}" } }),
-        ],
-        ["full", "scan"],
-      ),
+      nodeLibrary([agent("scan", { settings: { instructions: "Scan {{scope}}" } })], ["scan"]),
       { name: "E2E tests" },
     );
     const android = store.save(
@@ -636,8 +622,6 @@ describe("expandLibraries", () => {
 
     const { flow, uses } = expandLibraries(host, storeResolver(store));
 
-    const expanded = nodeById(flow, "android-app-e2e-tests-full");
-    expect(expanded?.type === "branch" && expanded.settings.variable).toBe("isFullScan");
     expect(instructionsOf(flow, "android-app-e2e-tests-scan")).toBe(
       "Scan {{android-app.e2e-tests.scope}}",
     );
@@ -662,12 +646,27 @@ describe("expandLibraries", () => {
     expect(producedOf(flow, "review-step-review")).toEqual(["review-step.approved"]);
   });
 
-  it("leaves a Branch variable nobody in the library defines unqualified, to be sent up", () => {
+  it("binds a Branch variable an older library reads but never produces to the host's variable of the same name", () => {
     const store = new FakeFlowStore();
     const { flowId } = store.save(decidingLibrary([branch("decide", "approved")]), {
       name: "Review",
     });
-    const host = onMainFlow([libraryNode("use", flowId, "review")], []);
+    const used = onMainFlow([libraryNode("use", flowId, "review")], []);
+    const host = parseFlow({
+      ...used,
+      settings: {
+        ...used.settings,
+        variables: [
+          {
+            name: "approved",
+            type: "true/false",
+            options: [],
+            mode: "mandatory",
+            role: "internal",
+          },
+        ],
+      },
+    });
 
     const { flow } = expandLibraries(host, storeResolver(store));
 
@@ -727,26 +726,6 @@ describe("expandLibraries", () => {
     expect(
       ["review", "outer-review", "outer-inner-review"].map((id) => producedOf(flow, id)),
     ).toEqual([["approved"], ["outer.approved"], ["outer.inner.approved"]]);
-  });
-
-  it("keeps a variable nobody defines unqualified through every level", () => {
-    const store = new FakeFlowStore();
-    const inner = store.save(decidingLibrary([branch("decide", "approved")]), { name: "Inner" });
-    const outer = store.save(
-      nodeLibrary(
-        [agent("plan"), libraryNode("use-inner", inner.flowId, "inner")],
-        ["plan", "use-inner"],
-      ),
-      { name: "Outer" },
-    );
-    const host = onMainFlow(
-      [agent("plan"), libraryNode("use-outer", outer.flowId, "outer")],
-      [thenWire("plan", "use-outer")],
-    );
-
-    const { flow } = expandLibraries(host, storeResolver(store));
-
-    expect(branchVariableOf(flow, "outer-inner-decide")).toBe("approved");
   });
 
   it("gives each copy of one library its own variables", () => {
@@ -969,6 +948,7 @@ describe("expandLibraries with declared variables", () => {
     type,
     options,
     mode: "mandatory",
+    role: "internal",
   });
 
   const declaring = (flow: Flow, variables: Variable[]): Flow =>
@@ -986,17 +966,6 @@ describe("expandLibraries with declared variables", () => {
       [
         thenWire("canvas-start", "review"),
         thenWire("review", "decide"),
-        wire("decide", "true", "canvas-stop", "in"),
-        wire("decide", "false", "canvas-stop", "in"),
-      ],
-      variables,
-    );
-
-  const asking = (variables: Variable[]): Flow =>
-    library(
-      [branch("decide", "approved")],
-      [
-        thenWire("canvas-start", "decide"),
         wire("decide", "true", "canvas-stop", "in"),
         wire("decide", "false", "canvas-stop", "in"),
       ],
@@ -1023,6 +992,7 @@ describe("expandLibraries with declared variables", () => {
       options: [],
       mode: "optional",
       default: "A-1",
+      role: "internal",
     };
     const resolve = resolverOf({
       ship: library(
@@ -1072,44 +1042,6 @@ describe("expandLibraries with declared variables", () => {
       mandatory("review-2.approved", "true/false"),
       mandatory("review.approved", "true/false"),
     ]);
-  });
-
-  it("declares a variable the library sends up under its bare name", () => {
-    const resolve = resolverOf({ asks: asking([mandatory("approved", "true/false")]) });
-    const host = onMainFlow([libraryNode("use", "asks", "review")], []);
-
-    const { flow } = expandLibraries(host, resolve);
-
-    expect(branchVariableOf(flow, "review-decide")).toBe("approved");
-    expect(declaredIn(flow)).toEqual([mandatory("approved", "true/false")]);
-  });
-
-  it("keeps the host's declaration of a bare name the library sends up", () => {
-    const own: Variable = {
-      name: "approved",
-      type: "true/false",
-      options: [],
-      mode: "optional",
-      default: "true",
-    };
-    const resolve = resolverOf({ asks: asking([mandatory("approved", "true/false")]) });
-    const host = declaring(onMainFlow([libraryNode("use", "asks", "review")], []), [own]);
-
-    const { flow } = expandLibraries(host, resolve);
-
-    expect(declaredIn(flow)).toEqual([own]);
-  });
-
-  it("declares a sent-up name once when two copies of the library send it up", () => {
-    const resolve = resolverOf({ asks: asking([mandatory("approved", "true/false")]) });
-    const host = onMainFlow(
-      [libraryNode("one", "asks", "one"), libraryNode("two", "asks", "two")],
-      [thenWire("one", "two")],
-    );
-
-    const { flow } = expandLibraries(host, resolve);
-
-    expect(declaredIn(flow)).toEqual([mandatory("approved", "true/false")]);
   });
 
   it("keeps the host's own bare name beside the qualified name of one the library defines", () => {
@@ -1176,5 +1108,441 @@ describe("expandLibraries with declared variables", () => {
     expect(declaredIn(flow).map(({ name }) => name)).toEqual(["notes.summary"]);
     expect(instructionsOf(flow, "notes-use")).toBe("Use {{notes.summary}} in the release note.");
     expect(variableDeclared.check(flow)).toEqual([]);
+  });
+});
+
+describe("library inputs and outputs", () => {
+  type LibraryNode = Extract<Node, { type: "library" }>;
+
+  const strict: Variable = {
+    name: "strict",
+    type: "true/false",
+    options: [],
+    mode: "mandatory",
+    role: "input",
+  };
+  const tone: Variable = {
+    name: "tone",
+    type: "enum",
+    options: ["short", "long"],
+    mode: "optional",
+    default: "short",
+    role: "input",
+  };
+  const verdict: Variable = {
+    name: "verdict",
+    type: "true/false",
+    options: [],
+    mode: "mandatory",
+    role: "output",
+  };
+  const notes: Variable = {
+    name: "notes",
+    type: "text",
+    options: [],
+    mode: "mandatory",
+    role: "internal",
+  };
+
+  const reviewLibrary = (): Flow =>
+    plain(
+      [
+        trigger("canvas-start"),
+        producing("review", "verdict"),
+        agent("note", {
+          settings: { instructions: "Note {{notes}} in {{tone}}, strict {{strict}}, {{verdict}}" },
+        }),
+        branch("decide", "strict"),
+        branch("check", "verdict"),
+        output("canvas-stop"),
+      ],
+      [
+        thenWire("canvas-start", "review"),
+        thenWire("review", "note"),
+        thenWire("note", "decide"),
+        wire("decide", "true", "check", "in"),
+        wire("decide", "false", "check", "in"),
+        wire("check", "true", "canvas-stop", "in"),
+        wire("check", "false", "canvas-stop", "in"),
+      ],
+      [],
+      { ...flowSettings, variables: [strict, tone, verdict, notes] },
+    );
+
+  const lookup = libraryLookup(resolverOf({ review: reviewLibrary() }));
+
+  const using = (id: string, label: string, settings: Record<string, unknown> = {}) => ({
+    ...libraryNode(id, "review", label),
+    settings: { ...libraryNode(id, "review", label).settings, ...settings },
+  });
+
+  const hostOf = (nodes: unknown[], variables: Variable[] = []): Flow => {
+    const flow = onMainFlow(
+      nodes,
+      nodes
+        .slice(1)
+        .map((node, index) =>
+          thenWire((nodes[index] as { id: string }).id, (node as { id: string }).id),
+        ),
+    );
+    return parseFlow({ ...flow, settings: { ...flow.settings, variables } });
+  };
+
+  const useNode = (flow: Flow, id: string): LibraryNode => {
+    const found = nodeById(flow, id);
+    if (found?.type !== "library") throw new Error(`no Library node ${id}`);
+    return found;
+  };
+
+  const own = (name: string, type: Variable["type"], options: string[] = []): Variable => ({
+    name,
+    type,
+    options,
+    mode: "mandatory",
+    role: "internal",
+  });
+
+  describe("libraryLookup", () => {
+    it("gives the library's declared Inputs and Outputs and nothing it sends up", () => {
+      const found = lookup("review");
+
+      expect(found?.inputs).toEqual([strict, tone]);
+      expect(found?.outputs).toEqual([verdict]);
+      expect(found).not.toHaveProperty("sends");
+      expect(found).not.toHaveProperty("sentVariables");
+    });
+  });
+
+  describe("outputNames", () => {
+    it("keeps a stored Name here", () => {
+      const host = hostOf([using("use", "review", { outputs: { verdict: "review-verdict" } })]);
+
+      expect(outputNames(host, lookup)).toEqual({ use: { verdict: "review-verdict" } });
+    });
+
+    it("names a missing one after the library's output, then -2 and -3 for later Library nodes", () => {
+      const host = hostOf([using("one", "one"), using("two", "two"), using("three", "three")]);
+
+      expect(outputNames(host, lookup)).toEqual({
+        one: { verdict: "verdict" },
+        two: { verdict: "verdict-2" },
+        three: { verdict: "verdict-3" },
+      });
+    });
+
+    it("steps past a name the host declares", () => {
+      const host = hostOf([using("use", "review")], [own("verdict", "text")]);
+
+      expect(outputNames(host, lookup)).toEqual({ use: { verdict: "verdict-2" } });
+    });
+
+    it("steps past a name an earlier Library node stored", () => {
+      const host = hostOf([
+        using("one", "one", { outputs: { verdict: "verdict-2" } }),
+        using("two", "two"),
+        using("three", "three"),
+      ]);
+
+      expect(outputNames(host, lookup)).toEqual({
+        one: { verdict: "verdict-2" },
+        two: { verdict: "verdict" },
+        three: { verdict: "verdict-3" },
+      });
+    });
+  });
+
+  describe("effectiveInputs", () => {
+    it("returns the stored assignments as they are", () => {
+      const inputs = { strict: { kind: "value", value: "true" } };
+      const host = hostOf([using("use", "review", { inputs })], [own("strict", "true/false")]);
+
+      expect(effectiveInputs(host, useNode(host, "use"), lookup)).toEqual(inputs);
+    });
+
+    it("leaves every input unassigned on a node saved with no assignments", () => {
+      const host = hostOf([using("use", "review", { inputs: {} })], [own("strict", "true/false")]);
+
+      expect(effectiveInputs(host, useNode(host, "use"), lookup)).toEqual({});
+    });
+
+    it("binds each input of an older node to the host variable of the same name and leaves the rest unassigned", () => {
+      const host = hostOf([using("use", "review")], [own("strict", "true/false")]);
+
+      expect(effectiveInputs(host, useNode(host, "use"), lookup)).toEqual({
+        strict: { kind: "variable", name: "strict" },
+      });
+    });
+
+    it("binds an input of an older node to another Library node's output of the same name", () => {
+      const host = hostOf([
+        using("one", "one", { outputs: { verdict: "strict" } }),
+        using("two", "two"),
+      ]);
+
+      expect(effectiveInputs(host, useNode(host, "two"), lookup)).toEqual({
+        strict: { kind: "variable", name: "strict" },
+      });
+    });
+  });
+
+  describe("hostVariables", () => {
+    it("lists the host's declarations, then each Library node's outputs under their Name here with the library's type and options", () => {
+      const mine = own("ticket", "text");
+      const host = hostOf(
+        [using("one", "one", { outputs: { verdict: "review-verdict" } }), using("two", "two")],
+        [mine],
+      );
+
+      const found = hostVariables(host, lookup);
+
+      expect(found.map(({ name }) => name)).toEqual(["ticket", "review-verdict", "verdict"]);
+      expect(found[0]).toEqual(mine);
+      expect(found.slice(1)).toEqual([
+        expect.objectContaining({ name: "review-verdict", type: "true/false", options: [] }),
+        expect.objectContaining({ name: "verdict", type: "true/false", options: [] }),
+      ]);
+    });
+
+    it("gives an output the options of an enum the library declares", () => {
+      const picking = libraryLookup(
+        resolverOf({
+          pick: plain(
+            [
+              trigger("canvas-start"),
+              agent("pick", {
+                settings: {
+                  produces: [{ variable: "kind", ifs: { bug: "broken", feature: "new" } }],
+                },
+              }),
+              output("canvas-stop"),
+            ],
+            chain(["canvas-start", "pick", "canvas-stop"]),
+            [],
+            {
+              ...flowSettings,
+              variables: [
+                {
+                  name: "kind",
+                  type: "enum",
+                  options: ["bug", "feature"],
+                  mode: "mandatory",
+                  role: "output",
+                },
+              ],
+            },
+          ),
+        }),
+      );
+      const host = hostOf([libraryNode("use", "pick", "pick")]);
+
+      expect(hostVariables(host, picking)).toEqual([
+        expect.objectContaining({ name: "kind", type: "enum", options: ["bug", "feature"] }),
+      ]);
+    });
+
+    it("adds nothing for a library the lookup does not know", () => {
+      const mine = own("ticket", "text");
+      const host = hostOf([libraryNode("use", "missing", "missing")], [mine]);
+
+      expect(hostVariables(host, lookup)).toEqual([mine]);
+    });
+
+    it("has no output variables in a host without that Library node", () => {
+      const mine = own("ticket", "text");
+
+      expect(hostVariables(hostOf([agent("plan")], [mine]), lookup)).toEqual([mine]);
+    });
+  });
+
+  describe("expandLibraries", () => {
+    const resolve = resolverOf({ review: reviewLibrary() });
+
+    const bound = (name: string) => ({ kind: "variable", name });
+    const fixed = (value: string) => ({ kind: "value", value });
+
+    const names = (flow: Flow): string[] => (flow.settings.variables ?? []).map(({ name }) => name);
+
+    const declared = (flow: Flow, name: string): Variable | undefined =>
+      flow.settings.variables?.find((variable) => variable.name === name);
+
+    const errorOf = (run: () => unknown): unknown => {
+      try {
+        run();
+      } catch (error) {
+        return error;
+      }
+      return undefined;
+    };
+
+    it("reads an input assigned a host variable as that variable, bare, and carries no declaration for it", () => {
+      const host = hostOf(
+        [using("use", "Review Step", { inputs: { strict: bound("careful") } })],
+        [own("careful", "true/false")],
+      );
+
+      const { flow } = expandLibraries(host, resolve);
+
+      expect(branchVariableOf(flow, "review-step-decide")).toBe("careful");
+      expect(instructionsOf(flow, "review-step-note")).toContain("strict {{careful}}");
+      expect(names(flow).filter((name) => name.endsWith("strict") || name === "careful")).toEqual([
+        "careful",
+      ]);
+    });
+
+    it("reads an input given a fixed value under the node's prefix, carried as optional with that value as its default", () => {
+      const host = hostOf([using("use", "Review Step", { inputs: { strict: fixed("true") } })]);
+
+      const { flow } = expandLibraries(host, resolve);
+
+      expect(branchVariableOf(flow, "review-step-decide")).toBe("review-step.strict");
+      expect(instructionsOf(flow, "review-step-note")).toContain("strict {{review-step.strict}}");
+      expect(declared(flow, "review-step.strict")).toEqual(
+        expect.objectContaining({ type: "true/false", mode: "optional", default: "true" }),
+      );
+    });
+
+    it("carries an unassigned optional input under the node's prefix with its declared default", () => {
+      const host = hostOf([using("use", "Review Step", { inputs: { strict: fixed("true") } })]);
+
+      const { flow } = expandLibraries(host, resolve);
+
+      expect(instructionsOf(flow, "review-step-note")).toContain("in {{review-step.tone}}");
+      expect(declared(flow, "review-step.tone")).toEqual(
+        expect.objectContaining({
+          type: "enum",
+          options: ["short", "long"],
+          mode: "optional",
+          default: "short",
+        }),
+      );
+    });
+
+    it("stops on an unassigned mandatory input, naming the node and the input", () => {
+      const host = hostOf([using("use", "Review Step", { inputs: {} })]);
+
+      const error = errorOf(() => expandLibraries(host, resolve));
+
+      expect(error).toBeInstanceOf(LibraryError);
+      expect((error as Error).message).toContain("Review Step");
+      expect((error as Error).message).toContain("strict");
+    });
+
+    it("gives an output its Name here in the produce row, the Branch and the text that read it, and carries it under that name", () => {
+      const host = hostOf([
+        using("use", "Review Step", {
+          inputs: { strict: fixed("true") },
+          outputs: { verdict: "review-verdict" },
+        }),
+      ]);
+
+      const { flow } = expandLibraries(host, resolve);
+
+      expect(producedOf(flow, "review-step-review")).toEqual(["review-verdict"]);
+      expect(branchVariableOf(flow, "review-step-check")).toBe("review-verdict");
+      expect(instructionsOf(flow, "review-step-note")).toContain(", {{review-verdict}}");
+      expect(declared(flow, "review-verdict")).toEqual(
+        expect.objectContaining({ type: "true/false", options: [] }),
+      );
+      expect(names(flow)).not.toContain("review-step.verdict");
+    });
+
+    it("reads a Branch variable the library neither takes as an input nor produces under the node's prefix, and keeps an internal variable prefixed", () => {
+      const asks = resolverOf({
+        asks: plain(
+          [
+            trigger("canvas-start"),
+            agent("note", { settings: { instructions: "Note {{notes}}" } }),
+            branch("decide", "approved"),
+            output("canvas-stop"),
+          ],
+          [
+            thenWire("canvas-start", "note"),
+            thenWire("note", "decide"),
+            wire("decide", "true", "canvas-stop", "in"),
+            wire("decide", "false", "canvas-stop", "in"),
+          ],
+          [],
+          { ...flowSettings, variables: [notes] },
+        ),
+      });
+      const host = hostOf([libraryNode("use", "asks", "Review Step")]);
+
+      const { flow } = expandLibraries(host, asks);
+
+      expect(branchVariableOf(flow, "review-step-decide")).toBe("review-step.approved");
+      expect(instructionsOf(flow, "review-step-note")).toBe("Note {{review-step.notes}}");
+      expect(names(flow)).toContain("review-step.notes");
+      expect(names(flow)).not.toContain("notes");
+      expect(names(flow)).not.toContain("approved");
+    });
+
+    it("passes a host variable down through a library's own input to a nested library's input", () => {
+      const nested = resolverOf({
+        review: reviewLibrary(),
+        middle: plain(
+          [
+            trigger("canvas-start"),
+            {
+              ...libraryNode("use-inner", "review", "inner"),
+              settings: {
+                ...libraryNode("use-inner", "review", "inner").settings,
+                inputs: { strict: bound("strict") },
+              },
+            },
+            output("canvas-stop"),
+          ],
+          chain(["canvas-start", "use-inner", "canvas-stop"]),
+          [],
+          { ...flowSettings, variables: [strict] },
+        ),
+      });
+      const host = hostOf(
+        [
+          {
+            ...libraryNode("use", "middle", "middle"),
+            settings: {
+              ...libraryNode("use", "middle", "middle").settings,
+              inputs: { strict: bound("careful") },
+            },
+          },
+        ],
+        [own("careful", "true/false")],
+      );
+
+      const { flow } = expandLibraries(host, nested);
+
+      expect(branchVariableOf(flow, "middle-inner-decide")).toBe("careful");
+      expect(instructionsOf(flow, "middle-inner-note")).toContain("strict {{careful}}");
+    });
+
+    it("binds each input of an older node to the host variable of the same name", () => {
+      const host = hostOf(
+        [libraryNode("use", "review", "Review Step")],
+        [own("strict", "true/false")],
+      );
+
+      const { flow } = expandLibraries(host, resolve);
+
+      expect(branchVariableOf(flow, "review-step-decide")).toBe("strict");
+      expect(names(flow).filter((name) => name.endsWith("strict"))).toEqual(["strict"]);
+    });
+
+    it("ignores assignments and names for inputs and outputs the library no longer declares", () => {
+      const host = hostOf(
+        [
+          using("use", "Review Step", {
+            inputs: { strict: bound("strict"), gone: fixed("x") },
+            outputs: { verdict: "review-verdict", dropped: "old-name" },
+          }),
+        ],
+        [own("strict", "true/false")],
+      );
+
+      const { flow } = expandLibraries(host, resolve);
+
+      expect(branchVariableOf(flow, "review-step-decide")).toBe("strict");
+      expect(names(flow)).not.toContain("review-step.gone");
+      expect(names(flow)).not.toContain("old-name");
+    });
   });
 });

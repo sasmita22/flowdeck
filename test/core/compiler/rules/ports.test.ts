@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { rule } from "../../../../src/core/compiler/rules/ports.js";
+import type { Variable } from "../../../../src/core/flow/variables.js";
 import {
   agent,
   branch,
@@ -10,6 +11,7 @@ import {
   trigger,
   wire,
 } from "../../../fixtures/flow-builders.js";
+import { libraryGiving, reviewUse } from "../../../fixtures/known-library.js";
 
 const errorsFor = (nodes: unknown[], wires: unknown[]) =>
   rule.check(flow(nodes, wires)).map(({ rule, wire, node }) => ({ rule, wire, node }));
@@ -86,6 +88,23 @@ describe("ports", () => {
     expect(branchMessages("kind", ["chore"])).toEqual([
       { node: "b", message: 'branch "b" has no output port "chore".' },
     ]);
+  });
+
+  it("accepts wires from each option of a library's enum output read by a host Branch", () => {
+    const verdict: Variable = {
+      name: "verdict",
+      type: "enum",
+      options: ["pass", "fail"],
+      mode: "mandatory",
+      role: "output",
+    };
+    const host = flow(
+      [reviewUse("use", { verdict: "review-verdict" }), branch("b", "review-verdict"), agent("x")],
+      ["pass", "fail", "else"].map((port) => wire("b", port, "x", "in")),
+      { ...flowSettings, variables: [] },
+    );
+
+    expect(rule.check(host, { libraries: libraryGiving([verdict]) })).toEqual([]);
   });
 
   it("reports a wire from true on an enum Branch as a missing port", () => {

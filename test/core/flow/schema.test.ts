@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  Flow,
   FlowParseError,
   FlowSettings,
   NodeType,
@@ -88,13 +89,14 @@ describe("parseFlow", () => {
 
   it("keeps the blueprint's declared variables", () => {
     const variables = [
-      { name: "isSimple", type: "true/false", options: [], mode: "mandatory" },
+      { name: "isSimple", type: "true/false", options: [], mode: "mandatory", role: "internal" },
       {
         name: "size",
         type: "enum",
         options: ["small", "large"],
         mode: "optional",
         default: "small",
+        role: "internal",
       },
     ];
 
@@ -236,7 +238,9 @@ describe("parseFlow", () => {
     const flow = flowWith({ nodes: [agentNode, branchNode({ variable: "e2e" })] });
 
     expect(parseFlow(flow)).toEqual(
-      withInferred(flow, [{ name: "e2e", type: "true/false", options: [], mode: "mandatory" }]),
+      withInferred(flow, [
+        { name: "e2e", type: "true/false", options: [], mode: "mandatory", role: "internal" },
+      ]),
     );
   });
 
@@ -316,9 +320,22 @@ describe("parseFlow on a blueprint in the current shape", () => {
       settings: {
         ...settings,
         variables: [
-          { name: "e2e", type: "true/false", options: [], mode: "mandatory" },
-          { name: "ticket", type: "text", options: [], mode: "optional", default: "FD-1" },
-          { name: "approved", type: "true/false", options: [], mode: "mandatory" },
+          { name: "e2e", type: "true/false", options: [], mode: "mandatory", role: "internal" },
+          {
+            name: "ticket",
+            type: "text",
+            options: [],
+            mode: "optional",
+            default: "FD-1",
+            role: "internal",
+          },
+          {
+            name: "approved",
+            type: "true/false",
+            options: [],
+            mode: "mandatory",
+            role: "internal",
+          },
         ],
       },
     };
@@ -333,6 +350,7 @@ describe("parseFlow on a blueprint saved before variables were declared", () => 
     type,
     options: [],
     mode: "mandatory",
+    role: "internal",
   });
   const usingVariables = (variables?: unknown[]) =>
     flowWith({
@@ -366,7 +384,105 @@ describe("parseFlow on a blueprint saved before variables were declared", () => 
   it("keeps the declared variables as they are, adding none for undeclared uses", () => {
     const declared = [{ name: "e2e", type: "enum", options: ["web", "app"], mode: "mandatory" }];
 
-    expect(parseFlow(usingVariables(declared)).settings.variables).toEqual(declared);
+    expect(parseFlow(usingVariables(declared)).settings.variables).toEqual([
+      { ...declared[0], role: "internal" },
+    ]);
+  });
+});
+
+describe("parseFlow on a library saved before inputs were declared", () => {
+  const declared = (name: string, role?: string) => ({
+    name,
+    type: "true/false",
+    options: [],
+    mode: "mandatory",
+    ...(role === undefined ? {} : { role }),
+  });
+  const library = (variables?: unknown[], containers: unknown[] = []) =>
+    flowWith({
+      nodes: [
+        branchNode({ variable: "strict" }),
+        { ...branchNode({ variable: "approved" }), id: "b2" },
+        agent("plan", {
+          settings: {
+            instructions: "Fix {{ticket}}",
+            produces: [{ variable: "approved", trueIf: "it reads well", falseIf: "it does not" }],
+          },
+        }),
+      ],
+      wires: [thenWire("plan", "b2")],
+      containers: [...containers, sessionContainer({ nodes: ["b", "b2", "plan"] })],
+      settings: variables === undefined ? settings : { ...settings, variables },
+    });
+  const unroled = [declared("strict"), declared("approved"), declared("ticket")];
+  const roles = (flow: Flow) =>
+    Object.fromEntries((flow.settings.variables ?? []).map(({ name, role }) => [name, role]));
+
+  it("makes each declaration a Branch reads and no Agent produces an input, the rest internal", () => {
+    expect(roles(parseFlow(library(unroled)))).toEqual({
+      strict: "input",
+      approved: "internal",
+      ticket: "internal",
+    });
+  });
+
+  it("changes nothing when the upgraded flow is parsed again", () => {
+    const upgraded = parseFlow(library(unroled));
+
+    expect(parseFlow(JSON.parse(JSON.stringify(upgraded)))).toEqual(upgraded);
+  });
+
+  it("keeps a variable the author set back to internal", () => {
+    const upgraded = parseFlow(library(unroled));
+    const reverted = {
+      ...upgraded,
+      settings: {
+        ...upgraded.settings,
+        variables: (upgraded.settings.variables ?? []).map((variable) => ({
+          ...variable,
+          role: "internal",
+        })),
+      },
+    };
+
+    expect(roles(parseFlow(JSON.parse(JSON.stringify(reverted))))).toEqual({
+      strict: "internal",
+      approved: "internal",
+      ticket: "internal",
+    });
+  });
+
+  it("gives a workflow no inputs", () => {
+    expect(roles(parseFlow(library(unroled, [workspace])))).toEqual({
+      strict: "internal",
+      approved: "internal",
+      ticket: "internal",
+    });
+  });
+
+  it("leaves a library alone once any declaration has a role", () => {
+    const flow = library([
+      declared("strict"),
+      declared("approved", "internal"),
+      declared("ticket"),
+    ]);
+
+    expect(roles(parseFlow(flow))).toEqual({
+      strict: "internal",
+      approved: "internal",
+      ticket: "internal",
+    });
+  });
+
+  it("infers the declarations first when the variables key is absent, then marks the inputs", () => {
+    const parsed = parseFlow(library());
+
+    expect(parsed.settings.variables?.map(({ name }) => name).sort()).toEqual([
+      "approved",
+      "strict",
+      "ticket",
+    ]);
+    expect(roles(parsed)).toEqual({ strict: "input", approved: "internal", ticket: "internal" });
   });
 });
 

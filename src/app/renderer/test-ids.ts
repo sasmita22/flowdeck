@@ -70,6 +70,15 @@ export const libraryTestIds = {
   label: "library-label",
   override: (sessionId: string, field: LibraryOverrideField) =>
     `library-override-${sessionId}-${field}`,
+  blueprintInputs: "blueprint-inputs",
+  blueprintOutputs: "blueprint-outputs",
+  blueprintAddInput: "blueprint-add-input",
+  blueprintAddOutput: "blueprint-add-output",
+  inputSource: (name: string) => `library-input-source-${name}`,
+  inputValue: (name: string) => `library-input-value-${name}`,
+  outputName: (name: string) => `library-output-name-${name}`,
+  outputInfo: (name: string) => `library-output-info-${name}`,
+  outputInfoText: (name: string) => `library-output-info-text-${name}`,
 } as const;
 
 export const blueprintTerminalTestId = "blueprint-terminal";

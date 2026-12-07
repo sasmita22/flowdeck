@@ -9,14 +9,16 @@ const lookup: LibraryLookup = (flowId) =>
       kind: "node-library" as const,
       sessions: [],
       uses: [],
-      sends: [],
+      inputs: [],
+      outputs: [],
     },
     "f-android": {
       name: "Android",
       kind: "session-library" as const,
       sessions: [],
       uses: [],
-      sends: [],
+      inputs: [],
+      outputs: [],
     },
   })[flowId];
 

@@ -251,7 +251,9 @@ describe("flowData", () => {
     ];
 
     it("writes each with its name, type, options, mode and typed default", () => {
-      expect(dataOf(declared()).variables).toEqual(written);
+      expect(dataOf(declared()).variables).toEqual(
+        written.map((variable) => ({ ...variable, role: "internal" })),
+      );
     });
 
     it("writes none for a blueprint that declares none", () => {
