@@ -12,7 +12,9 @@ import {
   pageTestIds,
 } from "../src/app/renderer/test-ids.js";
 import { modelChoices } from "../src/core/flow/choices.js";
+import { runCommandLine } from "../src/core/run/run-command.js";
 import type { Flow, FlowContainer } from "../src/core/flow/schema.js";
+import type { Variable } from "../src/core/flow/variables.js";
 import {
   agent,
   agentInstructions,
@@ -122,7 +124,7 @@ test.afterEach(async () => {
   }
 });
 
-test("The canvas offers Build and no Run, and a build's card and page offer no Run either", async () => {
+test("The canvas offers Build and no Run, a build's card offers no Run, and a build's page offers Run", async () => {
   const { flowId } = seedBlueprint(home, "Fixer", blueprint(), repo.path);
   const window = await launch();
 
@@ -136,11 +138,44 @@ test("The canvas offers Build and no Run, and a build's card and page offer no R
 
   const buildId = await build(window, flowId, "fix-a");
   await expect(window.getByTestId(pageTestIds.buildRuns)).toBeVisible();
-  await expect(window.getByRole("button", { name: /^run$/i })).toHaveCount(0);
+  await expect(window.getByTestId(pageTestIds.buildRunButton)).toBeVisible();
   await toBuilds(window);
   const card = window.getByTestId(pageTestIds.buildCard(buildId));
   await expect(card).toBeVisible();
   await expect(card.getByRole("button", { name: /^run$/i })).toHaveCount(0);
+});
+
+test("A finished build's page opens the Run dialog after a relaunch", async () => {
+  const variables: Variable[] = [
+    { name: "ticket", type: "text", options: [], mode: "mandatory" },
+    { name: "desc", type: "text", options: [], mode: "mandatory" },
+  ];
+  const seeded = blueprint();
+  const { flowId } = seedBlueprint(
+    home,
+    "Fixer",
+    { ...seeded, settings: { ...seeded.settings, variables } },
+    repo.path,
+  );
+  const first = await launch();
+  const buildId = await build(first, flowId, "fix-a");
+  const previous = launched;
+  launched = undefined;
+  await previous?.close();
+  const window = await launch();
+
+  await window.getByTestId(controlTestIds.back).or(window.getByTestId("menu-builds")).click();
+  await toBuilds(window);
+  await window.getByTestId(pageTestIds.buildOpen(buildId)).click();
+  await window.getByTestId(pageTestIds.buildRunButton).click();
+  await window.getByTestId(pageTestIds.runDialogBrief).fill("FD-12");
+  await window.getByTestId(pageTestIds.runDialogBrief).press("Enter");
+  await window.getByTestId(pageTestIds.runDialogVariable("desc")).fill("Fix login crash");
+  await window.getByTestId(pageTestIds.runDialogVariable("desc")).press("Enter");
+
+  await expect(window.getByTestId(pageTestIds.runDialogCommand)).toHaveText(
+    runCommandLine("FD-12", variables, { desc: "Fix login crash" }),
+  );
 });
 
 test("Build asks for a name, repo and base and no values, and refuses a name already taken", async () => {

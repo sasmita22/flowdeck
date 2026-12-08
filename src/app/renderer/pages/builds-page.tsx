@@ -14,6 +14,8 @@ import {
   type LibraryState,
 } from "../library-store.js";
 import { arrange, type NavState } from "../nav-store.js";
+import { RunBuildButton } from "../run-dialog.js";
+import type { RunDialogState } from "../run-dialog-store.js";
 import { runsOfBuild, selectKeptNotes, type RunState } from "../run-store.js";
 import { pageTestIds } from "../test-ids.js";
 import { BlueprintPicture } from "./blueprint-picture.js";
@@ -156,11 +158,13 @@ function BuildFiles({
   nav,
   library,
   run,
+  runDialog,
 }: {
   buildId: string;
   nav: StoreApi<NavState>;
   library: StoreApi<LibraryState>;
   run: StoreApi<RunState>;
+  runDialog: StoreApi<RunDialogState>;
 }) {
   const files = useStore(library, (state) =>
     state.files?.buildId === buildId ? state.files : null,
@@ -205,6 +209,7 @@ function BuildFiles({
           <p className="fd-page-note">
             Locked. These are the exact files a run of this build uses.
           </p>
+          {card !== undefined && <RunBuildButton buildId={buildId} runDialog={runDialog} />}
         </div>
       </header>
       <BlueprintPicture library={library} pictureKey={{ buildId }} testId={buildId} />
@@ -350,12 +355,14 @@ export function BuildsPage({
   library,
   run,
   buildProgress,
+  runDialog,
 }: {
   buildId: string | undefined;
   nav: StoreApi<NavState>;
   library: StoreApi<LibraryState>;
   run: StoreApi<RunState>;
   buildProgress: StoreApi<BuildProgressState>;
+  runDialog: StoreApi<RunDialogState>;
 }) {
   const cards = useCards(library, run);
   const entries = useStore(buildProgress, (state) => state.entries);
@@ -370,7 +377,9 @@ export function BuildsPage({
   const kept = useStore(run, (state) => state.kept);
   useEffect(() => run.getState().watchRuns(), [run]);
   if (buildId !== undefined) {
-    return <BuildFiles buildId={buildId} nav={nav} library={library} run={run} />;
+    return (
+      <BuildFiles buildId={buildId} nav={nav} library={library} run={run} runDialog={runDialog} />
+    );
   }
   const shown = arrange(cards, { query, sort }, (card) => card.name);
   const shownBuilding = arrange(buildingCards, { query, sort }, (card) => card.buildName);
