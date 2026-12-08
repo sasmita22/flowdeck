@@ -1,4 +1,5 @@
 import { useState, type CSSProperties, type KeyboardEvent } from "react";
+import { RowButton } from "./row-button.js";
 import type { FieldDescription, FieldValue } from "./schema-form.js";
 
 type Path = readonly string[];
@@ -107,18 +108,17 @@ export function Field({
                 issues={issues}
               />
             ))}
-            <button
-              type="button"
-              data-testid={row.removeTestId}
-              onClick={() => send({ row: "remove" }, [...field.path, String(row.index ?? index)])}
+            <RowButton
+              testId={row.removeTestId}
+              onAction={() => send({ row: "remove" }, [...field.path, String(row.index ?? index)])}
             >
               Remove
-            </button>
+            </RowButton>
           </fieldset>
         ))}
-        <button type="button" data-testid={field.addTestId} onClick={() => send({ row: "add" })}>
+        <RowButton testId={field.addTestId} onAction={() => send({ row: "add" })}>
           {field.addLabel}
-        </button>
+        </RowButton>
         <Issue testId={field.testId} text={issue} />
       </>
     );
