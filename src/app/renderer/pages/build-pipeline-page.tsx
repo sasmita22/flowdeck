@@ -21,7 +21,7 @@ import type { FullTextStore } from "../inspector/full-text-store.js";
 import type { RunLabels } from "../inspector/inspector.js";
 import type { LibraryState } from "../library-store.js";
 import type { NavState } from "../nav-store.js";
-import { RunDialog } from "../run-dialog.js";
+import { RunBuildButton } from "../run-dialog.js";
 import type { RunDialogState } from "../run-dialog-store.js";
 import type { TerminalState } from "../terminal/store.js";
 import { TerminalView } from "../terminal/terminal-pane.js";
@@ -516,15 +516,7 @@ export function BuildPipelinePage({
               See the built build {pipeline.header.name}
             </button>
           </p>
-          <button
-            className="fd-btn fd-btn-primary"
-            data-testid={pageTestIds.buildRunButton}
-            title="Fill in the run's values and copy its command"
-            onClick={() => void runDialog.getState().open(builtId)}
-          >
-            Run
-          </button>
-          <RunDialog runDialog={runDialog} />
+          <RunBuildButton buildId={builtId} runDialog={runDialog} />
         </div>
       )}
       <BlueprintPicture library={library} pictureKey={{ pendingId }} testId={pendingId} />

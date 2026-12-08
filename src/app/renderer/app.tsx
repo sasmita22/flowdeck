@@ -220,6 +220,7 @@ function ListPage({ page, stores }: { page: Page; stores: AppStores }) {
           library={library}
           run={run}
           buildProgress={buildProgress}
+          runDialog={runDialog}
         />
       );
     case "building":

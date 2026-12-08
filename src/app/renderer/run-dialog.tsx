@@ -59,3 +59,25 @@ export function RunDialog({ runDialog }: { runDialog: StoreApi<RunDialogState> }
     </div>
   );
 }
+
+export function RunBuildButton({
+  buildId,
+  runDialog,
+}: {
+  buildId: string;
+  runDialog: StoreApi<RunDialogState>;
+}) {
+  return (
+    <>
+      <button
+        className="fd-btn fd-btn-primary"
+        data-testid={pageTestIds.buildRunButton}
+        title="Fill in the run's values and copy its command"
+        onClick={() => void runDialog.getState().open(buildId)}
+      >
+        Run
+      </button>
+      <RunDialog runDialog={runDialog} />
+    </>
+  );
+}
