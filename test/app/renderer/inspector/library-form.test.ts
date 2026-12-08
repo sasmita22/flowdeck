@@ -146,9 +146,9 @@ const declaration = (
 const strictInput = declaration("strict", "true/false", "input");
 const toneInput = declaration("tone", "text", "input", { mode: "optional", default: "short" });
 const sizeInput = declaration("size", "enum", "input", { options: ["small", "large"] });
-const verdictOutput = declaration("verdict", "enum", "output", { options: ["pass", "fail"] });
-const okOutput = declaration("ok", "true/false", "output");
-const approvedOutput = declaration("approved", "true/false", "output");
+const verdictOutput = declaration("verdict", "enum", "internal", { options: ["pass", "fail"] });
+const okOutput = declaration("ok", "true/false", "internal");
+const approvedOutput = declaration("approved", "true/false", "internal");
 
 const lookup: LibraryLookup = (flowId) => {
   const library = { kind: "node-library" as const, sessions: [], uses: [] };

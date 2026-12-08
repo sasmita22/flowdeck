@@ -690,7 +690,7 @@ describe("wire-router", () => {
             type: "enum",
             options: ["bug", "feature", "chore"],
             mode: "optional",
-            role: "output",
+            role: "internal",
           },
         ]),
       );
@@ -783,7 +783,9 @@ describe("wire-router", () => {
       const options = ["bug", "feature", "chore"];
       const variables = hostVariables(
         host,
-        libraryGiving([{ name: "kind", type: "enum", options, mode: "optional", role: "output" }]),
+        libraryGiving([
+          { name: "kind", type: "enum", options, mode: "optional", role: "internal" },
+        ]),
       );
       const stale: Wire = {
         kind: "then",

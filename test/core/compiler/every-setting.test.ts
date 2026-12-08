@@ -99,6 +99,10 @@ const blueprintSettings: Record<string, [unknown, Landing]> = {
       ],
     },
   ],
+  outputs: [
+    [{ name: "M-output", source: "M-variable" }],
+    { manifest: "settings", value: [{ name: "M-output", source: "M-variable" }] },
+  ],
 };
 
 const idOf: Record<Lowered, string> = {

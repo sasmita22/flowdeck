@@ -113,7 +113,7 @@ describe("produce-rows", () => {
       type: "enum",
       options: ["bug", "feature"],
       mode: "mandatory",
-      role: "output",
+      role: "internal",
     };
     const blueprint = onMainFlow(
       [

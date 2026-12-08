@@ -108,6 +108,9 @@ describe("blueprintFacts", () => {
         branch("check", "strict"),
         branch("stray", "unsent"),
         output("canvas-stop"),
+        agent("judge", {
+          settings: { produces: [{ variable: "verdict", ifs: { pass: "ok", fail: "not ok" } }] },
+        }),
       ],
       wires: [thenWire("canvas-start", "check"), thenWire("check", "canvas-stop")],
       containers: [],
@@ -115,31 +118,38 @@ describe("blueprintFacts", () => {
         ...flowSettings,
         variables: [
           { ...strict, role: "input" },
-          { ...verdict, role: "output" },
+          { ...verdict, role: "internal" },
           { name: "notes", type: "text", options: [], mode: "mandatory", role: "internal" },
           { name: "unsent", type: "true/false", options: [], mode: "mandatory", role: "internal" },
         ],
+        outputs: [{ name: "verdict", source: "verdict" }],
       },
     });
 
     const facts = blueprintFacts(library, () => undefined);
 
     expect(facts.inputs).toEqual([{ ...strict, role: "input" }]);
-    expect(facts.outputs).toEqual([{ ...verdict, role: "output" }]);
+    expect(facts.outputs).toEqual([{ ...verdict, role: "internal" }]);
     expect(facts).not.toHaveProperty("sends");
   });
 
   it("lists none of a used library's inputs or outputs as the blueprint's own", () => {
     const inner = parseFlow({
-      nodes: [trigger("canvas-start"), branch("check", "strict"), output("canvas-stop")],
+      nodes: [
+        trigger("canvas-start"),
+        branch("check", "strict"),
+        output("canvas-stop"),
+        agent("write", { settings: { produces: [{ variable: "verdict", write: "a verdict" }] } }),
+      ],
       wires: [thenWire("canvas-start", "check"), thenWire("check", "canvas-stop")],
       containers: [],
       settings: {
         ...flowSettings,
         variables: [
           { name: "strict", type: "true/false", options: [], mode: "optional", role: "input" },
-          { name: "verdict", type: "text", options: [], mode: "optional", role: "output" },
+          { name: "verdict", type: "text", options: [], mode: "optional", role: "internal" },
         ],
+        outputs: [{ name: "verdict", source: "verdict" }],
       },
     });
     const outer = parseFlow({
@@ -156,6 +166,79 @@ describe("blueprintFacts", () => {
     expect(facts.variables.map((v) => v.name)).toEqual(["use.strict", "verdict"]);
     expect(facts.inputs).toEqual([]);
     expect(facts.outputs).toEqual([]);
+  });
+
+  describe("a library's Outputs", () => {
+    const decision = {
+      name: "verdict",
+      type: "enum",
+      options: ["pass", "fail"],
+      mode: "mandatory",
+      role: "internal",
+    } as const;
+    const review = parseFlow({
+      nodes: [
+        trigger("canvas-start"),
+        agent("judge", {
+          settings: { produces: [{ variable: "verdict", ifs: { pass: "ok", fail: "not ok" } }] },
+        }),
+        output("canvas-stop"),
+      ],
+      wires: [thenWire("canvas-start", "judge"), thenWire("judge", "canvas-stop")],
+      containers: [],
+      settings: {
+        ...flowSettings,
+        variables: [decision],
+        outputs: [{ name: "verdict", source: "verdict" }],
+      },
+    });
+    const ship = (outputs?: unknown[]) =>
+      parseFlow({
+        nodes: [
+          trigger("canvas-start"),
+          {
+            ...libraryNode("use", "review"),
+            settings: {
+              ...libraryNode("use", "review").settings,
+              outputs: { verdict: "verdict-2" },
+            },
+          },
+          output("canvas-stop"),
+        ],
+        wires: [thenWire("canvas-start", "use"), thenWire("use", "canvas-stop")],
+        containers: [],
+        settings: {
+          ...flowSettings,
+          variables: [
+            { name: "topic", type: "text", options: [], mode: "optional", role: "input" },
+          ],
+          ...(outputs === undefined ? {} : { outputs }),
+        },
+      });
+    const resolve = (id: string) =>
+      id === "review" ? { name: "Review", flow: review } : undefined;
+
+    it("types an Output from the inner library its source is mapped from", () => {
+      expect(
+        blueprintFacts(ship([{ name: "verdict", source: "verdict-2" }]), resolve).outputs,
+      ).toEqual([{ ...decision, name: "verdict" }]);
+    });
+
+    it("leaves out an Output whose source the library does not own", () => {
+      expect(
+        blueprintFacts(
+          ship([
+            { name: "about", source: "topic" },
+            { name: "blank", source: "" },
+          ]),
+          resolve,
+        ).outputs,
+      ).toEqual([]);
+    });
+
+    it("lists no Outputs for a library with none", () => {
+      expect(blueprintFacts(ship(), resolve).outputs).toEqual([]);
+    });
   });
 
   it("uses no libraries when there is no saved blueprint", () => {
@@ -286,7 +369,7 @@ describe("flowSummarySchema", () => {
       inputs: [
         { name: "strict", type: "true/false", options: [], mode: "mandatory", role: "input" },
       ],
-      outputs: [{ name: "verdict", type: "text", options: [], mode: "optional", role: "output" }],
+      outputs: [{ name: "verdict", type: "text", options: [], mode: "optional", role: "internal" }],
     };
 
     expect(flowSummarySchema.parse(library)).toEqual(library);

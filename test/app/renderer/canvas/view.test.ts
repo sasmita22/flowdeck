@@ -1731,7 +1731,7 @@ describe("toViewEdges with a grown Branch", () => {
   const eight = ["a", "b", "c", "d", "e", "f", "g", "h"];
   const reviewOptions = ["bug", "feature", "chore"];
   const libraries = libraryGiving([
-    { name: "kind", type: "enum", options: reviewOptions, mode: "optional", role: "output" },
+    { name: "kind", type: "enum", options: reviewOptions, mode: "optional", role: "internal" },
   ]);
   const at = <N extends object>(node: N, x: number, y: number) => ({ ...node, position: { x, y } });
 

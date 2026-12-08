@@ -238,7 +238,14 @@ export function checkEdit(
       if (typeof data === "string") return refuse(data);
       return {
         ok: true,
-        edit: { tool: name, settings: { ...flow.settings, variables: data.variables } },
+        edit: {
+          tool: name,
+          settings: {
+            ...flow.settings,
+            variables: data.variables,
+            ...(data.outputs === undefined ? {} : { outputs: data.outputs }),
+          },
+        },
       };
     }
   }

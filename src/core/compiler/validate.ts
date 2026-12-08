@@ -15,6 +15,7 @@ import { rule as noCycle } from "./rules/no-cycle.js";
 import { rule as nodeIds } from "./rules/node-ids.js";
 import { rule as oneStart } from "./rules/one-start.js";
 import { rule as oneStop } from "./rules/one-stop.js";
+import { rule as outputSources } from "./rules/output-sources.js";
 import { rule as outsideContainer } from "./rules/outside-container.js";
 import { rule as parallelSection } from "./rules/parallel-section.js";
 import { rule as ports } from "./rules/ports.js";
@@ -81,6 +82,7 @@ export const rules = [
   libraryLabels,
   libraryLoops,
   libraryInputs,
+  outputSources,
   variableDot,
   oneStart,
   stopRequired,

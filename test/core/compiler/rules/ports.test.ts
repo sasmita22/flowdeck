@@ -96,7 +96,7 @@ describe("ports", () => {
       type: "enum",
       options: ["pass", "fail"],
       mode: "mandatory",
-      role: "output",
+      role: "internal",
     };
     const host = flow(
       [reviewUse("use", { verdict: "review-verdict" }), branch("b", "review-verdict"), agent("x")],

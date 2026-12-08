@@ -48,7 +48,11 @@ const libraryUse = (id: string, libraryId: string) => ({
   settings: { libraryId, label: id, overrides: {} },
 });
 
-const libraryOf = (members: { id: string; type: string }[], variables?: unknown[]): Flow => {
+const libraryOf = (
+  members: { id: string; type: string }[],
+  variables?: unknown[],
+  outputs?: unknown[],
+): Flow => {
   const path = ["canvas-start", ...members.map(({ id }) => id), "canvas-stop"];
   const portOf = (id: string) =>
     members.find((member) => member.id === id)?.type === "branch" ? ["true", "false"] : ["out"];
@@ -60,7 +64,11 @@ const libraryOf = (members: { id: string; type: string }[], variables?: unknown[
         portOf(path[index] as string).map((port) => wire(path[index] as string, port, to, "in")),
       ),
     containers: [],
-    settings: variables === undefined ? flowSettings : { ...flowSettings, variables },
+    settings: {
+      ...flowSettings,
+      ...(variables === undefined ? {} : { variables }),
+      ...(outputs === undefined ? {} : { outputs }),
+    },
   });
 };
 
@@ -386,9 +394,10 @@ describe("SqliteFlowStore", () => {
             type: "enum",
             options: ["bug", "feature"],
             mode: "mandatory",
-            role: "output",
+            role: "internal",
           },
         ],
+        [{ name: "kind", source: "kind" }],
       ),
       { name: "Pick" },
     );

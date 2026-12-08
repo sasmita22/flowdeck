@@ -60,50 +60,64 @@ function inputErrors(flow: Flow, use: LibraryNode, lookup: LibraryLookup): Valid
   });
 }
 
-function outputErrors(
-  use: LibraryNode,
-  named: Record<string, string>,
-  declared: ReadonlySet<string>,
-  counts: ReadonlyMap<string, number>,
-): ValidationError[] {
-  return Object.entries(named).flatMap(([output, here]): ValidationError[] => {
-    const problem =
-      here === ""
-        ? "is empty"
-        : !isVariableName(here)
-          ? "is not a valid name"
-          : declared.has(here) || (counts.get(here) ?? 0) > 1
-            ? "is already used in this blueprint"
-            : undefined;
-    return problem === undefined
-      ? []
-      : [
-          {
-            rule: id,
-            node: use.id,
-            field: `outputs.${output}`,
-            message: `"Name here" for output "${output}" ${problem}.`,
-          },
-        ];
-  });
+type Named = { by?: string; output?: string; variable: Variable };
+
+const sameType = (a: Variable, b: Variable): boolean =>
+  acceptsVariable(a, b) && acceptsVariable(b, a);
+
+const withArticle = (type: Variable["type"]): string =>
+  `${type.startsWith("e") ? "an" : "a"} ${type}`;
+
+function outputErrors(use: LibraryNode, all: readonly Named[]): ValidationError[] {
+  return all
+    .filter(({ by }) => by === use.id)
+    .flatMap(({ output, variable }): ValidationError[] => {
+      const here = variable.name;
+      const clash = all.find(
+        (other) =>
+          other.by !== use.id &&
+          other.variable.name === here &&
+          !sameType(variable, other.variable),
+      );
+      const problem =
+        here === ""
+          ? "is empty"
+          : !isVariableName(here)
+            ? "is not a valid name"
+            : clash !== undefined
+              ? `is already "${here}" here, ${withArticle(clash.variable.type)} variable; reuse it only with the same type and options`
+              : undefined;
+      return problem === undefined
+        ? []
+        : [
+            {
+              rule: id,
+              node: use.id,
+              field: `outputs.${output}`,
+              message: `"Name here" for output "${output}" ${problem}.`,
+            },
+          ];
+    });
 }
 
 export const rule: Rule = {
   id,
   message:
-    "Each Mandatory input of a library node has a value, each value given fits the input's type and options, and each output's \"Name here\" is a valid name no one else in this blueprint uses.",
+    "Each Mandatory input of a library node has a value, each value given fits the input's type and options, and each output's \"Name here\" is a valid name: a new one, or an existing variable of this blueprint with the same type and options.",
   check: (flow, context): ValidationError[] => {
     const lookup = context?.libraries ?? unknownLibraries;
     const uses = flow.nodes.filter((node): node is LibraryNode => node.type === "library");
     const named = outputNames(flow, lookup);
-    const declared = new Set((flow.settings.variables ?? []).map(({ name }) => name));
-    const counts = new Map<string, number>();
-    for (const here of Object.values(named).flatMap(Object.values)) {
-      counts.set(here, (counts.get(here) ?? 0) + 1);
-    }
-    return uses.flatMap((use) => [
-      ...inputErrors(flow, use, lookup),
-      ...outputErrors(use, named[use.id] ?? {}, declared, counts),
-    ]);
+    const all: Named[] = [
+      ...(flow.settings.variables ?? []).map((variable) => ({ variable })),
+      ...uses.flatMap((use) =>
+        (lookup(use.settings.libraryId)?.outputs ?? []).map((output) => ({
+          by: use.id,
+          output: output.name,
+          variable: { ...output, name: named[use.id]?.[output.name] ?? output.name },
+        })),
+      ),
+    ];
+    return uses.flatMap((use) => [...inputErrors(flow, use, lookup), ...outputErrors(use, all)]);
   },
 };

@@ -345,7 +345,7 @@ describe("flowSvg", () => {
           at(branch("b", "review-kind"), 0, 0),
           at(reviewUse("review", { kind: "review-kind" }), 0, 200),
         ]),
-        libraryGiving([{ ...kind, role: "output" } as Parameters<typeof libraryGiving>[0][0]]),
+        libraryGiving([{ ...kind, role: "internal" } as Parameters<typeof libraryGiving>[0][0]]),
       );
       expect(heightOf(svg, "b")).toBe(76);
     });

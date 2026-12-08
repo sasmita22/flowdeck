@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  addOutput,
+  applyOutputSetting,
   applyVariableSetting,
   describeVariableFields,
+  outputRows,
+  removeOutput,
   variableSections,
 } from "../../../../src/app/renderer/inspector/variable-form.js";
 import type {
@@ -19,6 +23,7 @@ import {
   inOneSession,
   workspaceFlow,
 } from "../../../fixtures/flow-builders.js";
+import { libraryGiving, reviewUse } from "../../../fixtures/known-library.js";
 
 const deepFreeze = <T>(value: T): T => {
   if (typeof value === "object" && value !== null) {
@@ -317,7 +322,7 @@ const verdict: Variable = {
   type: "enum",
   options: ["pass", "fail"],
   mode: "mandatory",
-  role: "output",
+  role: "internal",
 };
 const declared = [verdict, strict, ticket, tone];
 
@@ -328,18 +333,16 @@ const sectionIndices = (sections: ReturnType<typeof variableSections>) =>
   sections.map(({ role, label, rows }) => ({ role, label, rows: rows.map(({ index }) => index) }));
 
 describe("variableSections", () => {
-  it("gives a library Inputs, Outputs and Variables, each row at its index in the one list", () => {
+  it("gives a library Inputs and Variables, each row at its index in the one list", () => {
     expect(sectionIndices(variableSections(libraryDeclaring(declared)))).toEqual([
       { role: "input", label: "Inputs", rows: [1, 3] },
-      { role: "output", label: "Outputs", rows: [0] },
-      { role: "internal", label: "Variables", rows: [2] },
+      { role: "internal", label: "Variables", rows: [0, 2] },
     ]);
   });
 
-  it("gives a library all three sections when it declares nothing", () => {
+  it("gives a library both sections when it declares nothing", () => {
     expect(sectionIndices(variableSections(libraryDeclaring([])))).toEqual([
       { role: "input", label: "Inputs", rows: [] },
-      { role: "output", label: "Outputs", rows: [] },
       { role: "internal", label: "Variables", rows: [] },
     ]);
   });
@@ -385,7 +388,7 @@ describe("variableSections", () => {
 describe("applyVariableSetting in a section", () => {
   const added = { name: "", type: "text", options: [], mode: "mandatory" };
 
-  it.each<Variable["role"]>(["input", "output", "internal"])(
+  it.each<Variable["role"]>(["input", "internal"])(
     "adds a declaration with role %s from that section's add button",
     (role) => {
       expect(applied([ticket], ["variables"], { row: "add" }, role).variables).toEqual([
@@ -410,5 +413,82 @@ describe("applyVariableSetting in a section", () => {
       ticket,
       tone,
     ]);
+  });
+});
+
+describe("a library's Outputs", () => {
+  const note: Variable = { ...ticket, name: "note" };
+  const topic: Variable = { ...ticket, name: "topic", role: "input" };
+  const kinds = libraryGiving([kind]);
+  const outputs = [
+    { name: "note", source: "note" },
+    { name: "kind", source: "review-kind" },
+    { name: "lost", source: "gone" },
+  ];
+  const library = flow(
+    [
+      agent("write", { settings: { produces: [{ variable: "note", write: "a note" }] } }),
+      reviewUse("review", { kind: "review-kind" }),
+    ],
+    [],
+    { ...flowSettings, variables: [note, topic], outputs },
+    { containers: [] },
+  );
+  const settings = deepFreeze({ ...flowSettings, variables: [note, topic], outputs });
+
+  it("gives one row per Output with its owned sources and the type of its source", () => {
+    const sources = ["note", "review-kind"];
+
+    expect(outputRows(library, kinds)).toEqual([
+      { index: 0, name: "note", source: "note", sources, type: "text", options: [] },
+      {
+        index: 1,
+        name: "kind",
+        source: "review-kind",
+        sources,
+        type: "enum",
+        options: ["bug", "feature"],
+      },
+      { index: 2, name: "lost", source: "gone", sources, options: [] },
+    ]);
+  });
+
+  it("gives no rows to a blueprint with no Outputs", () => {
+    expect(outputRows(libraryDeclaring([note]), kinds)).toEqual([]);
+  });
+
+  it("adds an Output with an empty name and no source", () => {
+    expect(addOutput(settings)).toEqual({
+      ...settings,
+      outputs: [...outputs, { name: "", source: "" }],
+    });
+    expect(addOutput(deepFreeze({ ...flowSettings })).outputs).toEqual([{ name: "", source: "" }]);
+  });
+
+  it("renames an Output and sets its source, at its index only", () => {
+    expect(applyOutputSetting(settings, 0, "name", "summary").outputs).toEqual([
+      { name: "summary", source: "note" },
+      outputs[1],
+      outputs[2],
+    ]);
+    expect(applyOutputSetting(settings, 2, "source", "note").outputs).toEqual([
+      outputs[0],
+      outputs[1],
+      { name: "lost", source: "note" },
+    ]);
+  });
+
+  it("removes an Output at its index", () => {
+    expect(removeOutput(settings, 1).outputs).toEqual([outputs[0], outputs[2]]);
+  });
+
+  it("leaves the declared variables as they are", () => {
+    for (const edited of [
+      addOutput(settings),
+      applyOutputSetting(settings, 0, "name", "summary"),
+      removeOutput(settings, 0),
+    ]) {
+      expect(edited.variables).toEqual([note, topic]);
+    }
   });
 });

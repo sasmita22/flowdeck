@@ -5,21 +5,21 @@ type Path = readonly string[];
 
 export type Commit = (path: Path, value: FieldValue) => string | null;
 
-const labelStyle: CSSProperties = {
+export const labelStyle: CSSProperties = {
   display: "flex",
   flexDirection: "column",
   gap: 2,
   fontSize: "var(--fs-sm)",
 };
 
-const rowStyle: CSSProperties = {
+export const rowStyle: CSSProperties = {
   display: "flex",
   alignItems: "center",
   gap: 6,
   fontSize: "var(--fs-sm)",
 };
 
-const rowSetStyle: CSSProperties = {
+export const rowSetStyle: CSSProperties = {
   display: "flex",
   flexDirection: "column",
   gap: 4,

@@ -1589,7 +1589,8 @@ describe("selectNodeWarnings", () => {
     const node = gateOf(store);
     act(store, (s) => s.updateNode({ ...node, settings: { ...node.settings, stopWhen } }));
   };
-  const warnings = (store: Store) => selectNodeWarnings(store.getState().flow, "gate-1");
+  const warnings = (store: Store) =>
+    selectNodeWarnings(store.getState().flow, store.getState().libraries, "gate-1");
 
   it("gives a Gate no warning whether it stops always or conditionally", () => {
     const store = dropGate();
@@ -1620,8 +1621,12 @@ describe("selectNodeWarnings", () => {
     const store = dropGate();
     act(store, (s) => s.drop("agent", { x: 0, y: 200 }));
 
-    expect(selectNodeWarnings(store.getState().flow, "agent-1")).toEqual([]);
-    expect(selectNodeWarnings(store.getState().flow, "missing")).toEqual([]);
+    expect(
+      selectNodeWarnings(store.getState().flow, store.getState().libraries, "agent-1"),
+    ).toEqual([]);
+    expect(
+      selectNodeWarnings(store.getState().flow, store.getState().libraries, "missing"),
+    ).toEqual([]);
   });
 });
 
@@ -2842,7 +2847,7 @@ describe("libraries", () => {
     type: "enum",
     options: ["pass", "fail"],
     mode: "mandatory",
-    role: "output",
+    role: "internal",
   };
 
   const androidSession = {
@@ -2879,7 +2884,7 @@ describe("libraries", () => {
       type: "enum",
       options: ["bug", "feature", "chore", "docs", "test", "perf"],
       mode: "mandatory",
-      role: "output",
+      role: "internal",
     };
     const store = loadedCanvas(
       flow(

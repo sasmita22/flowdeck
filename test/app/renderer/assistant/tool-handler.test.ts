@@ -1060,7 +1060,7 @@ describe("tool handler and library nodes", () => {
       type: "enum",
       options: ["bug", "feature", "chore", "docs", "test", "perf"],
       mode: "mandatory",
-      role: "output",
+      role: "internal",
     };
     canvas.getState().setLibraries([{ ...review, outputs: [kinds] }], "flow-1");
     canvas.getState().load(
@@ -1165,7 +1165,7 @@ describe("tool handler adds and changes library nodes", () => {
     type: "enum",
     options: ["pass", "fail"],
     mode: "mandatory",
-    role: "output",
+    role: "internal",
   };
 
   const library = (flowId: string, name: string, kind: BlueprintKind, uses: string[] = []) => ({
