@@ -12,9 +12,11 @@ import {
   LibraryLoopError,
   libraryLookup,
   libraryLoop,
+  libraryOutputs,
   libraryUses,
   loopReason,
   outputNames,
+  producedVariables,
   usedBy,
   type BlueprintKind,
   type LibraryResolver,
@@ -63,7 +65,11 @@ const plain = (
 const chain = (ids: string[]) =>
   ids.slice(1).map((id, index) => thenWire(ids[index] as string, id));
 
-const nodeLibrary = (members: unknown[], path: string[], settings = flowSettings): Flow =>
+const nodeLibrary = (
+  members: unknown[],
+  path: string[],
+  settings: Record<string, unknown> = flowSettings,
+): Flow =>
   plain(
     [trigger("canvas-start"), ...members, output("canvas-stop")],
     chain(["canvas-start", ...path, "canvas-stop"]),
@@ -1134,7 +1140,7 @@ describe("library inputs and outputs", () => {
     type: "true/false",
     options: [],
     mode: "mandatory",
-    role: "output",
+    role: "internal",
   };
   const notes: Variable = {
     name: "notes",
@@ -1166,7 +1172,11 @@ describe("library inputs and outputs", () => {
         wire("check", "false", "canvas-stop", "in"),
       ],
       [],
-      { ...flowSettings, variables: [strict, tone, verdict, notes] },
+      {
+        ...flowSettings,
+        variables: [strict, tone, verdict, notes],
+        outputs: [{ name: "verdict", source: "verdict" }],
+      },
     );
 
   const lookup = libraryLookup(resolverOf({ review: reviewLibrary() }));
@@ -1326,9 +1336,10 @@ describe("library inputs and outputs", () => {
                   type: "enum",
                   options: ["bug", "feature"],
                   mode: "mandatory",
-                  role: "output",
+                  role: "internal",
                 },
               ],
+              outputs: [{ name: "kind", source: "kind" }],
             },
           ),
         }),
@@ -1543,6 +1554,176 @@ describe("library inputs and outputs", () => {
       expect(branchVariableOf(flow, "review-step-decide")).toBe("strict");
       expect(names(flow)).not.toContain("review-step.gone");
       expect(names(flow)).not.toContain("old-name");
+    });
+  });
+
+  describe("Outputs sourced from the variables a library owns", () => {
+    const decision: Variable = {
+      name: "verdict",
+      type: "enum",
+      options: ["pass", "fail"],
+      mode: "mandatory",
+      role: "internal",
+    };
+    const topic: Variable = {
+      name: "topic",
+      type: "text",
+      options: [],
+      mode: "optional",
+      default: "docs",
+      role: "input",
+    };
+    const spare = own("spare", "text");
+    const note = own("note", "text");
+    const side = own("side", "text");
+
+    const review = (): Flow =>
+      nodeLibrary(
+        [
+          agent("judge", {
+            settings: { produces: [{ variable: "verdict", ifs: { pass: "ok", fail: "not ok" } }] },
+          }),
+        ],
+        ["judge"],
+        {
+          ...flowSettings,
+          variables: [decision],
+          outputs: [{ name: "verdict", source: "verdict" }],
+        },
+      );
+
+    const usingIn = (id: string, libraryId: string, outputs: Record<string, string>) => ({
+      ...libraryNode(id, libraryId, id),
+      settings: { ...libraryNode(id, libraryId, id).settings, outputs },
+    });
+
+    const ship = (outputs: unknown[] = [{ name: "verdict", source: "verdict-2" }]): Flow =>
+      nodeLibrary(
+        [
+          usingIn("review", "review", { verdict: "verdict-2" }),
+          agent("write", { settings: { produces: [{ variable: "note", write: "a note" }] } }),
+          agent("aside", { settings: { produces: [{ variable: "side", write: "aside" }] } }),
+        ],
+        ["review", "write"],
+        { ...flowSettings, variables: [topic, spare, note, side], outputs },
+      );
+
+    const outer = (): Flow =>
+      nodeLibrary([usingIn("ship", "ship", { verdict: "shipped" })], ["ship"], {
+        ...flowSettings,
+        variables: [],
+        outputs: [{ name: "final", source: "shipped" }],
+      });
+
+    const resolve = resolverOf({ review: review(), ship: ship(), outer: outer() });
+    const nested = libraryLookup(resolve);
+
+    const producersOf = (flow: Flow, name: string): string[] =>
+      flow.nodes
+        .filter(
+          (node) =>
+            node.type === "agent" &&
+            (node.settings.produces ?? []).some(({ variable }) => variable === name),
+        )
+        .map((node) => node.id);
+
+    const declaredIn = (flow: Flow, name: string): Variable | undefined =>
+      flow.settings.variables?.find((variable) => variable.name === name);
+
+    it("owns what an Agent produces and what a Library node maps, each once, and not an unproduced Input or variable", () => {
+      const owned = producedVariables(ship(), nested);
+
+      expect(owned.map(({ name }) => name)).toEqual(["note", "side", "verdict-2"]);
+      expect(owned[2]).toEqual(
+        expect.objectContaining({ type: "enum", options: ["pass", "fail"] }),
+      );
+    });
+
+    it("types an Output from its source and leaves out one whose source is not owned", () => {
+      const outputs = libraryOutputs(
+        ship([
+          { name: "verdict", source: "verdict-2" },
+          { name: "about", source: "topic" },
+          { name: "gone", source: "nope" },
+          { name: "aside", source: "side" },
+        ]),
+        nested,
+      );
+
+      expect(outputs).toEqual([
+        { ...decision, name: "verdict" },
+        { ...side, name: "aside" },
+      ]);
+    });
+
+    it("gives a library's Outputs the type of the inner library two levels down", () => {
+      expect(nested("outer")?.outputs).toEqual([
+        expect.objectContaining({ name: "final", type: "enum", options: ["pass", "fail"] }),
+      ]);
+    });
+
+    it("lists a Name here equal to a declared variable once, the declaration winning", () => {
+      const host = hostOf(
+        [usingIn("use", "review", { verdict: "verdict" })],
+        [own("verdict", "text")],
+      );
+
+      expect(hostVariables(host, nested)).toEqual([own("verdict", "text")]);
+    });
+
+    it("lists a Name here two Library nodes share once, from the first", () => {
+      const host = hostOf([
+        usingIn("one", "review", { verdict: "same" }),
+        usingIn("two", "review", { verdict: "same" }),
+      ]);
+
+      expect(hostVariables(host, nested).map(({ name }) => name)).toEqual(["same"]);
+    });
+
+    it("hands the value a nested library maps to its Output to the user under its own Name here", () => {
+      const host = hostOf([usingIn("use", "ship", { verdict: "shipped" })]);
+
+      const { flow } = expandLibraries(host, resolve);
+
+      expect(producersOf(flow, "shipped")).toHaveLength(1);
+      expect(declaredIn(flow, "shipped")).toEqual(
+        expect.objectContaining({ type: "enum", options: ["pass", "fail"] }),
+      );
+    });
+
+    it("passes the value up through two levels of nesting", () => {
+      const host = hostOf([usingIn("use", "outer", { final: "result" })]);
+
+      const { flow } = expandLibraries(host, resolve);
+
+      expect(producersOf(flow, "result")).toHaveLength(1);
+      expect(declaredIn(flow, "result")).toEqual(
+        expect.objectContaining({ type: "enum", options: ["pass", "fail"] }),
+      );
+      expect(flow.settings.variables?.map(({ name }) => name)).not.toContain("shipped");
+      expect(flow.settings.variables?.map(({ name }) => name)).not.toContain("verdict-2");
+    });
+
+    it("expands a library saved with a role output variable as before", () => {
+      const old = reviewLibrary();
+      const saved = plain(old.nodes, old.wires, [], {
+        ...flowSettings,
+        variables: [strict, tone, { ...verdict, role: "output" }, notes],
+      });
+      const host = hostOf([
+        using("use", "Review Step", {
+          inputs: { strict: { kind: "value", value: "true" } },
+          outputs: { verdict: "review-verdict" },
+        }),
+      ]);
+
+      const { flow } = expandLibraries(host, resolverOf({ review: saved }));
+
+      expect(producedOf(flow, "review-step-review")).toEqual(["review-verdict"]);
+      expect(branchVariableOf(flow, "review-step-check")).toBe("review-verdict");
+      expect(declaredIn(flow, "review-verdict")).toEqual(
+        expect.objectContaining({ type: "true/false", options: [] }),
+      );
     });
   });
 });

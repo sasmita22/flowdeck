@@ -7,6 +7,7 @@ import { libraryTestIds } from "../test-ids.js";
 import { libraryCaption } from "./library-caption.js";
 import { nodeOutline } from "./outlines.js";
 import { Label, NodeShape, TagPill, type ShapeNode } from "./shape.js";
+import { useFirstWarning, WarningMarker } from "./warning-marker.js";
 
 export function LibraryNode({ id, data, selected }: NodeProps<ShapeNode>) {
   const store = useContext(CanvasStoreContext) ?? emptyCanvasStore;
@@ -17,6 +18,8 @@ export function LibraryNode({ id, data, selected }: NodeProps<ShapeNode>) {
       state.libraries,
     );
   });
+  const warning = useFirstWarning(id);
+  const width = nodeWidth({ type: "library", label: data.label ?? "", sub: caption });
   return (
     <NodeShape
       id={id}
@@ -24,7 +27,8 @@ export function LibraryNode({ id, data, selected }: NodeProps<ShapeNode>) {
       selected={selected}
       highlighted={data.highlighted}
       ignored={data.ignored}
-      width={nodeWidth({ type: "library", label: data.label ?? "", sub: caption })}
+      width={width}
+      overlay={warning === undefined ? undefined : <WarningMarker x={width} text={warning} />}
     >
       <TagPill type="library" />
       <Label type="library" text={data.label} />

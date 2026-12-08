@@ -3,6 +3,8 @@ import {
   blueprintKind,
   expandedOrAsIs,
   kindResolver,
+  libraryLookup,
+  libraryOutputs,
   libraryUses,
   reachedSessions,
   type LibraryResolver,
@@ -62,7 +64,7 @@ export function blueprintFacts(flow: Flow, resolve: LibraryResolver): BlueprintF
       kind === "node-library" || kind === "session-library" ? reachedSessions(expanded.flow) : [],
     uses: libraryUses(flow),
     inputs: variables.filter(({ role }) => role === "input"),
-    outputs: variables.filter(({ role }) => role === "output"),
+    outputs: libraryOutputs(flow, libraryLookup(resolve)),
   };
 }
 

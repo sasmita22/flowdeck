@@ -340,11 +340,11 @@ describe("Variable", () => {
     expect(Variable.parse(declared()).role).toBe("internal");
   });
 
-  it.each(["input", "output", "internal"])("accepts the role %j", (role) => {
+  it.each(["input", "internal"])("accepts the role %j", (role) => {
     expect(Variable.parse(declared({ role })).role).toBe(role);
   });
 
-  it.each(["sent", "Input", ""])("rejects the role %j", (role) => {
+  it.each(["output", "sent", "Input", ""])("rejects the role %j", (role) => {
     expect(Variable.safeParse(declared({ role })).success).toBe(false);
   });
 });

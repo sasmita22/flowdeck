@@ -2,7 +2,13 @@ import type { FlowSummary } from "./flow-store.js";
 import { canvasStart, mainFlow, mainFlowOnly } from "./main-flow.js";
 import type { Connection, Flow, FlowContainer, Node, SessionContainer, Wire } from "./schema.js";
 import { flowContainerOf, isWorkflow } from "./structure.js";
-import { fillVariables, referencedVariables, type LibraryUse, type Variable } from "./variables.js";
+import {
+  fillVariables,
+  producedNames,
+  referencedVariables,
+  type LibraryUse,
+  type Variable,
+} from "./variables.js";
 
 export type BlueprintKind = "workflow" | "node-library" | "session-library" | "incomplete";
 
@@ -169,23 +175,30 @@ export function kindResolver(resolve: LibraryResolver): KindOf {
 
 export function libraryLookup(resolve: LibraryResolver): LibraryLookup {
   const kindOf = kindResolver(resolve);
-  return (flowId) => {
+  const visiting = new Set<string>();
+  const lookup: LibraryLookup = (flowId) => {
     const library = resolve(flowId);
     const kind = kindOf(flowId);
-    if (library === undefined || kind === undefined) return undefined;
-    const expanded = expandedOrAsIs(library.flow, resolve).flow;
-    const sessions =
-      kind === "node-library" || kind === "session-library" ? reachedSessions(expanded) : [];
-    const declared = expanded.settings.variables ?? [];
-    return {
-      name: library.name,
-      kind,
-      sessions,
-      uses: libraryUses(library.flow),
-      inputs: declared.filter(({ role }) => role === "input"),
-      outputs: declared.filter(({ role }) => role === "output"),
-    };
+    if (library === undefined || kind === undefined || visiting.has(flowId)) return undefined;
+    visiting.add(flowId);
+    try {
+      const expanded = expandedOrAsIs(library.flow, resolve).flow;
+      const sessions =
+        kind === "node-library" || kind === "session-library" ? reachedSessions(expanded) : [];
+      const declared = expanded.settings.variables ?? [];
+      return {
+        name: library.name,
+        kind,
+        sessions,
+        uses: libraryUses(library.flow),
+        inputs: declared.filter(({ role }) => role === "input"),
+        outputs: libraryOutputs(library.flow, lookup),
+      };
+    } finally {
+      visiting.delete(flowId);
+    }
   };
+  return lookup;
 }
 
 type InputAssignments = NonNullable<LibraryNode["settings"]["inputs"]>;
@@ -212,15 +225,34 @@ export function outputNames(
 
 export function hostVariables(flow: Flow, lookup: LibraryLookup): Variable[] {
   const named = outputNames(flow, lookup);
-  const outputs = flow.nodes.filter(isLibraryNode).flatMap((use) => {
+  const listed = [...(flow.settings.variables ?? [])];
+  const taken = new Set(listed.map(({ name }) => name));
+  for (const use of flow.nodes.filter(isLibraryNode)) {
     const here = named[use.id] ?? {};
-    return (lookup(use.settings.libraryId)?.outputs ?? []).map((output): Variable => ({
-      ...output,
-      name: here[output.name] ?? output.name,
-      role: "internal",
-    }));
+    for (const output of lookup(use.settings.libraryId)?.outputs ?? []) {
+      const name = here[output.name] ?? output.name;
+      if (taken.has(name)) continue;
+      taken.add(name);
+      listed.push({ ...output, name, role: "internal" });
+    }
+  }
+  return listed;
+}
+
+export function producedVariables(flow: Flow, lookup: LibraryLookup): Variable[] {
+  const produced = new Set([
+    ...flow.nodes.flatMap(producedNames),
+    ...Object.values(outputNames(flow, lookup)).flatMap(Object.values),
+  ]);
+  return hostVariables(flow, lookup).filter(({ name }) => produced.has(name));
+}
+
+export function libraryOutputs(flow: Flow, lookup: LibraryLookup): Variable[] {
+  const owned = producedVariables(flow, lookup);
+  return (flow.settings.outputs ?? []).flatMap(({ name, source }): Variable[] => {
+    const variable = owned.find((candidate) => candidate.name === source);
+    return variable === undefined ? [] : [{ ...variable, name }];
   });
-  return [...(flow.settings.variables ?? []), ...outputs];
 }
 
 export const acceptsVariable = (input: Variable, variable: Variable): boolean =>
@@ -266,8 +298,10 @@ const bindings = (
   for (const { name, role } of declared) {
     const assigned = inputs[name];
     if (role === "input" && assigned?.kind === "variable") bare.set(name, assigned.name);
+  }
+  for (const { name, source } of library.settings.outputs ?? []) {
     const here = outputs[name];
-    if (role === "output" && here !== undefined) bare.set(name, here);
+    if (here !== undefined) bare.set(source, here);
   }
   const qualified: Qualify = (name) => bare.get(name) ?? `${prefix}.${name}`;
   const carried = declared.flatMap((variable): Variable[] => {

@@ -289,7 +289,9 @@ describe("library-inputs", () => {
     },
     "needs-flag": { inputs: [declared("urgent", "true/false", { role: "input" })] },
     maybe: { inputs: [declared("note", "text", { role: "input", mode: "optional", default: "" })] },
-    gives: { outputs: [declared("verdict", "text", { role: "output" })] },
+    gives: { outputs: [declared("verdict", "text")] },
+    "gives-enum": { outputs: [declared("verdict", "enum", { options: ["pass", "fail"] })] },
+    "gives-wide": { outputs: [declared("verdict", "enum", { options: ["pass", "fail", "skip"] })] },
   };
 
   const io: LibraryLookup = (flowId) => {
@@ -443,17 +445,73 @@ describe("library-inputs", () => {
       ]);
     });
 
-    it("reports a name here this blueprint already declares", () => {
-      expect(inputProblems(named([declared("verdict", "text")], "verdict"))).toEqual([
+    it("accepts a name here this blueprint declares with the same type", () => {
+      expect(inputProblems(named([declared("verdict", "text")], "verdict"))).toEqual([]);
+    });
+
+    it("reports a name here this blueprint declares with another type", () => {
+      expect(inputProblems(named([declared("verdict", "true/false")], "verdict"))).toEqual([
         { node: "use", field: "outputs.verdict" },
       ]);
     });
 
-    it("reports a name here another Library node also uses, on both nodes", () => {
+    const onEnum = (libraryId: string, options: string[]) =>
+      host(
+        [declared("isCorrect", "enum", { options })],
+        libraryNode("use", libraryId, "use", { outputs: { verdict: "isCorrect" } }),
+      );
+
+    it("accepts a name here declared as an enum with the same options in any order", () => {
+      expect(inputProblems(onEnum("gives-enum", ["fail", "pass"]))).toEqual([]);
+    });
+
+    it.each([
+      ["the declaration has an option the output lacks", "gives-enum", ["pass", "fail", "skip"]],
+      ["the output has an option the declaration lacks", "gives-wide", ["pass", "fail"]],
+    ])("reports an enum name here when %s", (_, libraryId, options) => {
+      expect(inputProblems(onEnum(libraryId, options))).toEqual([
+        { node: "use", field: "outputs.verdict" },
+      ]);
+    });
+
+    it("names the variable and its type in the message", () => {
+      const [problem] = validate(named([declared("verdict", "true/false")], "verdict"), io).filter(
+        ({ rule }) => rule === "library-inputs",
+      );
+
+      expect(problem?.message).toContain('"verdict"');
+      expect(problem?.message).toContain("true/false");
+    });
+
+    it.each([
+      ["text", declared("verdict", "text"), "gives-enum", "a text variable"],
+      ["true/false", declared("verdict", "true/false"), "gives", "a true/false variable"],
+      ["enum", declared("verdict", "enum", { options: ["x"] }), "gives", "an enum variable"],
+    ])("puts the right article before the %s type", (_, variable, libraryId, phrase) => {
+      const flow = host(
+        [variable],
+        libraryNode("use", libraryId, "use", { outputs: { verdict: "verdict" } }),
+      );
+      const [problem] = validate(flow, io).filter(({ rule }) => rule === "library-inputs");
+
+      expect(problem?.message).toContain(`, ${phrase};`);
+    });
+
+    it("accepts a name here another Library node also gives with the same type", () => {
       const flow = host(
         [],
         libraryNode("one", "gives", "one", { outputs: { verdict: "outcome" } }),
         libraryNode("two", "gives", "two", { outputs: { verdict: "outcome" } }),
+      );
+
+      expect(inputProblems(flow)).toEqual([]);
+    });
+
+    it("reports a name here another Library node gives with another type, on both nodes", () => {
+      const flow = host(
+        [],
+        libraryNode("one", "gives", "one", { outputs: { verdict: "outcome" } }),
+        libraryNode("two", "gives-enum", "two", { outputs: { verdict: "outcome" } }),
       );
 
       expect(inputProblems(flow)).toEqual([

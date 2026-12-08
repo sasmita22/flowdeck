@@ -66,7 +66,7 @@ describe("branch-variable", () => {
     ["true/false", []],
     ["text", ["ife2e"]],
   ])("treats a library's %s output as a variable of that type", (type, reported) => {
-    const output: Variable = { ...declared(type), name: "verdict", role: "output" };
+    const output: Variable = { ...declared(type), name: "verdict", role: "internal" };
     const host = flow(
       [
         trigger("start"),

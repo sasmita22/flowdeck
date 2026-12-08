@@ -96,6 +96,7 @@ describe("validate", () => {
     "library-use",
     "library-labels",
     "library-loops",
+    "output-sources",
   ])("reports exactly %s for its broken fixture", (ruleId) => {
     const errors = validate(parseFlow(readJson(brokenDir, `${ruleId}.json`)), knownLibrary);
 

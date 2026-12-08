@@ -16,7 +16,7 @@ const VariableSchema = z
     options: z.array(z.string()),
     mode: z.enum(["mandatory", "optional"]),
     default: z.string().optional(),
-    role: z.enum(["internal", "input", "output"]).default("internal"),
+    role: z.enum(["internal", "input"]).default("internal"),
   })
   .overwrite((variable) => {
     if (variable.mode === "optional") return variable;
@@ -28,6 +28,10 @@ const VariableSchema = z
 export type VariableType = z.infer<typeof VariableType>;
 export type Variable = z.input<typeof VariableSchema>;
 export const Variable: z.ZodType<Variable, Variable> = VariableSchema;
+
+export const BlueprintOutput = z.object({ name: z.string(), source: z.string() });
+
+export type BlueprintOutput = z.infer<typeof BlueprintOutput>;
 
 export type ValueProblem = "empty" | "not-true-false" | "not-an-option";
 

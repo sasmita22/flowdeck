@@ -93,7 +93,7 @@ describe("variable-declared", () => {
       type: "true/false",
       options: [],
       mode: "mandatory",
-      role: "output",
+      role: "internal",
     };
     const host = declaring(
       [],

@@ -13,12 +13,14 @@ import { labelPrefix } from "../src/core/flow/libraries.js";
 import { parseFlow, type Flow } from "../src/core/flow/schema.js";
 import {
   agent,
+  branch,
   flow,
   flowSettings,
   output,
   sessionsWorkflow,
   thenWire,
   trigger,
+  wire,
 } from "../test/fixtures/flow-builders.js";
 import { seedBlueprint } from "../test/fixtures/seed-flow.js";
 import { createTmpRepo, type TmpRepo } from "../test/fixtures/tmp-repo.js";
@@ -211,4 +213,71 @@ test("A library that would make a loop is a disabled button with its reason", as
   expect(await window.getByTestId(libraryTestIds.paletteItem(plain.flowId)).ariaSnapshot()).toMatch(
     /^- button "Plain"(?! \[disabled\])/,
   );
+});
+
+test("A Library node that sets a variable a later node sets again shows the warning on the canvas and in its settings", async () => {
+  const produces = (variable: string) => ({
+    produces: [{ variable, trueIf: "it holds", falseIf: "it does not" }],
+  });
+  const checker = seedBlueprint(
+    home,
+    "Checker",
+    flow(
+      [
+        trigger("start"),
+        { ...agent("check", { settings: produces("verdict") }), label: "Check" },
+        output("stop"),
+      ],
+      [thenWire("start", "check"), thenWire("check", "stop")],
+      { ...flowSettings, outputs: [{ name: "verdict", source: "verdict" }] },
+      { containers: [] },
+    ),
+  );
+  const at = (x: number) => ({ position: { x, y: 0 } });
+  const host = seedBlueprint(
+    home,
+    "Host",
+    flow(
+      [
+        { ...trigger("start"), ...at(0) },
+        {
+          id: "use",
+          label: "Library",
+          ...at(250),
+          type: "library",
+          settings: {
+            libraryId: checker.flowId,
+            label: "Checker",
+            overrides: {},
+            outputs: { verdict: "isCorrect" },
+          },
+        },
+        { ...agent("review", { settings: produces("isCorrect") }), label: "Reviewer", ...at(550) },
+        { ...branch("decide", "isCorrect"), ...at(850) },
+        { ...output("stop"), ...at(1150) },
+      ],
+      [
+        thenWire("start", "use"),
+        thenWire("use", "review"),
+        thenWire("review", "decide"),
+        wire("decide", "true", "stop", "in"),
+        wire("decide", "false", "stop", "in"),
+      ],
+      flowSettings,
+      { containers: [] },
+    ),
+  );
+  launched = await launchWithFakeClaude({ home, logPath: test.info().outputPath("app.log") });
+  const { window } = launched;
+  await window.getByTestId(controlTestIds.back).or(window.getByTestId("menu-blueprints")).click();
+  await window.getByTestId(pageTestIds.blueprintOpen(host.flowId)).click();
+
+  const library = window.getByTestId("node-use");
+  await expect(library.getByTestId("node-warning")).toHaveCount(1);
+  await expect(window.getByTestId("node-review").getByTestId("node-warning")).toHaveCount(0);
+  const warning = (await library.getByTestId("node-warning").getAttribute("aria-label")) ?? "";
+  expect(warning).toContain('sets "isCorrect"');
+
+  await library.click();
+  await expect(window.getByTestId("node-settings-warning")).toHaveText([warning]);
 });

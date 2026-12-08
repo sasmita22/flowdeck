@@ -278,6 +278,38 @@ describe("blueprintToolDefinitions", () => {
     expect(description).toMatch(/whole|every|all/i);
   });
 
+  describe("set_variables with a library's Outputs", () => {
+    const variables = [{ name: "note", type: "text", options: [], mode: "mandatory" }];
+
+    it("takes an outputs list of names and sources", () => {
+      const outputs = [{ name: "summary", source: "note" }];
+
+      expect(toolInputs.set_variables.safeParse({ variables, outputs })).toEqual({
+        success: true,
+        data: { variables: [{ ...variables[0], role: "internal" }], outputs },
+      });
+    });
+
+    it("takes variables alone, with no outputs key", () => {
+      expect(toolInputs.set_variables.parse({ variables })).not.toHaveProperty("outputs");
+    });
+
+    it.each([
+      ["a variable with role output", { variables: [{ ...variables[0], role: "output" }] }],
+      ["an output with no source", { variables, outputs: [{ name: "summary" }] }],
+    ])("refuses %s", (_, input) => {
+      expect(toolInputs.set_variables.safeParse(input).success).toBe(false);
+    });
+
+    it("says outputs replaces the library's Outputs, each sourced from a variable this blueprint produces", () => {
+      const { description } = definition("set_variables");
+
+      expect(description).toMatch(/`outputs`/);
+      expect(description).toMatch(/source/);
+      expect(description).toMatch(/produce/);
+    });
+  });
+
   it("lets set_variables take a list of declared variables", () => {
     const input = {
       variables: [

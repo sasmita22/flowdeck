@@ -285,7 +285,7 @@ describe("a Branch's drawn height", () => {
   const eight = ["a", "b", "c", "d", "e", "f", "g", "h"];
   const reviewOptions = ["bug", "feature", "chore"];
   const libraries = libraryGiving([
-    { name: "kind", type: "enum", options: reviewOptions, mode: "optional", role: "output" },
+    { name: "kind", type: "enum", options: reviewOptions, mode: "optional", role: "internal" },
   ]);
   const placed = <N extends object>(node: N, x: number, y: number) => ({
     ...node,

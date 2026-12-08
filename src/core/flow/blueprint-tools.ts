@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { LoadedFlow } from "./flow-store.js";
 import { Connection, NodeType, Wire, WireKind } from "./schema.js";
-import { Variable } from "./variables.js";
+import { BlueprintOutput, Variable } from "./variables.js";
 
 const partialSettings = z.record(z.string(), z.unknown());
 
@@ -39,7 +39,10 @@ export const toolInputs = {
   tidy_layout: z.strictObject({}),
   add_connection: z.strictObject({ between: Connection.shape.between }),
   delete_connection: z.strictObject({ connectionId: z.string() }),
-  set_variables: z.strictObject({ variables: z.array(Variable) }),
+  set_variables: z.strictObject({
+    variables: z.array(Variable),
+    outputs: z.array(BlueprintOutput).optional(),
+  }),
 };
 
 export type ToolName = keyof typeof toolInputs;
@@ -51,9 +54,9 @@ const descriptions: Record<ToolName, string> = {
   read_blueprint:
     "Read a blueprint's nodes, wires, containers (the workspace and session containers with their settings), connections and current problems. Reading a deleted blueprint answers that it was deleted.",
   add_node:
-    "Add a node to a blueprint, inside a Loop body or a workspace or session container when parent names one. The settings given are merged over the node type's defaults. A library node takes its libraryId in settings; its label is ignored and derived from the library's name, as the canvas derives it. `inputs` gives each of the library's inputs either a fixed value, `{ kind: \"value\", value }`, or a variable of this blueprint, `{ kind: \"variable\", name }`; an input left out has no value. `outputs` maps each of the library's outputs to the name it has in this blueprint. Left out, `inputs` starts empty and each output keeps its own name, or the next free one.",
+    "Add a node to a blueprint, inside a Loop body or a workspace or session container when parent names one. The settings given are merged over the node type's defaults. A library node takes its libraryId in settings; its label is ignored and derived from the library's name, as the canvas derives it. `inputs` gives each of the library's inputs either a fixed value, `{ kind: \"value\", value }`, or a variable of this blueprint, `{ kind: \"variable\", name }`; an input left out has no value. `outputs` maps each of the library's outputs to the name it has in this blueprint: a new name, or an existing variable of the same type and options. Left out, `inputs` starts empty and each output keeps its own name, or the next free one.",
   change_node:
-    "Change a node's label or some of its settings. A new libraryId re-derives a library node's label, clears the overrides and inputs carried over from the old library, and names the new library's outputs afresh, unless the same change gives them.",
+    "Change a node's label or some of its settings. A new libraryId re-derives a library node's label, clears the overrides and inputs carried over from the old library, and names the new library's outputs afresh, unless the same change gives them. A library output's name in this blueprint may be an existing variable of the same type and options.",
   wire: "Connect an output port of one node to an input port of another.",
   delete_node: "Delete a node and its wires.",
   list_builds: "List the builds made from blueprints.",
@@ -65,7 +68,7 @@ const descriptions: Record<ToolName, string> = {
   delete_connection:
     "Delete one connection by its id, as `read_blueprint` lists it. The sessions stay.",
   set_variables:
-    "Replace the blueprint's whole variables list with `variables`; every variable left out is removed. Read the blueprint first and send the full list.",
+    "Replace the blueprint's whole variables list with `variables`; every variable left out is removed. Read the blueprint first and send the full list. A variable's role is `internal` or `input`. `outputs`, when sent, replaces a library's whole Outputs list; left out, the Outputs stay. Each Output is `{ name, source }`: the source is a variable this blueprint produces, by an Agent or as a library node's output name here, and the Output takes its type from that producer.",
 };
 
 export const toolNames = Object.keys(toolInputs) as ToolName[];

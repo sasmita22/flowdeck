@@ -24,7 +24,7 @@ export function WarningMarker({ x, text }: { x: number; text: string }) {
 export function useFirstWarning(id: string): string | undefined {
   const store = useContext(CanvasStoreContext);
   const [warning] = useStore(store ?? emptyCanvasStore, (state) =>
-    selectNodeWarnings(state.flow, id),
+    selectNodeWarnings(state.flow, state.libraries, id),
   );
   return warning;
 }

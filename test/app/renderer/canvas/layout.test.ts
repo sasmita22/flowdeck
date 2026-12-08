@@ -755,7 +755,7 @@ describe("tidyMoves with a grown Branch", () => {
   const eight = ["a", "b", "c", "d", "e", "f", "g", "h"];
   const reviewOptions = ["bug", "feature", "chore", "docs", "test", "perf"];
   const libraries = libraryGiving([
-    { name: "kind", type: "enum", options: reviewOptions, mode: "optional", role: "output" },
+    { name: "kind", type: "enum", options: reviewOptions, mode: "optional", role: "internal" },
   ]);
 
   const fannedOut = (variable: string, extra: unknown[] = []): Flow => {

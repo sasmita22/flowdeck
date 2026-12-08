@@ -7,6 +7,7 @@ import type { BranchState } from "../branch-store.js";
 import {
   selectFieldIssues,
   selectNodeIssues,
+  selectNodeWarnings,
   selectSelectedNode,
   type CanvasState,
 } from "../canvas/store.js";
@@ -34,6 +35,7 @@ import {
   type LibraryNode,
   type OutputRow,
 } from "./library-form.js";
+import { NodeWarnings } from "./node-warnings.js";
 import type { FieldDescription } from "./schema-form.js";
 
 const headingStyle: CSSProperties = { fontSize: "var(--fs-md)", margin: "12px 0 4px" };
@@ -48,7 +50,7 @@ const selectedLibrary = (state: CanvasState): LibraryNode | null => {
 };
 
 const outputNameNote =
-  "The name this library output has in this blueprint. Branches and {{…}} here use it. It starts as the library's own name, with -2, -3 added when this blueprint already uses that name.";
+  "The name this library output has in this blueprint. Branches and {{…}} here use it. It starts as the library's own name, with -2, -3 added when this blueprint already uses that name. It can be a new name, or an existing variable of the same type and options; then both set it, and the latest one to run wins.";
 
 const modeLabel = { mandatory: "Mandatory", optional: "Optional" } as const;
 
@@ -253,6 +255,7 @@ export function LibrarySettings({
   const library = libraries(node.settings.libraryId);
   const problems = selectNodeIssues(flow, libraries)[node.id] ?? [];
   const fieldIssues = selectFieldIssues(flow, node.id, libraries);
+  const warnings = selectNodeWarnings(flow, libraries, node.id);
   const outputs = outputRows(flow, node, libraries);
   const rename = (label: string) => {
     const current = selectedLibrary(canvas.getState());
@@ -278,6 +281,7 @@ export function LibrarySettings({
           ))}
         </ul>
       )}
+      <NodeWarnings warnings={warnings} />
       <label style={labelStyle}>
         Label
         <input

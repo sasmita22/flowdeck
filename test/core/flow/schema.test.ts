@@ -8,6 +8,7 @@ import {
   Wire,
   WireKind,
 } from "../../../src/core/flow/schema.js";
+import { Variable } from "../../../src/core/flow/variables.js";
 import { agent, fileWire, thenWire } from "../../fixtures/flow-builders.js";
 
 const workspace = { id: "workspace-1", kind: "workspace", model: "sonnet", nodes: [] };
@@ -483,6 +484,76 @@ describe("parseFlow on a library saved before inputs were declared", () => {
       "ticket",
     ]);
     expect(roles(parsed)).toEqual({ strict: "input", approved: "internal", ticket: "internal" });
+  });
+});
+
+describe("parseFlow on a library saved with role output variables", () => {
+  const verdict = {
+    name: "verdict",
+    type: "enum",
+    options: ["pass", "fail"],
+    mode: "optional",
+    default: "pass",
+  };
+  const library = (variables: unknown[], outputs?: unknown[]) =>
+    flowWith({
+      settings: {
+        ...settings,
+        variables,
+        ...(outputs === undefined ? {} : { outputs }),
+      },
+    });
+
+  it("makes the variable internal and sources an Output of its name from it", () => {
+    const parsed = parseFlow(library([{ ...verdict, role: "output" }]));
+
+    expect(parsed.settings.variables).toEqual([{ ...verdict, role: "internal" }]);
+    expect(parsed.settings.outputs).toEqual([{ name: "verdict", source: "verdict" }]);
+  });
+
+  it("changes nothing when the upgraded flow is parsed again", () => {
+    const upgraded = parseFlow(library([{ ...verdict, role: "output" }]));
+
+    expect(parseFlow(JSON.parse(JSON.stringify(upgraded)))).toEqual(upgraded);
+  });
+
+  it("appends to the Outputs already there without repeating one", () => {
+    const parsed = parseFlow(
+      library(
+        [
+          { ...verdict, role: "output" },
+          { name: "note", type: "text", options: [], mode: "mandatory", role: "output" },
+        ],
+        [
+          { name: "verdict", source: "verdict" },
+          { name: "summary", source: "note" },
+        ],
+      ),
+    );
+
+    expect(parsed.settings.outputs).toEqual([
+      { name: "verdict", source: "verdict" },
+      { name: "summary", source: "note" },
+      { name: "note", source: "note" },
+    ]);
+  });
+
+  it("adds no outputs key when no variable has role output", () => {
+    const parsed = parseFlow(library([{ ...verdict, role: "internal" }]));
+
+    expect(parsed.settings).not.toHaveProperty("outputs");
+  });
+
+  it("keeps the Outputs a flow already has", () => {
+    const parsed = parseFlow(
+      library([{ ...verdict, role: "internal" }], [{ name: "final", source: "verdict" }]),
+    );
+
+    expect(parsed.settings.outputs).toEqual([{ name: "final", source: "verdict" }]);
+  });
+
+  it("refuses a variable with role output outside the upgrade", () => {
+    expect(Variable.safeParse({ ...verdict, role: "output" }).success).toBe(false);
   });
 });
 

@@ -196,14 +196,14 @@ describe("checkEdit on a library node", () => {
     type: "enum",
     options: ["approve", "reject"],
     mode: "mandatory",
-    role: "output",
+    role: "internal",
   };
   const kind: Variable = {
     name: "kind",
     type: "text",
     options: [],
     mode: "mandatory",
-    role: "output",
+    role: "internal",
   };
 
   const libraries: LibraryLookup = (flowId) =>
@@ -463,6 +463,32 @@ describe("checkEdit accepts", () => {
           tool: "set_variables",
           settings: { ...flowSettings, variables: [{ ...ticket, role: "internal" }] },
         },
+      });
+    });
+
+    it("replaces a library's Outputs with the outputs sent", () => {
+      const outputs = [{ name: "summary", source: "ticket" }];
+      const before = {
+        ...declared(),
+        settings: { ...declared().settings, outputs: [{ name: "old", source: "ticket" }] },
+      };
+
+      expect(checkEdit(before, "set_variables", { variables: [ticket], outputs })).toEqual({
+        ok: true,
+        edit: {
+          tool: "set_variables",
+          settings: { ...flowSettings, variables: [{ ...ticket, role: "internal" }], outputs },
+        },
+      });
+    });
+
+    it("keeps a library's Outputs when none are sent", () => {
+      const outputs = [{ name: "summary", source: "ticket" }];
+      const before = { ...declared(), settings: { ...declared().settings, outputs } };
+
+      expect(checkEdit(before, "set_variables", { variables: [ticket] })).toMatchObject({
+        ok: true,
+        edit: { tool: "set_variables", settings: { outputs } },
       });
     });
 

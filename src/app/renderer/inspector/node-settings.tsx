@@ -11,19 +11,11 @@ import {
 } from "../canvas/store.js";
 import { Field, type Commit } from "./field.js";
 import { applyNodeSetting, describeNodeFields } from "./node-form.js";
+import { NodeWarnings } from "./node-warnings.js";
 
 const headingStyle: CSSProperties = { fontSize: "var(--fs-md)", margin: "12px 0 4px" };
 
 const labelStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: 2 };
-
-const warningStyle: CSSProperties = {
-  margin: 0,
-  padding: "4px 8px",
-  borderLeft: "2px dashed var(--warn)",
-  color: "var(--muted)",
-  fontSize: "var(--fs-xs)",
-  lineHeight: 1.4,
-};
 
 export function NodeSettingsSection({ canvas }: { canvas: StoreApi<CanvasState> }) {
   const node = useStore(canvas, selectSelectedNode);
@@ -34,7 +26,7 @@ export function NodeSettingsSection({ canvas }: { canvas: StoreApi<CanvasState> 
   const fields = describeNodeFields(node.type, flow, node.settings, libraries);
   const issues = selectFieldIssues(flow, node.id, libraries);
   const problems = selectNodeIssues(flow, libraries)[node.id] ?? [];
-  const warnings = selectNodeWarnings(flow, node.id);
+  const warnings = selectNodeWarnings(flow, libraries, node.id);
 
   const current = () => selectSelectedNode(canvas.getState());
   const commit: Commit = (path, value) => {
@@ -93,11 +85,7 @@ export function NodeSettingsSection({ canvas }: { canvas: StoreApi<CanvasState> 
           ))}
         </ul>
       )}
-      {warnings.map((warning) => (
-        <p key={warning} role="note" data-testid="node-settings-warning" style={warningStyle}>
-          {warning}
-        </p>
-      ))}
+      <NodeWarnings warnings={warnings} />
       <label style={labelStyle}>
         Label
         <input

@@ -9,7 +9,12 @@ import { settings as loop } from "../nodes/loop/settings.js";
 import { settings as output } from "../nodes/output/settings.js";
 import { settings as trigger } from "../nodes/trigger/settings.js";
 import { isWorkflow } from "./structure.js";
-import { inferredVariables, unproducedBranchReads, Variable } from "./variables.js";
+import {
+  BlueprintOutput,
+  inferredVariables,
+  unproducedBranchReads,
+  Variable,
+} from "./variables.js";
 
 export const NodeType = z.enum([
   "agent",
@@ -67,6 +72,7 @@ export const FlowSettings = z.object({
   buildModel: z.string(),
   permissionMode: z.string(),
   variables: z.array(Variable).optional(),
+  outputs: z.array(BlueprintOutput).optional(),
 });
 
 const NodeBase = z.object({
@@ -133,7 +139,8 @@ export class FlowParseError extends Error {
   }
 }
 
-export function parseFlow(input: unknown): Flow {
+export function parseFlow(raw: unknown): Flow {
+  const input = withSourcedOutputs(raw);
   const result = Flow.safeParse(input);
   if (!result.success) throw new FlowParseError(result.error);
   const parsed = result.data;
@@ -142,6 +149,35 @@ export function parseFlow(input: unknown): Flow {
       ? { ...parsed, settings: { ...parsed.settings, variables: inferredVariables(parsed) } }
       : parsed;
   return hasRoles(input) || isWorkflow(flow) ? flow : withLibraryInputs(flow);
+}
+
+const RawSettings = z.looseObject({
+  settings: z.looseObject({
+    variables: z.array(z.looseObject({ name: z.string(), role: z.unknown() })),
+    outputs: z.array(z.looseObject({ name: z.string() })).optional(),
+  }),
+});
+
+function withSourcedOutputs(input: unknown): unknown {
+  const raw = RawSettings.safeParse(input).data;
+  if (raw === undefined) return input;
+  const { variables, outputs } = raw.settings;
+  const old = variables.filter(({ role }) => role === "output");
+  if (old.length === 0) return input;
+  const named = new Set((outputs ?? []).map(({ name }) => name));
+  const added = old
+    .filter(({ name }) => !named.has(name))
+    .map(({ name }) => ({ name, source: name }));
+  return {
+    ...raw,
+    settings: {
+      ...raw.settings,
+      variables: variables.map((variable) =>
+        variable.role === "output" ? { ...variable, role: "internal" } : variable,
+      ),
+      outputs: [...(outputs ?? []), ...added],
+    },
+  };
 }
 
 const hasRoles = (input: unknown): boolean =>

@@ -76,7 +76,7 @@ const settingsForm: Form = {
   prefix: "settings",
   labels: { buildModel: "Build model", permissionMode: "Permission mode" },
   optionLabels: {},
-  hidden: new Set(["variables"]),
+  hidden: new Set(["variables", "outputs"]),
   choices: { buildModel: modelChoices, permissionMode: permissionModes },
 };
 

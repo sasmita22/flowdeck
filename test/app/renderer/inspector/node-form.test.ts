@@ -483,7 +483,7 @@ describe("a host that uses a library's Outputs", () => {
     type: "enum" as const,
     options: ["pass", "fail"],
     mode: "mandatory" as const,
-    role: "output" as const,
+    role: "internal" as const,
   };
   const notesOutput = { ...verdictOutput, name: "notes", type: "text" as const, options: [] };
   const libraries = libraryGiving([verdictOutput, notesOutput]);
