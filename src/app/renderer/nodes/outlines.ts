@@ -118,6 +118,8 @@ export const frameLook = {
   dash: "6 4",
 } as const;
 
+export const frameColor = { container: "var(--c-io)", loop: "var(--c-ctrl)" } as const;
+
 export type Preview =
   | { kind: "node"; type: OutlinedType; outline: NodeOutline }
   | { kind: "bar"; type: "fork" | "join"; bar: typeof barLook }

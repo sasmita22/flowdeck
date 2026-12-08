@@ -14,6 +14,10 @@
   box-shadow: none;
 }
 
+:root {
+  --fd-faded: 0.4;
+}
+
 .fd-node-ignored {
-  opacity: 0.4;
+  opacity: var(--fd-faded);
 }

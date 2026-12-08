@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 import { useStore } from "zustand";
 import type { StoreApi } from "zustand/vanilla";
+import { CAPTION_GAP, CAPTION_LINE_HEIGHT, labelFonts } from "./frames.js";
 import { issueSummary } from "./status-look.js";
 import { unknownLibraries } from "../../../core/flow/libraries.js";
 import { newCanvasFlow, selectNodeIssues, type CanvasState } from "./store.js";
@@ -38,9 +39,10 @@ export function NodeIssueMarker({ nodeId, width }: { nodeId: string; width: numb
         top: "100%",
         left: 0,
         width,
-        marginTop: 4,
+        marginTop: CAPTION_GAP,
         color: "var(--warn)",
-        font: "11px/1.35 var(--f-body)",
+        font: labelFonts.caption,
+        lineHeight: `${CAPTION_LINE_HEIGHT}px`,
       }}
     >
       {text}

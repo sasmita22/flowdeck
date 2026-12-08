@@ -101,18 +101,22 @@ const labelPadding = 10;
 const portLabelOffset = 3;
 const labelGap = 4;
 
+const stubPast = (portLabel: number, label: number): number =>
+  Math.ceil(2 * (portLabelOffset + portLabel + labelGap) + label);
+
 export const branchStub = (
   port: string,
   side: ExitSide,
   textWidth: (text: string) => number = (text) => text.length * monoAdvance,
-): number => {
-  const label =
-    side === "right"
-      ? textWidth(port) + labelPadding + labelBorders
-      : labelLineHeight + labelBorders;
-  const portLabel = portLabelOffset + (side === "right" ? textWidth(port) : labelLineHeight);
-  return Math.ceil(2 * (portLabel + labelGap) + label);
-};
+): number =>
+  side === "right"
+    ? stubPast(textWidth(port), textWidth(port) + labelPadding + labelBorders)
+    : stubPast(labelLineHeight, labelLineHeight + labelBorders);
+
+export const exitLabelSpan = (labelWidth: number): number => portLabelOffset + labelWidth;
+
+export const wireTagReach = (labelWidth: number, tagTextWidth: number): number =>
+  stubPast(labelWidth, tagTextWidth + labelPadding + labelBorders);
 
 type Wire = { source: Point; side: ExitSide; target: Point; stub?: number };
 

@@ -19,7 +19,7 @@ import { nodeLook } from "./look.js";
 import { nodeOutline } from "./outlines.js";
 import { Label, NodeShape, TagPill, type ShapeNode } from "./shape.js";
 
-type BranchViewNode = Node<ShapeNode["data"] & { sub?: string }>;
+type BranchViewNode = Node<ShapeNode["data"] & { sub?: string; backdrop?: string }>;
 
 export function BranchNode({ id, data, selected }: NodeProps<BranchViewNode>) {
   const store = useContext(CanvasStoreContext) ?? emptyCanvasStore;
@@ -72,6 +72,7 @@ export function BranchNode({ id, data, selected }: NodeProps<BranchViewNode>) {
               <span
                 className={`fd-port-label ${bottom ? "fd-port-label-bottom" : "fd-port-label-right"}${stale.includes(exit) ? " fd-port-label-stale" : ""}`}
                 data-testid={branchPortTestIds.label(id, exit)}
+                style={bottom ? undefined : { background: data.backdrop }}
               >
                 {exit}
               </span>

@@ -1239,16 +1239,19 @@ body,
 }
 
 .fd-port-label {
+  --fd-port-label-color: var(--muted);
   position: absolute;
-  color: var(--muted);
+  color: var(--fd-port-label-color);
   font: 600 var(--fs-2xs) var(--f-mono);
   white-space: nowrap;
   pointer-events: none;
 }
 
 .fd-port-label-right {
-  top: -14px;
+  top: 50%;
   left: 6px;
+  transform: translateY(-50%);
+  background: var(--xy-background-color);
 }
 
 .fd-port-label-bottom {
@@ -1257,7 +1260,34 @@ body,
 }
 
 .fd-port-label-stale {
-  color: var(--c-human);
+  --fd-port-label-color: var(--c-human);
+}
+
+.react-flow__node-branch > .fd-node-ignored {
+  opacity: 1;
+}
+
+.react-flow__node-branch > .fd-node-ignored > :not(.react-flow__handle) {
+  opacity: var(--fd-faded);
+}
+
+.react-flow__node-branch > .fd-node-ignored > .react-flow__handle {
+  border-color: color-mix(
+    in srgb,
+    var(--xy-handle-border-color, var(--xy-handle-border-color-default))
+      calc(var(--fd-faded) * 100%),
+    transparent
+  );
+  background-color: color-mix(
+    in srgb,
+    var(--xy-handle-background-color, var(--xy-handle-background-color-default))
+      calc(var(--fd-faded) * 100%),
+    transparent
+  );
+}
+
+.react-flow__node-branch > .fd-node-ignored .fd-port-label {
+  color: color-mix(in srgb, var(--fd-port-label-color) calc(var(--fd-faded) * 100%), transparent);
 }
 
 .fd-rename {

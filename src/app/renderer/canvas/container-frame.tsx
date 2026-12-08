@@ -2,7 +2,7 @@ import { Handle, Position, useReactFlow, type Node, type NodeProps } from "@xyfl
 import { useContext, useRef, type CSSProperties, type PointerEvent } from "react";
 import { flowIn, flowOut } from "../../../core/flow/structure.js";
 import { FrameRect, ignoredMarks } from "../nodes/shape.js";
-import { frameLook } from "../nodes/outlines.js";
+import { frameColor, frameLook } from "../nodes/outlines.js";
 import { containerTestIds, type FrameGripSide } from "../test-ids.js";
 import { FRAME_TITLE_LINE_HEIGHT, FRAME_TITLE_TOP } from "./frames.js";
 import { CanvasStoreContext } from "./status.js";
@@ -105,13 +105,13 @@ export function ContainerFrame({
         boxShadow: selected ? "0 0 0 2px var(--select)" : undefined,
       }}
     >
-      <FrameRect width={width} height={height} color="var(--c-io)" dashed={false} />
+      <FrameRect width={width} height={height} color={frameColor.container} dashed={false} />
       <span
         style={{
           position: "absolute",
           top: FRAME_TITLE_TOP,
           left: 12,
-          color: "var(--c-io)",
+          color: frameColor.container,
           fontSize: "var(--fs-xs)",
           lineHeight: `${FRAME_TITLE_LINE_HEIGHT}px`,
           fontWeight: 600,

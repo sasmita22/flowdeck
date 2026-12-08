@@ -26,6 +26,7 @@ const labelCharWidth = 7;
 
 export const labelFonts = {
   body: "600 13px var(--f-body)",
+  caption: "11px var(--f-body)",
 } as const;
 
 const containerTitleFont = "600 11px var(--f-mono)";
@@ -34,7 +35,11 @@ const containerTitleTracking = 0.04 * 11;
 
 type LabelFont = keyof typeof labelFonts;
 
-const charWidths: Record<LabelFont, number> = { body: 7 };
+const charWidths: Record<LabelFont, number> = { body: 7, caption: 5.2 };
+
+export const CAPTION_GAP = 4;
+
+export const CAPTION_LINE_HEIGHT = 14.85;
 
 export const isContainer = (node: Pick<Node, "type">): boolean => node.type === "loop";
 
@@ -62,6 +67,20 @@ export const containerLabelWidth = (type: "loop", text: string): number =>
 
 export const labelTextWidth = (text: string, font: LabelFont): number =>
   renderedWidth(text, labelFonts[font]) ?? text.length * charWidths[font];
+
+export const captionLines = (text: string, width: number): number => {
+  const [first = "", ...rest] = text.split(" ");
+  let lines = 1;
+  let line = first;
+  for (const word of rest) {
+    const joined = `${line} ${word}`;
+    if (labelTextWidth(joined, "caption") > width) {
+      lines += 1;
+      line = word;
+    } else line = joined;
+  }
+  return lines;
+};
 
 export const SIDE_LABEL_GAP = 8;
 

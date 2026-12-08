@@ -75,6 +75,7 @@ import {
   type Move,
 } from "./commands.js";
 import { tidyMoves } from "./layout.js";
+import { nodeIssuesOf } from "./status-look.js";
 import {
   connectionEdgeId,
   containerOfFrameId,
@@ -472,14 +473,7 @@ export const nodeLabel = (nodes: readonly Node[], nodeId?: string): string => {
   return node ? labelFor(node) : nodeId;
 };
 
-const nodeIssues = byLibrariesAndFlow((flow, libraries) => {
-  const issues: Record<string, string[]> = {};
-  for (const error of flowProblems(flow, libraries)) {
-    if (error.node !== undefined)
-      (issues[error.node] ??= []).push(plainReason(error.node, error.message));
-  }
-  return issues;
-});
+const nodeIssues = byLibrariesAndFlow(nodeIssuesOf);
 
 export const selectNodeIssues = (
   flow: Flow,
