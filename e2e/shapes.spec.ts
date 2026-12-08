@@ -398,7 +398,9 @@ for (const colorScheme of ["light", "dark"] satisfies ColorScheme[]) {
       );
       const shown = await pixelOf(window, [{ color: background, alpha: 1 }]);
       const expected = await pixelOf(window, layers);
-      const drift = Math.max(...shown.map((value, index) => Math.abs(value - expected[index])));
+      const drift = Math.max(
+        ...shown.map((value, index) => Math.abs(value - (expected[index] ?? Number.NaN))),
+      );
       expect.soft({ id, opacity: await shownOpacity(label) }).toEqual({ id, opacity: 1 });
       expect.soft(drift, `${id} background drift from what is behind it`).toBeLessThanOrEqual(1);
     }
