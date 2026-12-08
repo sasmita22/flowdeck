@@ -11,6 +11,7 @@ import { ModelField } from "../fields/model-field.js";
 import { UsedByList } from "../used-by-list.js";
 import { libraryUsers } from "../used-by.js";
 import { Field, labelStyle, rowSetStyle, rowStyle, type Commit } from "./field.js";
+import { RowButton } from "./row-button.js";
 import {
   assignField,
   settingsFields,
@@ -146,22 +147,17 @@ export function BlueprintSettingsSection({
             Type:{" "}
             <span data-testid={libraryTestIds.blueprintOutputType(row.index)}>{typeText(row)}</span>
           </span>
-          <button
-            type="button"
-            data-testid={libraryTestIds.blueprintOutputRemove(row.index)}
-            onClick={() => editOutputs((current) => removeOutput(current, row.index))}
+          <RowButton
+            testId={libraryTestIds.blueprintOutputRemove(row.index)}
+            onAction={() => editOutputs((current) => removeOutput(current, row.index))}
           >
             Remove
-          </button>
+          </RowButton>
         </fieldset>
       ))}
-      <button
-        type="button"
-        data-testid={libraryTestIds.blueprintAddOutput}
-        onClick={() => editOutputs(addOutput)}
-      >
+      <RowButton testId={libraryTestIds.blueprintAddOutput} onAction={() => editOutputs(addOutput)}>
         + Add output
-      </button>
+      </RowButton>
     </>
   );
   const fieldFor = (field: FieldDescription) =>
