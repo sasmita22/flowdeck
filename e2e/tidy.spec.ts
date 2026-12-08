@@ -6,12 +6,15 @@ import { join } from "node:path";
 import {
   agent,
   bareFlow,
+  branch,
   flow,
+  flowSettings,
   fork,
   gate,
   output,
   thenWire,
   trigger,
+  wire,
 } from "../test/fixtures/flow-builders.js";
 import { seedFlow } from "../test/fixtures/seed-flow.js";
 import {
@@ -21,7 +24,7 @@ import {
   type LaunchedApp,
 } from "../scripts/drive.js";
 import { CANVAS_MIN } from "../src/app/renderer/shell-store.js";
-import { controlTestIds } from "../src/app/renderer/test-ids.js";
+import { branchPortTestIds, controlTestIds } from "../src/app/renderer/test-ids.js";
 import type { FlowContainer } from "../src/core/flow/schema.js";
 import { endSessionsOfHome } from "./own-sessions.js";
 
@@ -267,6 +270,72 @@ test("after Tidy, Start's and Stop's labels clear every wire and node", async ()
     expect(
       others.filter((other) => intersects(text, other)),
       `nodes over ${id}'s label`,
+    ).toEqual([]);
+  }
+});
+
+test("after Tidy, a Branch's wire tags clear its exit labels and every node, and each Agent's caption clears the next Agent", async () => {
+  const kinds = [
+    "bug",
+    "performance-regression",
+    "documentation",
+    "feature",
+    "chore",
+    "test",
+    "build",
+    "ci",
+  ];
+  const wired = ["bug", "performance-regression", "documentation", "ci"];
+  const short = { settings: { instructions: "Fix it." } };
+  seedFlow(
+    home,
+    flow(
+      [
+        at(agent("a"), 40, 40, "Triage"),
+        at(branch("b", "kind"), 60, 60, "Branch"),
+        ...wired.map((kind, index) => at(agent(kind, short), 80 + index * 10, 80, kind)),
+      ],
+      [thenWire("a", "b"), ...wired.map((kind) => wire("b", kind, kind, "in"))],
+      {
+        ...flowSettings,
+        variables: [
+          { name: "kind", type: "enum", options: kinds, mode: "optional", role: "internal" },
+        ],
+      },
+    ),
+  );
+  const window = await launch();
+  const before = await positions(window);
+
+  await tidyButton(window).click();
+
+  await expect.poll(() => positions(window)).not.toEqual(before);
+  const exitLabels = await Promise.all(
+    kinds.map(async (kind) => ({
+      name: `exit label ${kind}`,
+      box: await boxOf(window.getByTestId(branchPortTestIds.label("b", kind))),
+    })),
+  );
+  const nodes = await Promise.all(
+    ["a", "b", ...wired].map(async (id) => ({ name: id, box: await nodeBox(window, id) })),
+  );
+  for (const kind of wired) {
+    const tag = await boxOf(window.getByTestId(`branch-wire-b-${kind}`));
+    expect(
+      [...exitLabels, ...nodes].filter(({ box }) => intersects(tag, box)).map(({ name }) => name),
+      `what the ${kind} wire tag covers`,
+    ).toEqual([]);
+  }
+  for (const kind of wired) {
+    const caption = window.getByTestId(`node-issue-${kind}`);
+    await expect(caption).toHaveText("Instructions need at least 200 characters.");
+    const text = await boxOf(caption);
+    expect(text.height, `${kind}'s caption wraps`).toBeGreaterThan(20);
+    expect(
+      nodes
+        .filter(({ name, box }) => name !== kind && intersects(text, box))
+        .map(({ name }) => name),
+      `nodes over ${kind}'s caption`,
     ).toEqual([]);
   }
 });

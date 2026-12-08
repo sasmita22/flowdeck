@@ -448,6 +448,7 @@ describe("toViewNodes with a branch", () => {
       highlighted: false,
       ignored: false,
       sub: "e2e",
+      backdrop: "color-mix(in srgb, var(--c-io) 5%, var(--xy-background-color))",
     });
   });
 
@@ -471,6 +472,51 @@ describe("toViewNodes with a branch", () => {
 
     expect(others.map((node) => node.id)).toEqual(["T", "P", "S", "G", "K", "Q", "H", "O"]);
     for (const node of others) expect(node.data).not.toHaveProperty("sub");
+  });
+});
+
+describe("toViewNodes backdrop for a Branch", () => {
+  const backdropOf = (source: Parameters<typeof toViewNodes>[0], id = "B") =>
+    nodeViews(source, [], {}, null).find((node) => node.id === id)?.data.backdrop;
+
+  const sessionFill = "color-mix(in srgb, var(--c-io) 5%, var(--xy-background-color))";
+
+  it("leaves a Branch on the bare canvas to the canvas colour", () => {
+    expect(backdropOf(flow([branch("B", "e2e")], [], flowSettings, { containers: [] }))).toBe(
+      undefined,
+    );
+  });
+
+  it("lays a Branch in a session on the session fill", () => {
+    expect(backdropOf(inOneSession([branch("B", "e2e")], []))).toBe(sessionFill);
+  });
+
+  it("lays a Branch in a Loop body on the Loop fill over the session fill", () => {
+    const source = inOneSession([loop("L"), branch("B", "e2e", { parent: "L" })], []);
+
+    expect(backdropOf(source)).toBe(`color-mix(in srgb, var(--c-ctrl) 5%, ${sessionFill})`);
+  });
+
+  it("fades the fill of a session off the main flow", () => {
+    const source = flow(
+      [trigger("start"), trigger("T"), branch("B", "e2e")],
+      [wire("start", "out", "session-1", "flow-in")],
+      flowSettings,
+      {
+        containers: [
+          sessionContainer(["T"]),
+          sessionContainer(["B"], { id: "session-2", name: "stray" }),
+        ],
+      },
+    );
+
+    expect(backdropOf(source)).toBe(
+      "color-mix(in srgb, var(--c-io) calc(5% * var(--fd-faded)), var(--xy-background-color))",
+    );
+  });
+
+  it("gives no backdrop to any other type", () => {
+    expect(backdropOf(inOneSession([agent("A")], []), "A")).toBe(undefined);
   });
 });
 

@@ -13,6 +13,15 @@ import {
   type Bounds,
 } from "../../../../src/app/renderer/canvas/frames.js";
 import { LAYER_GAP, tidyMoves } from "../../../../src/app/renderer/canvas/layout.js";
+import { toViewEdges } from "../../../../src/app/renderer/canvas/view.js";
+import { labelPoint, textSpan } from "../../../../src/app/renderer/canvas/wire-route.js";
+import {
+  rightExitOffset,
+  rightExits,
+  staleExits,
+  wireEnds,
+} from "../../../../src/core/flow/wire-router.js";
+import { branchExits } from "../../../../src/core/nodes/branch/ports.js";
 import {
   createCanvasStore,
   selectNodeIssues,
@@ -52,6 +61,7 @@ import {
   frameTitleBox,
   overlaps,
   tidied,
+  type Point,
 } from "./canvas-geometry.js";
 
 const canvasWidths = [860, 1000, 1200, 1400, 1600];
@@ -797,6 +807,162 @@ describe("tidyMoves with a grown Branch", () => {
     ).toBe(48 + 14 * (reviewOptions.length - 1));
     expect(overlapsWith(after, "B", libraries)).toEqual([]);
   });
+});
+
+describe("tidyMoves with text drawn outside a node", () => {
+  const kinds = [
+    "bug",
+    "performance-regression",
+    "documentation",
+    "feature",
+    "chore",
+    "test",
+    "build",
+    "ci",
+  ];
+  const wiredKinds = ["bug", "performance-regression", "documentation", "ci"];
+  const tagLineHeight = 13 + 2;
+  const tagPadding = 10 + 2;
+  const portLabelOffset = 3;
+
+  const labelledBranch = (): Flow => {
+    const nodes = [agent("A"), branch("B", "kind"), ...wiredKinds.map((kind) => agent(kind))];
+    return flow(
+      nodes,
+      [thenWire("A", "B"), ...wiredKinds.map((kind) => wire("B", kind, kind, "in"))],
+      {
+        ...flowSettings,
+        variables: [
+          { name: "kind", type: "enum", options: kinds, mode: "optional", role: "internal" },
+        ],
+      },
+      { containers: [sessionContainer(nodes.map(({ id }) => id))] },
+    );
+  };
+
+  const centredBox = ({ x, y }: Point, width: number, height: number): Bounds => ({
+    left: x - width / 2,
+    top: y - height / 2,
+    right: x + width / 2,
+    bottom: y + height / 2,
+  });
+
+  const exitLabels = (current: Flow, id: string): { name: string; bounds: Bounds }[] => {
+    const node = nodeOf(current, id);
+    if (node.type !== "branch") throw new Error(`${id} is not a Branch`);
+    const exits = branchExits(node.settings, current.settings.variables ?? []);
+    const stale = staleExits(exits, current.wires, id);
+    const { right, top, bottom } = box(drawnBoxes(current), id);
+    return rightExits(exits, stale).map((exit) => {
+      const width = textSpan(exit);
+      const y = (top + bottom) / 2 + rightExitOffset(exits, exit, stale);
+      const left = right + portLabelOffset;
+      return {
+        name: `exit label ${exit}`,
+        bounds: centredBox({ x: left + width / 2, y }, width, tagLineHeight),
+      };
+    });
+  };
+
+  const wireTags = (current: Flow, id: string): { name: string; bounds: Bounds }[] => {
+    const boxes = drawnBoxes(current);
+    const nodes = new Map(current.nodes.map((node) => [node.id, node]));
+    return toViewEdges(current).flatMap((edge) => {
+      if (edge.source !== id || edge.sourceHandle === undefined) return [];
+      const port = edge.sourceHandle;
+      const sender = nodes.get(edge.source);
+      const receiver = nodes.get(edge.target);
+      if (sender === undefined || receiver === undefined) return [];
+      const ends = wireEnds(
+        sender,
+        receiver,
+        port,
+        box(boxes, sender.id),
+        box(boxes, receiver.id),
+        current.settings.variables ?? [],
+        current.wires,
+      );
+      const at =
+        edge.data !== undefined && "points" in edge.data
+          ? labelPoint(edge.data.points)
+          : { x: (ends.source.x + ends.target.x) / 2, y: (ends.source.y + ends.target.y) / 2 };
+      return [
+        {
+          name: `wire tag ${port}`,
+          bounds: centredBox(at, textSpan(port) + tagPadding, tagLineHeight),
+        },
+      ];
+    });
+  };
+
+  const tagClashes = (current: Flow, id: string): string[] => {
+    const covered = [
+      ...exitLabels(current, id),
+      ...[...drawnBoxes(current)].map(([name, bounds]) => ({ name, bounds })),
+    ];
+    return wireTags(current, id).flatMap((tag) =>
+      covered
+        .filter(({ bounds }) => overlaps(tag.bounds, bounds))
+        .map(({ name }) => `${tag.name}/${name}`),
+    );
+  };
+
+  it("leaves room right of a Branch for each wire tag to clear every exit label and node", async () => {
+    const source = labelledBranch();
+    const first = await tidied(source);
+    expect(wireTags(first, "B").map(({ name }) => name)).toEqual(
+      wiredKinds.map((kind) => `wire tag ${kind}`),
+    );
+
+    expect(tagClashes(first, "B")).toEqual([]);
+    expect(await tidyMoves(first, canvas, unknownLibraries)).toEqual([]);
+  });
+
+  const shortInstructions = { settings: { instructions: "Fix it." } };
+
+  const longCaption = "Instructions need at least 200 characters.";
+
+  const wrappedCaptionHeight = 4 + 2 * 14.85;
+
+  const shortColumn = () =>
+    onMainFlow(
+      [
+        fork("F"),
+        agent("b1", shortInstructions),
+        agent("b2", shortInstructions),
+        agent("b3", shortInstructions),
+        join("J"),
+      ],
+      [
+        thenWire("F", "b1"),
+        thenWire("F", "b2"),
+        thenWire("F", "b3"),
+        thenWire("b1", "J"),
+        thenWire("b2", "J"),
+        thenWire("b3", "J"),
+      ],
+    );
+
+  it.each(canvasWidths)(
+    "leaves the two-line caption of each Agent in a column clear of the Agent below in a %i px canvas",
+    async (width) => {
+      const source = shortColumn();
+      expect(selectNodeIssues(source)).toEqual({
+        b1: [longCaption],
+        b2: [longCaption],
+        b3: [longCaption],
+      });
+
+      const after = await tidied(source, { ...canvas, width });
+
+      const column = ["b1", "b2", "b3"]
+        .map((id) => box(drawnBoxes(after), id))
+        .sort((a, b) => a.top - b.top);
+      expect(new Set(column.map(({ left }) => left)).size).toBe(1);
+      const gaps = column.slice(1).map((below, index) => below.top - (column[index]?.bottom ?? 0));
+      for (const gap of gaps) expect(gap).toBeGreaterThanOrEqual(wrappedCaptionHeight);
+    },
+  );
 });
 
 describe("tidyMoves", () => {

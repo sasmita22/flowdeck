@@ -1,8 +1,16 @@
 import type { ELK, ElkExtendedEdge, ElkNode, LayoutOptions } from "elkjs/lib/elk-api.js";
+import { hostVariables, type LibraryLookup } from "../../../core/flow/libraries.js";
 import { canvasStart } from "../../../core/flow/main-flow.js";
-import type { LibraryLookup } from "../../../core/flow/libraries.js";
 import type { Flow, Node } from "../../../core/flow/schema.js";
 import { flowContainerOf } from "../../../core/flow/structure.js";
+import {
+  exitLabelSpan,
+  rightExits,
+  staleExits,
+  wireTagReach,
+} from "../../../core/flow/wire-router.js";
+import type { Variable } from "../../../core/flow/variables.js";
+import { branchExits } from "../../../core/nodes/branch/ports.js";
 import { parallelSections } from "../../../core/nodes/fork/execute.js";
 import { nodeLook } from "../nodes/look.js";
 import type { Move } from "./commands.js";
@@ -10,20 +18,26 @@ import {
   BAR_LABEL_RESERVE,
   barLabelSpan,
   branchHeights,
+  CAPTION_GAP,
+  CAPTION_LINE_HEIGHT,
+  captionLines,
   FRAME_PADDING,
   hasSideLabel,
   heightOf,
   isContainer,
   sideLabelSpan,
   widthOf,
-  type NodeHeights,
 } from "./frames.js";
+import { issueSummary, nodeIssuesOf } from "./status-look.js";
+import { textSpan } from "./wire-route.js";
 
 type Position = { x: number; y: number };
 
 type Size = { width: number; height: number };
 
 type Box = Position & Size;
+
+type Sizes = (node: Node) => Size;
 
 type Laid = {
   width: number;
@@ -59,8 +73,11 @@ const loadEngine = (): Promise<ELK> => {
 
 export const LAYER_GAP = 150;
 
+const NODE_GAP = 20;
+
 const layerGap: LayoutOptions = {
   "elk.layered.spacing.nodeNodeBetweenLayers": String(LAYER_GAP),
+  "elk.spacing.nodeNode": String(NODE_GAP),
 };
 
 const rootOptions: LayoutOptions = {
@@ -165,12 +182,42 @@ const sectionMembersOf = (flow: Flow): Set<string> =>
     ]),
   );
 
-const layoutWidthOf = (node: Node): number =>
-  hasSideLabel(node) ? widthOf(node) + sideLabelSpan(node.label) : widthOf(node);
+const exitRoom = (flow: Flow, node: Node, variables: readonly Variable[]): number => {
+  if (node.type !== "branch") return 0;
+  const exits = branchExits(node.settings, variables);
+  const right = rightExits(exits, staleExits(exits, flow.wires, node.id));
+  const widest = Math.max(0, ...right.map(textSpan));
+  const tags = flow.wires.flatMap(({ kind, from }) =>
+    kind === "then" && from.node === node.id && right.includes(from.port)
+      ? [textSpan(from.port)]
+      : [],
+  );
+  const reach = tags.length === 0 ? 0 : wireTagReach(widest, Math.max(...tags)) - LAYER_GAP;
+  return right.length === 0 ? 0 : Math.max(exitLabelSpan(widest), reach);
+};
+
+const rightRoom = (flow: Flow, node: Node, variables: readonly Variable[]): number =>
+  hasSideLabel(node) ? sideLabelSpan(node.label) : exitRoom(flow, node, variables);
+
+const captionRoom = (node: Node, issues: readonly string[] | undefined): number => {
+  if (issues === undefined || isBar(node)) return 0;
+  const lines = captionLines(issueSummary(issues).text, widthOf(node));
+  return Math.max(0, Math.ceil(CAPTION_GAP + lines * CAPTION_LINE_HEIGHT - NODE_GAP));
+};
+
+const sizesOf = (flow: Flow, libraries: LibraryLookup): Sizes => {
+  const heights = branchHeights(flow, libraries);
+  const variables = hostVariables(flow, libraries);
+  const issues = nodeIssuesOf(flow, libraries);
+  return (node) => ({
+    width: widthOf(node) + rightRoom(flow, node, variables),
+    height: heightOf(node, heights) + captionRoom(node, issues[node.id]),
+  });
+};
 
 const graphOf = (
   flow: Flow,
-  heights: NodeHeights,
+  sizes: Sizes,
   elkIds: Map<string, string>,
   options: LayoutOptions,
   packed: ReadonlyMap<string, Packed>,
@@ -183,8 +230,7 @@ const graphOf = (
   }
   const elkNode = (node: Node): ElkNode => {
     const id = elkIds.get(node.id) ?? node.id;
-    if (!isContainer(node))
-      return { id, width: layoutWidthOf(node), height: heightOf(node, heights) };
+    if (!isContainer(node)) return { id, ...sizes(node) };
     return {
       id,
       layoutOptions: frameOptions(node),
@@ -288,7 +334,7 @@ const elkIdsOf = (flow: Flow): Map<string, string> =>
 
 const layOut = async (
   flow: Flow,
-  heights: NodeHeights,
+  sizes: Sizes,
   canvas: Size,
   room: Room,
   options: LayoutOptions = {},
@@ -298,7 +344,7 @@ const layOut = async (
   const elkIds = elkIdsOf(flow);
   const laid = await (
     await loadEngine()
-  ).layout(graphOf(flow, heights, elkIds, options, packed, room));
+  ).layout(graphOf(flow, sizes, elkIds, options, packed, room));
   const rootPack =
     packsRoot && (laid.width ?? 0) > canvas.width
       ? pack(laid, canvas.width, linksOf(laid), 0)
@@ -325,13 +371,13 @@ const layOut = async (
 
 const ELK_DEFAULT_LAYER_GAP = 20;
 
-const meanWidth = (flow: Flow): number => {
-  const widths = flow.nodes.filter((node) => !isContainer(node)).map(layoutWidthOf);
+const meanWidth = (flow: Flow, sizes: Sizes): number => {
+  const widths = flow.nodes.filter((node) => !isContainer(node)).map((node) => sizes(node).width);
   return widths.reduce((sum, width) => sum + width, 0) / Math.max(widths.length, 1);
 };
 
-const wrapRatio = (flow: Flow, canvas: Size): number => {
-  const width = meanWidth(flow);
+const wrapRatio = (flow: Flow, sizes: Sizes, canvas: Size): number => {
+  const width = meanWidth(flow, sizes);
   return ((canvas.width / canvas.height) * (width + ELK_DEFAULT_LAYER_GAP)) / (width + LAYER_GAP);
 };
 
@@ -482,7 +528,7 @@ const holdsOnlyCanvasEnds = (flow: Flow, root: readonly ElkNode[]): boolean => {
 
 const wrapped = (
   flow: Flow,
-  heights: NodeHeights,
+  sizes: Sizes,
   canvas: Size,
   unwrapped: Laid,
   room: Room,
@@ -502,16 +548,16 @@ const wrapped = (
   if (drawn.length > 0)
     return layOut(
       flow,
-      heights,
+      sizes,
       canvas,
       room,
       {},
       packed,
       drawn.length > 1 || !holdsOnlyCanvasEnds(flow, root),
     );
-  return layOut(flow, heights, canvas, room, {
+  return layOut(flow, sizes, canvas, room, {
     "elk.layered.wrapping.strategy": "MULTI_EDGE",
-    "elk.aspectRatio": String(wrapRatio(flow, canvas)),
+    "elk.aspectRatio": String(wrapRatio(flow, sizes, canvas)),
   });
 };
 
@@ -571,18 +617,13 @@ const labelRoom = (flow: Flow, laid: Laid): Room =>
     }),
   );
 
-const arranged = async (
-  flow: Flow,
-  heights: NodeHeights,
-  canvasSize: Size,
-  room: Room,
-): Promise<Laid> => {
-  const unwrapped = await layOut(flow, heights, canvasSize, room);
+const arranged = async (flow: Flow, sizes: Sizes, canvasSize: Size, room: Room): Promise<Laid> => {
+  const unwrapped = await layOut(flow, sizes, canvasSize, room);
   return alignedBranches(
     flow,
     unwrapped.width <= canvasSize.width
       ? unwrapped
-      : await wrapped(flow, heights, canvasSize, unwrapped, room),
+      : await wrapped(flow, sizes, canvasSize, unwrapped, room),
   );
 };
 
@@ -592,10 +633,10 @@ export async function tidyMoves(
   libraries: LibraryLookup,
 ): Promise<Move[]> {
   if (flow.nodes.length === 0) return [];
-  const heights = branchHeights(flow, libraries);
-  const first = await arranged(flow, heights, canvasSize, new Map());
+  const sizes = sizesOf(flow, libraries);
+  const first = await arranged(flow, sizes, canvasSize, new Map());
   const room = labelRoom(flow, first);
-  const laid = room.size === 0 ? first : await arranged(flow, heights, canvasSize, room);
+  const laid = room.size === 0 ? first : await arranged(flow, sizes, canvasSize, room);
   return flow.nodes.flatMap((node) => {
     const to = placeOf(flow, node, laid);
     if (to === undefined || (to.x === node.position.x && to.y === node.position.y)) return [];

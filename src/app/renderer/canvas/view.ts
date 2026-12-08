@@ -8,6 +8,7 @@ import { mainFlow } from "../../../core/flow/main-flow.js";
 import type { CanvasNote, Flow, FlowContainer, Node, Wire } from "../../../core/flow/schema.js";
 import { flowContainerOf } from "../../../core/flow/structure.js";
 import { nodeLook } from "../nodes/look.js";
+import { frameColor, frameLook } from "../nodes/outlines.js";
 import {
   barBounds,
   bodyFrameBounds,
@@ -63,6 +64,7 @@ export interface ViewNode {
     session?: boolean;
     text?: string;
     ignored?: boolean;
+    backdrop?: string;
   };
 }
 
@@ -123,6 +125,34 @@ const ignoredIn = (flow: Flow, libraries?: LibraryLookup): Ignoring => {
   const found = mainFlow(flow, libraries);
   if (found === undefined) return { node: () => false, container: () => false };
   return { node: (id) => !found.reached.has(id), container: (id) => !found.containers.has(id) };
+};
+
+const loopsAround = (flow: Flow, node: Node): string[] => {
+  const parent = flow.nodes.find((each) => each.id === node.parent);
+  return parent === undefined ? [] : [...loopsAround(flow, parent), parent.id];
+};
+
+const frameTint = (faded: boolean) => {
+  const share = `${frameLook.fillOpacity * 100}%`;
+  return faded ? `calc(${share} * var(--fd-faded))` : share;
+};
+
+const backdropOf = (flow: Flow, node: Node, ignoring: Ignoring): string | undefined => {
+  const container = flowContainerOf(flow, node.id);
+  const frames = [
+    ...(container === undefined
+      ? []
+      : [{ color: frameColor.container, faded: ignoring.container(container.id) }]),
+    ...loopsAround(flow, node).map((loop) => ({
+      color: frameColor.loop,
+      faded: ignoring.node(loop),
+    })),
+  ];
+  if (frames.length === 0) return undefined;
+  return frames.reduce(
+    (under, { color, faded }) => `color-mix(in srgb, ${color} ${frameTint(faded)}, ${under})`,
+    "var(--xy-background-color)",
+  );
 };
 
 const toLoopFrameViewNodes = (flow: Flow, isIgnored: IsIgnored, heights: NodeHeights): ViewNode[] =>
@@ -277,6 +307,7 @@ export const toViewNodes = (
     ),
     ...live.nodes.map((node) => {
       const sub = nodeSub(node);
+      const backdrop = node.type === "branch" ? backdropOf(flow, node, ignoring) : undefined;
       return {
         id: node.id,
         type: node.type,
@@ -287,6 +318,7 @@ export const toViewNodes = (
           highlighted: node.id === highlighted,
           ignored: isIgnored(node.id),
           ...(sub !== undefined && { sub }),
+          ...(backdrop !== undefined && { backdrop }),
         },
       };
     }),

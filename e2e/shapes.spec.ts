@@ -13,6 +13,7 @@ import {
   join as joinNode,
   loop,
   output,
+  sessionContainer,
   thenWire,
   trigger,
   wire,
@@ -20,7 +21,7 @@ import {
 import { seedFlow } from "../test/fixtures/seed-flow.js";
 import { launchOnCanvas, type ColorScheme, type LaunchedApp } from "../scripts/drive.js";
 import { nodeTitle } from "../src/app/renderer/canvas/palette-items.js";
-import { branchPortTestIds } from "../src/app/renderer/test-ids.js";
+import { branchPortTestIds, containerTestIds } from "../src/app/renderer/test-ids.js";
 import { endSessionsOfHome } from "./own-sessions.js";
 
 let home: string;
@@ -234,8 +235,14 @@ for (const colorScheme of ["light", "dark"] satisfies ColorScheme[]) {
       port("false").boundingBox(),
     ]);
     expect([onTrue?.x, onTrue?.y]).not.toEqual([onFalse?.x, onFalse?.y]);
+    const trueHandle = await boxOf(window.getByTestId(branchPortTestIds.port("branch", "true")));
+    const trueLabel = await boxOf(window.getByTestId(branchPortTestIds.label("branch", "true")));
+    expect(centreGap(trueLabel, trueHandle)).toBeLessThanOrEqual(2);
 
-    await expect(node).toHaveScreenshot(`${colorScheme}-branch.png`, exact);
+    await expect(window).toHaveScreenshot(`${colorScheme}-branch.png`, {
+      ...exact,
+      clip: branchClip(await boxOf(node), trueLabel.x + trueLabel.width),
+    });
   });
 }
 
@@ -271,21 +278,146 @@ for (const colorScheme of ["light", "dark"] satisfies ColorScheme[]) {
       73,
     ]);
     const within = (inner: Box) => inner.y >= box.y && inner.y + inner.height <= box.y + box.height;
+    let right = 0;
     for (const exit of kindOptions) {
       const handle = await boxOf(window.getByTestId(branchPortTestIds.port("branch", exit)));
       const label = await boxOf(window.getByTestId(branchPortTestIds.label("branch", exit)));
-      expect({ exit, handle: within(handle), label: within(label) }).toEqual({
+      expect({
+        exit,
+        handle: within(handle),
+        label: within(label),
+        centred: centreGap(label, handle) <= 2,
+      }).toEqual({
         exit,
         handle: true,
         label: true,
+        centred: true,
       });
+      right = Math.max(right, label.x + label.width);
     }
     expect(within(await boxOf(window.getByTestId(branchPortTestIds.port("branch", "in"))))).toBe(
       true,
     );
 
     await window.mouse.move(1, 1);
-    await expect(node).toHaveScreenshot(`${colorScheme}-branch-enum.png`, exact);
+    await expect(window).toHaveScreenshot(`${colorScheme}-branch-enum.png`, {
+      ...exact,
+      clip: branchClip(box, right),
+    });
+  });
+}
+
+const backdropShapes = () =>
+  flow(
+    [
+      at(trigger("start"), 10, 10),
+      at(trigger("trigger"), 220, 10),
+      at(branch("inside", "e2e"), 430, 10),
+      at(branch("loose", "e2e"), 430, 150),
+      at(branch("stray", "e2e"), 430, 340),
+      at(branch("outside", "e2e"), 430, 500),
+    ],
+    [wire("start", "out", "session-1", "flow-in"), thenWire("trigger", "inside")],
+    flowSettings,
+    {
+      containers: [
+        sessionContainer(["trigger", "inside", "loose"]),
+        sessionContainer(["stray"], { id: "session-2", name: "stray" }),
+      ],
+    },
+  );
+
+type Paint = { color: string; alpha: number };
+
+const pixelOf = (window: Page, layers: Paint[]) =>
+  window.evaluate((paints) => {
+    const context = document.createElement("canvas").getContext("2d");
+    if (context === null) throw new Error("no 2d context");
+    for (const { color, alpha } of paints) {
+      context.globalAlpha = alpha;
+      context.fillStyle = color;
+      context.fillRect(0, 0, 1, 1);
+    }
+    return [...context.getImageData(0, 0, 1, 1).data];
+  }, layers);
+
+const shownOpacity = (locator: Locator) =>
+  locator.evaluate((element) => {
+    let opacity = 1;
+    for (let at: Element | null = element; at !== null; at = at.parentElement) {
+      opacity *= Number(getComputedStyle(at).opacity);
+    }
+    return opacity;
+  });
+
+const canvasPaint = async (window: Page): Promise<Paint> => ({
+  color: await window
+    .locator(".react-flow__background")
+    .first()
+    .evaluate((element) => getComputedStyle(element).backgroundColor),
+  alpha: 1,
+});
+
+const framePaint = async (window: Page, container: string): Promise<Paint> => {
+  const frame = window.getByTestId(containerTestIds.frame(container));
+  const { fill, fillOpacity } = await frame.locator("rect").evaluate((rect) => ({
+    fill: getComputedStyle(rect).fill,
+    fillOpacity: Number(getComputedStyle(rect).fillOpacity),
+  }));
+  return { color: fill, alpha: fillOpacity * (await shownOpacity(frame)) };
+};
+
+for (const colorScheme of ["light", "dark"] satisfies ColorScheme[]) {
+  test(`A Branch exit label sits on what is behind it, solid even when faded, in the ${colorScheme} theme`, async () => {
+    seedFlow(home, backdropShapes());
+    launched = await launchOnCanvas({
+      home,
+      logPath: test.info().outputPath("app.log"),
+      colorScheme,
+    });
+    const { window } = launched;
+    for (const id of ["inside", "loose", "stray", "outside"]) {
+      await expect(window.getByTestId(`node-${id}`)).toBeVisible();
+    }
+    await expect(window.getByTestId("node-inside")).not.toHaveAttribute("data-ignored");
+    for (const id of ["loose", "stray", "outside"]) {
+      await expect(window.getByTestId(`node-${id}`)).toHaveAttribute("data-ignored", "true");
+    }
+
+    const canvas = await canvasPaint(window);
+    const behind = {
+      inside: [canvas, await framePaint(window, "session-1")],
+      loose: [canvas, await framePaint(window, "session-1")],
+      stray: [canvas, await framePaint(window, "session-2")],
+      outside: [canvas],
+    };
+    for (const [id, layers] of Object.entries(behind)) {
+      const label = window.getByTestId(branchPortTestIds.label(id, "true"));
+      const background = await label.evaluate(
+        (element) => getComputedStyle(element).backgroundColor,
+      );
+      const shown = await pixelOf(window, [{ color: background, alpha: 1 }]);
+      const expected = await pixelOf(window, layers);
+      expect.soft({ id, shown, opacity: await shownOpacity(label) }).toEqual({
+        id,
+        shown: expected.map((value) => expect.closeTo(value, 0)),
+        opacity: 1,
+      });
+    }
+
+    const textAlpha = async (id: string) => {
+      const label = window.getByTestId(branchPortTestIds.label(id, "true"));
+      const color = await label.evaluate((element) => getComputedStyle(element).color);
+      const [, , , alpha = 0] = await pixelOf(window, [{ color, alpha: 1 }]);
+      return (alpha / 255) * (await shownOpacity(label));
+    };
+    for (const id of ["inside", "loose", "stray", "outside"]) {
+      const outline = window.getByTestId(`node-${id}`).locator("svg").first();
+      expect.soft({ id, alpha: await textAlpha(id) }).toEqual({
+        id,
+        alpha: expect.closeTo(await shownOpacity(outline), 1),
+      });
+    }
   });
 }
 
@@ -296,6 +428,15 @@ const inside = (inner: Box, outer: Box) =>
   inner.y + inner.height <= outer.y + outer.height;
 
 type Box = { x: number; y: number; width: number; height: number };
+
+const branchClip = (box: Box, right: number) => ({
+  x: box.x - 8,
+  y: box.y - 8,
+  width: right - box.x + 8,
+  height: box.height + 16,
+});
+
+const centreGap = (a: Box, b: Box) => Math.abs(a.y + a.height / 2 - (b.y + b.height / 2));
 
 const boxOf = async (locator: Locator): Promise<Box> => {
   const box = await locator.boundingBox();

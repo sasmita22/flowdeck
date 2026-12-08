@@ -1,3 +1,7 @@
+import { flowProblems } from "../../../core/compiler/flow-problems.js";
+import { plainReason } from "../../../core/compiler/problems.js";
+import type { LibraryLookup } from "../../../core/flow/libraries.js";
+import type { Flow } from "../../../core/flow/schema.js";
 import type { DisplayStatus } from "../../../core/run/display.js";
 
 const colors: Record<DisplayStatus, string> = {
@@ -21,3 +25,12 @@ export const issueSummary = (issues: readonly string[]): { text: string; title: 
   text: issues.length === 1 ? (issues[0] ?? "") : `${issues.length} problems`,
   title: issues.join("\n"),
 });
+
+export const nodeIssuesOf = (flow: Flow, libraries: LibraryLookup): Record<string, string[]> => {
+  const issues: Record<string, string[]> = {};
+  for (const error of flowProblems(flow, libraries)) {
+    if (error.node !== undefined)
+      (issues[error.node] ??= []).push(plainReason(error.node, error.message));
+  }
+  return issues;
+};
