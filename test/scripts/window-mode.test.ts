@@ -35,4 +35,8 @@ describe("testDisplayFlags", () => {
       testWindowBounds(testDisplayFlags, { x: 0, y: 0, width: 1512, height: 851 }),
     ).toMatchObject({ width: 1536, height: 864 });
   });
+
+  it("rasterises on the CPU, so a screenshot draws the same pixels on every run", () => {
+    expect(testDisplayFlags).toContain("--disable-gpu-rasterization");
+  });
 });

@@ -5,6 +5,7 @@ const hideFlag = "FLOWDECK_HIDE_WINDOW";
 export const testDisplayFlags = [
   "--force-device-scale-factor=1",
   "--force-color-profile=srgb",
+  "--disable-gpu-rasterization",
   "--flowdeck-test-window-size=1536x864",
 ];
 
